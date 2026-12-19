@@ -10,7 +10,7 @@
 | macOS 13+ | ✅ 构建、`.app` 打包、ad-hoc 签名已验证 | 低于 13 的 Metal 后端会在适配器探测阶段失败，界面无法启动 |
 | Windows 10 / 11 (x64) | ✅ 走 `win32` + DX12 后端 | 需在 Windows 上构建（或交叉编译 + MSVC 链接器）；本仓库未在 Windows 实机验证 |
 | iOS 16+ | ✅ `aarch64-apple-ios` 静态库交叉编译已验证 | 打包脚本产出静态库 + Xcode 模板（`packaging/ios/`） |
-| Android 8.0+ (API 26) | ✅ `arm64-v8a` 交叉编译 + 签名 APK 已验证 | 需 NDK、SDK build-tools ≥ 35、kotlinc（会自动找 Android Studio 自带的） |
+| Android 8.0+ (API 26) | ✅ `arm64-v8a` 交叉编译 + 签名 APK 已验证 | 需 NDK、SDK build-tools ≥ 35、kotlinc（自动找 Android Studio 自带的） |
 | HarmonyOS NEXT | ❌ 暂不支持 | Rune 没有 OHOS 后端（见下文「鸿蒙」） |
 | Web (wasm32) | 🧪 可编译，未做场景验证 | `wasm_start` 已导出；桌面外壳布局在浏览器里未经验证 |
 
@@ -30,18 +30,22 @@ cargo snap out.png --size 1120x736 --theme dark   # = cargo run -- --snap ...
 cargo tree out.json --scene rent                  # = cargo run -- --tree ...
 cargo scenes                                      # = cargo run -- --list-scenes
 
-# 打包与维护：cargo pkg <子命令>，参数原样转发给脚本
-cargo pkg mac     [--release] [--dmg]   # macOS .app（+ dmg）
+# 打包与维护：cargo pkg <子命令>，转发给 Rune 官方 CLI
+cargo pkg mac     [--release] [--dmg]   # macOS .app + dmg（rune bundle）
 cargo pkg android [--abi arm64-v8a] [--release]
 cargo pkg ios     [--release] [--out DIR]
-cargo pkg windows [--release]           # 需在 Windows 上执行（PowerShell）
+cargo pkg windows [--release]           # exe + zip + setup.exe（rune bundle）
 cargo pkg icons                         # 从 assets/icon-1024.png 重生成所有平台图标
-cargo pkg version 0.2.0                 # 同步 Cargo.toml / Info.plist / AndroidManifest
+cargo pkg version 0.2.0                 # 同步 Cargo.toml / iOS Info.plist / AndroidManifest
 cargo pkg verify                        # cargo test + 三个场景的快照体检
 ```
 
 `cargo pkg` 定义在 `.cargo/config.toml`，等价于
 `cargo run --quiet --manifest-path tools/xtask/Cargo.toml --`；`cargo pkg --help` 列出全部子命令。
+
+打包本体不自研：macOS / Windows / Linux 交给 Rune 官方 CLI 的 `rune bundle`，Android 交给 `rune android build`
+（配置在 `rune.toml`）。`cargo pkg` 只负责定位/安装与 `Cargo.toml` 同 rev 的 `rune`（装进 `target/rune-cli`，
+不依赖 PATH）、补齐本机工具链环境、维护版本号唯一来源。首次打包会多花 1–2 分钟编译这个 CLI。
 
 快捷键：`⌘/Ctrl ,` 打开设置页；工具栏太阳/月亮/自动图标循环 `跟随系统 → 浅色 → 深色`。
 
@@ -86,12 +90,13 @@ src/
   icons.rs        线性图标
 assets/           图标源（icon.svg）、1024 源 PNG、运行时 256 PNG
 packaging/
-  macos/          Info.plist、AppIcon.icns
+  macos/          AppIcon.icns
   android/        AndroidManifest.xml、res/mipmap-*
   ios/            Info.plist、AnderView.swift、AppIcon.appiconset
   windows/        ander.ico、ander.rc（由 build.rs 编进 exe）
-scripts/          打包脚本（package-*.sh / .ps1）+ 共用 lib.sh
+scripts/          仅 iOS 打包脚本（上游没有 iOS 命令）+ 共用 lib.sh
 tools/xtask/      cargo pkg 的实现
+rune.toml         rune bundle / rune android build 的配置
 build.rs          仅 windows 目标：嵌入 exe 图标
 .cargo/config.toml  cargo 别名
 ```
@@ -102,7 +107,7 @@ build.rs          仅 windows 目标：嵌入 exe 图标
 
 | 平台 | 文件 | 接线 |
 | --- | --- | --- |
-| macOS（Dock / Finder） | `packaging/macos/AppIcon.icns` | `Info.plist` 的 `CFBundleIconFile` + 打包脚本复制进 `Contents/Resources/` |
+| macOS（Dock / Finder） | `packaging/macos/AppIcon.icns` | `rune bundle --icon` 复制进 `Contents/Resources/` 并写进 Info.plist 的 `CFBundleIconFile` |
 | 运行时窗口 / 任务栏 | `assets/icon-256.png` | `app()` 里 `rune::set_app_icon(include_bytes!(..))` |
 | Windows 可执行文件 | `packaging/windows/ander.ico` | `ander.rc`（`1 ICON "ander.ico"`）由 `build.rs` 在 windows 目标上编进 exe |
 | Android | `packaging/android/res/mipmap-*/ic_launcher.png` | 清单 `android:icon="@mipmap/ic_launcher"` |
@@ -140,25 +145,31 @@ pub static TOOL: Tool = Tool {
 
 ## 打包
 
-版本号只有一处来源：`Cargo.toml` 的 `version`。其余清单是产物，用 `cargo pkg version X.Y.Z` 同步
-（`CFBundleShortVersionString` / `CFBundleVersion`、`android:versionName` / `android:versionCode`；
-`versionCode = major*10000 + minor*100 + patch`）。打包脚本在构建时也会再写一次，保证产物与 `Cargo.toml` 一致。
+配置在 `rune.toml`：`[bundle]`（macOS / Windows 的名称、id、图标、类别、版权、输出目录）与
+`[android]`（清单、资源、ABI、输出目录）。命令行只覆盖本次需要的项。
+
+版本号只有一处来源：`Cargo.toml` 的 `version`。`cargo pkg version X.Y.Z` 同步 iOS `Info.plist` 与
+`AndroidManifest.xml`（`versionCode = major*10000 + minor*100 + patch`）；macOS 的 `Info.plist` 与 Windows
+安装器由 `rune bundle` 现场生成，`cargo pkg mac` 把同一个 versionCode 作为 `--build-version` 传进去。
+
+每次打包都会写 `dist/ander.bundle.json`：每个产物的字节数、`sha256`、`blake3` 与 `target_key`，
+发布时直接贴，不需要自己算校验和。
 
 ### macOS
 
 ```sh
-cargo pkg mac --release          # → dist/Ander.app
-cargo pkg mac --release --dmg    # → 另外产出 dist/Ander-0.1.0.dmg
-VERSION=0.2.0 cargo pkg mac --release
+cargo pkg mac --release          # → dist/Ander.app + dist/ander.bundle.json
+cargo pkg mac --release --dmg    # → 另加 dist/ander-macos-x86_64.dmg
 ```
 
-脚本做的事：`cargo build --release` → 组 `.app`（`Contents/MacOS/Ander` + `Info.plist` + `PkgInfo` + `Resources/AppIcon.icns`）→ `codesign`。
-默认 ad-hoc 签名（`-`），可分发给自己；对外分发用开发者证书：
+`rune bundle` 做的事：`cargo build` → 生成 `Info.plist`（显示名、bundle id、最低系统 13.0、类别、版权、图标）
+→ 组装 `.app`（`MacOS/ander`、`PkgInfo`、`Resources/AppIcon.icns`）→ `codesign`（默认 ad-hoc，可选 hardened runtime）
+→ `hdiutil` 出 dmg。签名与公证走环境变量和上游标志：
 
 ```sh
-CODESIGN_IDENTITY="Developer ID Application: Your Name (TEAMID)" cargo pkg mac --release --dmg
-xcrun notarytool submit dist/Ander-0.1.0.dmg --keychain-profile "AC_PASSWORD" --wait
-xcrun stapler staple dist/Ander-0.1.0.dmg
+APPLE_SIGN_IDENTITY="Developer ID Application: Your Name (TEAMID)" \
+APPLE_NOTARY_PROFILE=AC_PASSWORD \
+cargo pkg mac --release --dmg --notarize
 ```
 
 ### Windows
@@ -167,14 +178,17 @@ xcrun stapler staple dist/Ander-0.1.0.dmg
 
 ```powershell
 cargo pkg windows --release
-# 等价于 scripts\package-windows.ps1 -Release
-# 产物：dist\ander-0.1.0-x64.zip（内含 target\release\ander.exe）
+# → dist/ander-windows-x86_64.zip（exe 目录）
+# → dist/ander-windows-x86_64-setup.exe（自解压安装器，认 Authenticode 签名）
+# → dist/ander.bundle.json
 ```
 
-exe 的图标与版本资源来自 `packaging/windows/ander.rc`，由 `build.rs` 在 windows 目标上编译进去。
-
-从 macOS/Linux 交叉编译需要 `rustup target add x86_64-pc-windows-msvc` 并安装 MSVC 链接器
-（或改用 `x86_64-pc-windows-gnu`），首推在 Windows 上出包。
+- exe 图标来自 `packaging/windows/ander.rc`，由 `build.rs` 在 windows 目标上编进去。
+- 签名不需要 Windows：`WINDOWS_SIGN_TOOL=osslsigncode`（或 `jsign`）+ `WINDOWS_SIGN_PFX` +
+  `WINDOWS_SIGN_PFX_PASS` 可在 macOS/Linux 上签 Windows 产物；也可以用 `WINDOWS_SIGN_CMD` 给任意命令行签名器。
+- 从 macOS/Linux 交叉编译：`rustup target add x86_64-pc-windows-msvc` + `cargo xwin build --target x86_64-pc-windows-msvc`，
+  然后把得到的 exe 交给 `cargo pkg windows`（存在 `target/x86_64-pc-windows-msvc/<profile>/ander.exe` 时自动用它打包，
+  不再要求 Windows 主机）。
 
 ### Android
 
@@ -186,27 +200,30 @@ rustup target add aarch64-linux-android   # 真机
 rustup target add x86_64-linux-android    # 模拟器
 ```
 
-`kotlinc` 优先用 PATH 里的；没有则自动使用 Android Studio 自带的
-（`/Applications/Android Studio.app/Contents/plugins/Kotlin/kotlinc`）。
+`kotlinc` 优先用 `KOTLIN_HOME` / PATH；都没有时 `cargo pkg android` 会自动使用 Android Studio 自带的
+（`/Applications/Android Studio.app/Contents/plugins/Kotlin/kotlinc`）。它没有可执行位，
+`cargo pkg` 会造一个 `target/kotlin-home` 影子目录（`bin/kotlinc` 是 `sh` 包装、`lib` 软链真身）交给上游。
 
 ```sh
-cargo pkg android --abi arm64-v8a            # 调试包 → dist/ander-arm64-v8a.apk
-cargo pkg android --abi arm64-v8a --release  # 发布包
+cargo pkg android --abi arm64-v8a                # 调试包 → dist/ander-arm64-v8a.apk
+cargo pkg android --abi arm64-v8a --release      # 发布包
+cargo pkg android --abi arm64-v8a,x86_64         # 一个 universal APK 装两个 ABI
+cargo pkg android --abi arm64-v8a --release --compact   # R8 压缩 dex + 压缩 .so，体积最小
 adb install -r dist/ander-arm64-v8a.apk
+```
+
+`rune android build` 不需要 Gradle：`cargo build --target …` → 校验 `.so` 导出符号与 `DT_NEEDED`（缺库当场报错）
+→ `llvm-strip` → `aapt2 compile/link`（`packaging/android/`）→ `kotlinc` 编译 Rune 的 Kotlin 宿主
+（从 pinned rev 的 `rune` 源码里取）→ `d8`（可换 R8）→ `zipalign -P 16 4` → 签名。正式发布用自己的 keystore：
+
+```sh
+RUNE_ANDROID_KEYSTORE=~/keys/ander.jks RUNE_ANDROID_STORE_PASS=… \
+RUNE_ANDROID_KEY_ALIAS=ander RUNE_ANDROID_KEY_PASS=… \
+cargo pkg android --abi arm64-v8a --release
 ```
 
 手机上的返回（Android 返回键 / 侧滑、iOS 边缘侧滑）由应用接管：不在工作台时回到工作台，
 在工作台上把手势交还系统（Android 退到后台，保留界面状态）。
-
-脚本不需要 Gradle：`cargo build --target …` → `llvm-strip` → `aapt2 compile/link`（`packaging/android/`，
-`--replace-version` 注入版本号）→ `kotlinc` 编译 Rune 的 Kotlin 宿主（从 `rune` crate 源码里取）→ `d8` →
-16 KiB 页对齐 → 签名。正式发布用自己的 keystore：
-
-```sh
-ANDROID_KEYSTORE=~/keys/ander.jks \
-ANDROID_KEYSTORE_PASS=… ANDROID_KEY_ALIAS=ander ANDROID_KEY_PASS=… \
-cargo pkg android --abi arm64-v8a --release
-```
 
 ### iOS
 
@@ -243,18 +260,19 @@ cargo pkg version 0.2.0
 cargo pkg verify
 cargo pkg mac --release --dmg
 cargo pkg android --abi arm64-v8a --release
-# 3. 打 tag 并上传产物
+# 3. 打 tag 并上传产物（校验和见 dist/ander.bundle.json）
 git tag -a v0.2.0 -m "Ander 0.2.0" && git push origin v0.2.0
-gh release create v0.2.0 dist/Ander-0.2.0.dmg dist/ander-arm64-v8a.apk \
+gh release create v0.2.0 dist/ander-macos-x86_64.dmg dist/ander-arm64-v8a.apk \
   --title "Ander 0.2.0" --notes "…"
 ```
 
 | 产物 | 位置 |
 | --- | --- |
-| macOS | `dist/Ander.app`、`dist/Ander-<version>.dmg` |
-| Windows | `dist/ander-<version>-x64.zip`（内含 `ander.exe`） |
-| Android | `dist/ander-<abi>.apk` |
+| macOS | `dist/Ander.app`、`dist/ander-macos-x86_64.dmg` |
+| Windows | `dist/ander-windows-x86_64.zip`、`dist/ander-windows-x86_64-setup.exe` |
+| Android | `dist/ander-<abi>.apk`（多 ABI 时是 universal APK） |
 | iOS | `dist/ios/Ander.xcframework` + `dist/ios/Template/`，Xcode Archive → TestFlight |
+| 收据 | `dist/ander.bundle.json`：每个产物的 bytes / sha256 / blake3 |
 
 发布检查单：`cargo pkg verify` 全绿、`cargo clippy` 无新增告警、`cargo pkg version` 后各清单一致、
 macOS 已公证并 staple、Android 用正式 keystore（debug keystore 不能上架）、iOS 用 Distribution 证书 Archive。
