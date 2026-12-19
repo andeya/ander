@@ -183,7 +183,9 @@ cargo pkg windows --release
 # → dist/ander.bundle.json
 ```
 
-- exe 图标来自 `packaging/windows/ander.rc`，由 `build.rs` 在 windows 目标上编进去。
+- exe 图标来自 `packaging/windows/ander.rc`，由 `build.rs` 在 windows 目标上编进去；exe 是 GUI 子系统（不会多一个控制台窗口）。
+- exe 启动时先处理 `--install-windows` / `--uninstall`（`rune-update` 的 `win-install`，带 `RNWININSTALL_V1` 标记），
+  所以 `setup.exe` 双击即可自解压安装，并写入 HKCU 的卸载项。
 - 签名不需要 Windows：`WINDOWS_SIGN_TOOL=osslsigncode`（或 `jsign`）+ `WINDOWS_SIGN_PFX` +
   `WINDOWS_SIGN_PFX_PASS` 可在 macOS/Linux 上签 Windows 产物；也可以用 `WINDOWS_SIGN_CMD` 给任意命令行签名器。
 - 从 macOS/Linux 交叉编译：`rustup target add x86_64-pc-windows-msvc` + `cargo xwin build --target x86_64-pc-windows-msvc`，
