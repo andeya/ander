@@ -346,6 +346,18 @@ fn rent_amount_panels_share_one_background() {
     assert_ne!(a_ink, b_ink, "强调色只落在金额上");
 }
 
+/// 整页截图的抓取点必须存在：高度是整页，不是一屏。
+#[test]
+fn the_page_body_is_keyed_for_capture() {
+    let state = init_with(Prefs::memory());
+    let mut rt = rune::Runtime::new(state, view, (1120.0, 736.0), rune::Env::new(false, 1.0));
+    rt.frame(0.0);
+    let tree = rt.accessibility_json();
+    let body = node_with_key(&tree, "page-body").expect("page-body 是截图目标");
+    let (_, _, _, h) = rect(body).expect("页面有布局盒");
+    assert!(h > 0.0, "整页高度必须非零");
+}
+
 /// 分享的内容只能是截图本身：带文字会让微信从分享面板消失，并让 QQ 只发文字。
 #[test]
 fn a_shared_screenshot_carries_no_text() {
@@ -381,4 +393,59 @@ fn mobile_shell_shows_header_back_button() {
     rt.frame(0.0);
     assert!(rt.find("nav-back").is_some());
     assert!(rt.find("rent-total").is_some());
+}
+
+/// 在无窗口运行时里按下分享，要真的把**整页**渲染成 PNG：窗口故意开得比页面矮，
+/// 截图高度必须跟着页面走、而不是卡在窗口高度。
+#[test]
+fn sharing_renders_the_whole_page_not_just_the_viewport() {
+    use rune::{Env, Runtime};
+
+    let mut state = init_with(Prefs::memory());
+    state.screen = Screen::Tool("rent");
+    let mut rt = Runtime::new(state, view, (1120.0, 400.0), Env::new(false, 1.0));
+    rt.frame(0.0);
+    let tree = rt.accessibility_json();
+    let (_, _, body_w, body_h) = rect(node_with_key(&tree, "page-body").expect("page-body")).unwrap();
+    assert!(body_h > 400.0, "测试前提：页面比窗口高（{body_h}）");
+    // 临时目录里有别人（或上一轮测试）留下的同名截图：只认这次新写的那一个。
+    let matching = || {
+        std::fs::read_dir(std::env::temp_dir())
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .map(|e| e.path())
+            .filter(|p| {
+                p.file_name()
+                    .and_then(|n| n.to_str())
+                    .is_some_and(|n| n.starts_with("Ander-房租分摊-"))
+            })
+            .collect::<Vec<_>>()
+    };
+    let before = matching();
+    let btn = node_with_key(&tree, "share-shot").expect("share button");
+    press_node(&mut rt, btn);
+    for _ in 0..4 {
+        rt.frame(1.0 / 60.0);
+    }
+    let shot = matching()
+        .into_iter()
+        .find(|p| !before.contains(p))
+        .expect("整页截图落盘");
+    let bytes = std::fs::read(&shot).unwrap();
+    let _ = std::fs::remove_file(&shot);
+    let [w, h] = png_size(&bytes);
+    assert_eq!(w as f32, body_w, "宽度是页面宽度（不含侧栏）");
+    // 布局高度是小数，像素是整数：差 1px 以内都算同一页。
+    assert!(
+        (h as f32 - body_h).abs() < 1.0,
+        "截图高 {h} 应等于整页 {body_h}，而不是窗口的 400"
+    );
+}
+
+/// PNG 的 IHDR 宽高（字节 16..24，大端）。
+fn png_size(png: &[u8]) -> [u32; 2] {
+    assert_eq!(&png[..8], b"\x89PNG\r\n\x1a\n", "不是 PNG");
+    let w = u32::from_be_bytes(png[16..20].try_into().unwrap());
+    let h = u32::from_be_bytes(png[20..24].try_into().unwrap());
+    [w, h]
 }

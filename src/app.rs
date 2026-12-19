@@ -5,7 +5,10 @@
 //! - 状态与持久化在 [`crate::state`]，主题在 [`crate::theme`]，本模块只负责界面；
 //! - 窄窗口（< [`crate::state::MOBILE_WIDTH`]）切换为单栏 + 顶栏返回，桌面端为侧边栏 + 工具栏分栏。
 
-use rune::{App, AppSpec, Cx, El, GridTrack, KeyEvent, QuitResponse, Tx, col, el, row, text};
+use rune::{
+    App, AppSpec, Cx, El, GridTrack, KeyEvent, QuitResponse, SubtreeCaptureOptions, Tx, col, el,
+    row, text,
+};
 use rune_kit::shell::{Sidebar, SidebarRow, SidebarSection, SidebarToggle, SplitView, Toolbar};
 use rune_kit::{Callout, ControlSize, IconButton, IconButtonVariant, Kit, TextInput};
 
@@ -206,21 +209,35 @@ fn share_button(k: &Kit) -> Option<El> {
     })
 }
 
-/// 截图 → 系统分享面板。截图失败或分享被平台拒绝时把原因留在页面上。
+/// 截整页 → 系统分享面板。截图失败或分享被平台拒绝时把原因留在页面上。
+///
+/// 截的是 `page-body` 子树，不是窗口：窗口只有可见的一屏，子树有页面的完整高度，
+/// 滚动位置与窗口大小都不影响结果。
 fn share_shot(s: &mut AppState, tx: &mut Tx) {
-    match crate::screenshot::capture(screen_title(s)) {
-        Ok(png) => {
-            s.share_err = None;
-            tx.share(
-                share_payload(png),
-                "share-shot",
-                |s: &mut AppState, result, _| {
-                    s.share_err = result.err().map(share_error_text);
-                },
-            );
-        }
-        Err(why) => s.share_err = Some(why),
-    }
+    s.share_err = None;
+    let label = screen_title(s).to_owned();
+    tx.capture_subtree_with(
+        PAGE_BODY,
+        SubtreeCaptureOptions::new(),
+        move |s: &mut AppState, result, tx| {
+            let saved = result
+                .map_err(|why| format!("截图失败：{why}"))
+                .and_then(|pixels| pixels.to_png().map_err(|e| format!("编码 PNG 失败：{e}")))
+                .and_then(|png| crate::screenshot::save(&label, &png));
+            match saved {
+                Ok(png) => {
+                    tx.share(
+                        share_payload(png),
+                        "share-shot",
+                        |s: &mut AppState, result, _| {
+                            s.share_err = result.err().map(share_error_text);
+                        },
+                    );
+                }
+                Err(why) => s.share_err = Some(why),
+            }
+        },
+    );
 }
 
 /// 分享的内容：只有那张 PNG。
@@ -322,9 +339,18 @@ fn mobile_header(s: &AppState, k: &Kit, left: f32, right: f32) -> El {
 
 // ---------------------------------------------------------------- 页面内容
 
+/// 整页截图的抓取目标：这一层是页面的完整高度，外面还有滚动容器的裁切。
+const PAGE_BODY: &str = "page-body";
+
 fn page(s: &AppState, k: &Kit, cols: usize, tools: &[&'static Tool]) -> El {
     let wide = cols > 1;
-    let mut body = col().w_full().gap(ui::GAP_SECTION);
+    // 自己铺底色：子树截图不带上层背景，透明底在聊天里就是一片黑。桌面的主卡与移动端
+    // 外壳背的都是 `bg_base`，这里铺同一种颜色，页面看上去不变。
+    let mut body = col()
+        .key(PAGE_BODY)
+        .w_full()
+        .fill(k.c.bg_base)
+        .gap(ui::GAP_SECTION);
     if let Some(err) = s.share_err.as_deref() {
         body = body.child(
             Callout::danger()

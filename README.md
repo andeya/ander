@@ -47,9 +47,10 @@
 - **唯一状态源**：界面是保留模式，`AppState` 是唯一可变状态；派生数据每次现算，不会出现两份真相。
 - **可无头验证**：`--snap` / `--tree` 走真实布局与渲染管线但不出窗口，`cargo pkg verify` 把三个场景的画面对比当成回归测试。
 - **打包只补缺口**：`.app`/Windows 包/Android APK 交给 Rune 官方 CLI；dmg 的拖拽安装盘与 iOS 的 zip 由 `cargo pkg` 补齐。
-- **一键截图分享**：macOS 工具栏的分享按钮把整个窗口截成 PNG，再交给系统分享面板（微信、隔空投送、QQ）；
-  分享的内容就是那张图，不带文字——微信的分享扩展只收图片，附一段摘要会让它从面板里消失，QQ 则会只发文字。
-  截图或分享失败会把原因写在页面上；其它平台没有可用的截图出口，这个按钮不出现。
+- **一键整页截图分享**：macOS 工具栏的分享按钮把当前页面**整页**渲染成 PNG（页面再长也完整，与滚动位置、
+  窗口大小无关），再交给系统分享面板（微信、隔空投送、QQ）；分享的内容就是那张图，不带文字——微信的分享扩展
+  只收图片，附一段摘要会让它从面板里消失，QQ 则会只发文字。截图或分享失败会把原因写在页面上；
+  其它平台没有系统分享面板，这个按钮不出现。
 - **交付物只有代码**：release 二进制 `strip` 掉符号、`panic = "abort"`，`.app` 从 43 MB 降到 32 MB；
   比 Tauri 同款大是正常的——Tauri 复用系统 WebView，Rune 自带渲染器与排版栈，不依赖系统控件。
 - **没有前端工具链**：不需要 `npm`、`make`、Gradle；`cargo run` 即跑，`cargo pkg` 即出包。
@@ -87,7 +88,7 @@ cargo run
 ```sh
 # 日常
 cargo run                                  # 桌面运行
-cargo test                                 # 单元测试 + 无窗口 UI 测试（28 个）
+cargo test                                 # 单元测试 + 无窗口 UI 测试（29 个）
 cargo run --release                        # 日常使用建议这个，渲染更顺
 
 # 无头工具（无窗口 / 无显卡）
@@ -234,9 +235,8 @@ Rust 侧只产出静态库（`xcframework` 是库的集合，不是能双击运�
 
 Xcode 里新建 iOS App，链接上面的静态库与系统框架 `UIKit`、`QuartzCore`、`Metal`、`CoreText`、
 `CoreGraphics`、`CoreFoundation`，然后把 `Template/AnderView.swift` 与 `Template/AppIcon.appiconset`
-拖进工程（`AnderView` 内部调 `ander_create_view()`，见 `src/lib.rs`）。仓库里的 `unsafe` 只有两处：
-这个 C 入口，和 [`screenshot`](src/screenshot.rs) 里只读的 CoreGraphics 窗口查询；各自带
-`#[allow(unsafe_code)]` 与安全注释。
+拖进工程（`AnderView` 内部调 `ander_create_view()`，见 `src/lib.rs`）。仓库里的 `unsafe` 只剩这个 C 入口
+一处，带 `#[allow(unsafe_code)]` 与安全注释。
 
 ### 鸿蒙（HarmonyOS NEXT）
 
