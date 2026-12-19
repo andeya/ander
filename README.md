@@ -46,7 +46,12 @@
 - **工具即插件**：`src/plugins/` 里每个工具一个自包含模块，导出 `Tool` 静态、状态与 `render`，注册表加一行即可上线。
 - **唯一状态源**：界面是保留模式，`AppState` 是唯一可变状态；派生数据每次现算，不会出现两份真相。
 - **可无头验证**：`--snap` / `--tree` 走真实布局与渲染管线但不出窗口，`cargo pkg verify` 把三个场景的画面对比当成回归测试。
-- **打包不自研**：`cargo pkg` 薄封装 Rune 官方 CLI，macOS `.app`/dmg、Windows zip/setup.exe、Android 签名 APK、iOS xcframework 一条命令。
+- **打包只补缺口**：`.app`/Windows 包/Android APK 交给 Rune 官方 CLI；dmg 的拖拽安装盘与 iOS 的 zip 由 `cargo pkg` 补齐。
+- **一键截图分享**：macOS 工具栏的分享按钮把整个窗口截成 PNG，再交给系统分享面板（微信、隔空投送、QQ）；
+  分享的内容就是那张图，不带文字——微信的分享扩展只收图片，附一段摘要会让它从面板里消失，QQ 则会只发文字。
+  截图或分享失败会把原因写在页面上；其它平台没有可用的截图出口，这个按钮不出现。
+- **交付物只有代码**：release 二进制 `strip` 掉符号、`panic = "abort"`，`.app` 从 43 MB 降到 32 MB；
+  比 Tauri 同款大是正常的——Tauri 复用系统 WebView，Rune 自带渲染器与排版栈，不依赖系统控件。
 - **没有前端工具链**：不需要 `npm`、`make`、Gradle；`cargo run` 即跑，`cargo pkg` 即出包。
 
 ## 平台支持
@@ -82,7 +87,7 @@ cargo run
 ```sh
 # 日常
 cargo run                                  # 桌面运行
-cargo test                                 # 单元测试 + 无窗口 UI 测试（17 个）
+cargo test                                 # 单元测试 + 无窗口 UI 测试（28 个）
 cargo run --release                        # 日常使用建议这个，渲染更顺
 
 # 无头工具（无窗口 / 无显卡）
@@ -126,13 +131,13 @@ cargo pkg mac --release          # → dist/Ander.app + dist/ander.bundle.json
 cargo pkg mac --release --dmg    # → 另加 dist/ander-macos-x86_64.dmg
 ```
 
-`--dmg` 必须配 `--release`：debug 二进制带完整调试信息（约 85 MB），上游 `hdiutil create -srcfolder`
-按源目录估算卷大小且不留余量，会以「设备上无剩余空间」失败（macOS 12.6 实测复现）。
-`cargo pkg mac` 对 `--dmg` 不带 `--release` 的组合直接报错，不让它烂在 hdiutil 里。
+`--dmg` 走 `cargo pkg` 自己的组装：`rune bundle` 只出 `.app`，然后 `cargo pkg` 铺一个 staging 目录
+（`Ander.app` + 指向 `/Applications` 的符号链接）再 `hdiutil create -fs HFS+ -format UDZO`。
+上游的 dmg 只有 app 本身，卷里没有「应用程序」图标，装的时候无东西可拖；现在打开 dmg 就是
+「左面 app、右面应用程序」，拖过去即安装。
 
 `rune bundle` 做的事：`cargo build` → 生成 `Info.plist`（显示名、bundle id、最低系统取 `rune.toml` 的 `min_macos`、类别、版权、图标）
-→ 组装 `.app`（`MacOS/ander`、`PkgInfo`、`Resources/AppIcon.icns`）→ `codesign`（默认 ad-hoc，可选 hardened runtime）
-→ `hdiutil` 出 dmg。
+→ 组装 `.app`（`MacOS/ander`、`PkgInfo`、`Resources/AppIcon.icns`）→ `codesign`（默认 ad-hoc，可选 hardened runtime）。
 
 `rune.toml` 把 `min_macos` 固定为 12.0 而不是上游默认的 13.0：上游默认会让 LaunchServices 在 12.x 上
 直接拒绝打开成品（实测 `open` 报 `kLSIncompatibleSystemVersionErr -10825`，与 `cargo run` 能跑形成诡异反差——
@@ -216,15 +221,22 @@ cargo pkg android --abi arm64-v8a --release
 rustup target add aarch64-apple-ios aarch64-apple-ios-sim
 cargo pkg ios --release
 # → dist/ios/Ander.xcframework（有 xcodebuild 时）+ dist/ios/Template/（Info.plist、AppIcon、AnderView.swift）+ VERSION.txt
-# 没有 xcodebuild 时：dist/ios/lib/{iphoneos,iphonesimulator}/libander.a
+# → dist/ios/Ander-ios.zip（上一条的压缩包，直接拖进 Xcode 工程或发给别人）
+# 没有 xcodebuild 时：dist/ios/lib/{iphoneos,iphonesimulator}/libander.a，同样压进 Ander-ios.zip
 ```
 
 `cargo pkg ios` 直接构建两个目标（`IPHONEOS_DEPLOYMENT_TARGET=16.0`，模拟器用 `iphonesimulator` SDK），
 不依赖 shell 脚本；缺目标或缺模板时报出可执行的修复命令。
 
+Rust 侧只产出静态库（`xcframework` 是库的集合，不是能双击运行的 app）：要装到手机上，得用
+`dist/ios/Template/` 在 Xcode 里建一个 iOS App 工程、链接它、Archive 出 `.ipa`。
+`Ander-ios.zip` 只是让这个库能拷走/传出去——Finder 里点得开，不会再是一团目录。
+
 Xcode 里新建 iOS App，链接上面的静态库与系统框架 `UIKit`、`QuartzCore`、`Metal`、`CoreText`、
 `CoreGraphics`、`CoreFoundation`，然后把 `Template/AnderView.swift` 与 `Template/AppIcon.appiconset`
-拖进工程（`AnderView` 内部调 `ander_create_view()`，见 `src/lib.rs`，唯一一处 `unsafe` 出口）。
+拖进工程（`AnderView` 内部调 `ander_create_view()`，见 `src/lib.rs`）。仓库里的 `unsafe` 只有两处：
+这个 C 入口，和 [`screenshot`](src/screenshot.rs) 里只读的 CoreGraphics 窗口查询；各自带
+`#[allow(unsafe_code)]` 与安全注释。
 
 ### 鸿蒙（HarmonyOS NEXT）
 
@@ -355,7 +367,7 @@ gh release create v0.2.0 dist/ander-macos-x86_64.dmg dist/ander-arm64-v8a.apk \
 | macOS | `dist/Ander.app`、`dist/ander-macos-x86_64.dmg` |
 | Windows | `dist/ander-windows-x86_64.zip`、`dist/ander-windows-x86_64-setup.exe` |
 | Android | `dist/ander-<abi>.apk`（多 ABI 时是 universal APK） |
-| iOS | `dist/ios/Ander.xcframework` + `dist/ios/Template/`，Xcode Archive → TestFlight |
+| iOS | `dist/ios/Ander-ios.zip`（内含 `Ander.xcframework` 或 `lib/`）+ `dist/ios/Template/`，Xcode Archive → TestFlight |
 | 收据 | `dist/ander.bundle.json`：每个产物的 bytes / sha256 / blake3 |
 
 发布检查单：`cargo pkg verify` 全绿、`cargo clippy` 无新增告警、`cargo pkg version` 后各清单一致、
