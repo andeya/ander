@@ -158,6 +158,11 @@ impl AppState {
     pub fn prefs_path(&self) -> Option<String> {
         self.prefs.path().map(|p| p.display().to_string())
     }
+
+    /// 最近一次写入是否成功；`false` 时设置页提示「改动不会保存」。
+    pub fn prefs_ok(&self) -> bool {
+        self.prefs.last_save_ok()
+    }
 }
 
 fn init() -> AppState {
@@ -575,22 +580,40 @@ fn on_key(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
     }
 }
 
+/// 应用配置；`init` 由调用方给，测试用内存偏好替换掉真实偏好。
+fn spec(init: fn() -> AppState) -> AppSpec<AppState> {
+    AppSpec {
+        scenes: SCENES,
+        poll: Some(poll),
+        on_key: Some(on_key),
+        ..AppSpec::new("Ander", (1120.0, 736.0), init, view)
+    }
+}
+
+/// 系统返回手势（Android 返回键/侧滑、iOS 边缘侧滑）：不在工作台时回工作台。
+/// 在工作台上返回 `false`，把手势交还系统（Android 退到后台）。
+fn back(s: &mut AppState, ev: rune::BackGestureEvent, tx: &mut Tx) -> bool {
+    if s.screen == Screen::Home {
+        return false;
+    }
+    if matches!(ev, rune::BackGestureEvent::Committed) {
+        s.go(Screen::Home, tx);
+    }
+    true
+}
+
 /// 构造应用（桌面 `run` 与 iOS `view_app` 共用同一份配置）。
 pub fn app() -> App<AppState> {
     // 运行时图标：Dock / 任务栏 / 窗口。打包成 .app 后以 Info.plist 的 icns 为准，无头运行不设置。
     if let Err(err) = rune::set_app_icon(include_bytes!("../assets/icon-256.png").to_vec()) {
         eprintln!("rune: 应用图标加载失败: {err}");
     }
-    let spec = AppSpec {
-        scenes: SCENES,
-        poll: Some(poll),
-        on_key: Some(on_key),
-        ..AppSpec::new("Ander", (1120.0, 736.0), init, view)
-    };
-    let app = App::new(spec).on_quit_request(|s: &mut AppState, _tx: &mut Tx| {
-        s.flush();
-        QuitResponse::Quit
-    });
+    let app = App::new(spec(init)).on_back_gesture(back).on_quit_request(
+        |s: &mut AppState, _tx: &mut Tx| {
+            s.flush();
+            QuitResponse::Quit
+        },
+    );
     #[cfg(target_os = "macos")]
     let app = app.chrome(rune::Chrome {
         full_size_content: true,
@@ -607,6 +630,40 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use rune::rune_json::Value;
+
+    /// 深度优先遍历无障碍树。
+    fn walk<'a>(node: &'a Value, f: &mut impl FnMut(&'a Value)) {
+        f(node);
+        if let Some(children) = node.get("children").and_then(|c| c.as_array()) {
+            for child in children {
+                walk(child, f);
+            }
+        }
+    }
+
+    /// 无障碍树里是否有节点文本包含 `needle`。
+    fn a11y_says(rt: &rune::Runtime<AppState>, needle: &str) -> bool {
+        let json = rt.accessibility_json();
+        let mut hit = false;
+        walk(&json, &mut |node| {
+            if let Some(name) = node.get("name").and_then(|n| n.as_str()) {
+                hit |= name.contains(needle);
+            }
+        });
+        hit
+    }
+
+    /// `[x, y, w, h]`；滚动容器之类没有布局盒的节点返回 `None`。
+    fn rect(node: &Value) -> Option<(f32, f32, f32, f32)> {
+        let b = node.get("bounds")?.as_array()?;
+        Some((
+            b.first()?.as_f64()? as f32,
+            b.get(1)?.as_f64()? as f32,
+            b.get(2)?.as_f64()? as f32,
+            b.get(3)?.as_f64()? as f32,
+        ))
+    }
 
     #[test]
     fn command_comma_opens_settings() {
@@ -696,24 +753,7 @@ mod tests {
     /// 首页卡片内的内容不得超出卡片自身宽度（曾因内层列没有宽度约束而溢出）。
     #[test]
     fn home_card_content_stays_inside_the_card() {
-        use rune::rune_json::Value;
         use rune::{Env, Runtime};
-
-        fn walk<'a>(node: &'a Value, f: &mut impl FnMut(&'a Value)) {
-            f(node);
-            if let Some(children) = node.get("children").and_then(|c| c.as_array()) {
-                for child in children {
-                    walk(child, f);
-                }
-            }
-        }
-
-        fn bounds(node: &Value) -> Option<(f32, f32)> {
-            let b = node.get("bounds")?.as_array()?;
-            let x = b.first()?.as_f64()? as f32;
-            let w = b.get(2)?.as_f64()? as f32;
-            Some((x, x + w))
-        }
 
         for width in [1120.0_f32, 760.0, 390.0] {
             let mut rt = Runtime::new(
@@ -725,7 +765,7 @@ mod tests {
             rt.frame(0.0);
             let json = rt.accessibility_json();
 
-            // 卡片是 key 为 tool-rent 的按钮节点卡片是 key 为 tool-rent 的按钮节点；它的后代都必须落在卡片左右边界内。
+            // 卡片是 key 为 tool-rent 的按钮节点；它的后代都必须落在卡片左右边界内。
             let mut card = None;
             walk(&json, &mut |node| {
                 if card.is_none() && node.get("key").and_then(|k| k.as_str()) == Some("tool-rent") {
@@ -733,18 +773,126 @@ mod tests {
                 }
             });
             let card = card.unwrap_or_else(|| panic!("no card node at width {width}"));
-            let (left, right) = bounds(&card).unwrap();
+            let (left, _, width_of_card, _) = rect(&card).unwrap();
+            let right = left + width_of_card;
             let mut checked = 0;
             walk(&card, &mut |node| {
-                let Some((l, r)) = bounds(node) else { return };
+                let Some((x, _, w, _)) = rect(node) else {
+                    return;
+                };
                 checked += 1;
                 assert!(
-                    l >= left - 0.5 && r <= right + 0.5,
-                    "child [{l}, {r}] escapes card [{left}, {right}] at width {width}"
+                    x >= left - 0.5 && x + w <= right + 0.5,
+                    "child [{x}, {}] escapes card [{left}, {right}] at width {width}",
+                    x + w
                 );
             });
             assert!(checked > 1, "card subtree carries bounds at width {width}");
         }
+    }
+
+    /// 无障碍树里的每个节点都应落在父节点盒子里：溢出、越界裁剪会在这里先暴露。
+    #[test]
+    fn accessibility_bounds_nest() {
+        use rune::{Env, Runtime};
+
+        let cases: [(&str, fn(&mut AppState)); 5] = [
+            ("home", |s| s.screen = Screen::Home),
+            ("settings", |s| s.screen = Screen::Settings),
+            ("rent", |s| s.screen = Screen::Tool("rent")),
+            ("home:no-search-match", |s| {
+                s.screen = Screen::Home;
+                s.search = TextEdit::new("zzz");
+            }),
+            ("missing-tool", |s| s.screen = Screen::Tool("missing")),
+        ];
+        for width in [1120.0_f32, 390.0] {
+            for (case, setup) in cases {
+                let mut state = init_with(Prefs::memory());
+                setup(&mut state);
+                let mut rt = Runtime::new(state, view, (width, 736.0), Env::new(false, 1.0));
+                rt.frame(0.0);
+                let json = rt.accessibility_json();
+                let mut checked = 0;
+                walk(&json, &mut |node| {
+                    let Some((px, py, pw, ph)) = rect(node) else {
+                        return;
+                    };
+                    // 滚动容器里的内容本来就比视口高：只校验横向不越界。
+                    let scrolls = node.get("role").and_then(|r| r.as_str()) == Some("scroll-view");
+                    let Some(children) = node.get("children").and_then(|c| c.as_array()) else {
+                        return;
+                    };
+                    for child in children {
+                        let Some((x, y, w, h)) = rect(child) else {
+                            continue;
+                        };
+                        if w <= 0.0 || h <= 0.0 {
+                            continue;
+                        }
+                        checked += 1;
+                        let label = child.get("key").and_then(|k| k.as_str()).unwrap_or("?");
+                        assert!(
+                            x >= px - 0.6
+                                && x + w <= px + pw + 0.6
+                                && (scrolls || (y >= py - 0.6 && y + h <= py + ph + 0.6)),
+                            "{label} [{x},{y},{w},{h}] escapes [{px},{py},{pw},{ph}] on {case} at {width}"
+                        );
+                    }
+                });
+                assert!(checked > 3, "a11y tree carries boxes on {case}");
+            }
+        }
+    }
+
+    /// 偏好写不进去时（目录只读、沙箱受限）设置页必须说出来，而不是静默丢改动。
+    #[test]
+    fn unwritable_prefs_are_reported_in_settings() {
+        use rune::{Env, Runtime};
+
+        let mut state = init_with(Prefs::at("/dev/null/ander/prefs.json"));
+        state.screen = Screen::Settings;
+        state.flush();
+        assert!(!state.prefs_ok(), "写入必然失败");
+
+        let mut rt = Runtime::new(state, view, (1120.0, 736.0), Env::new(false, 1.0));
+        rt.frame(0.0);
+        assert!(a11y_says(&rt, "偏好没有写入"), "设置页应提示偏好没有写入");
+
+        // 内存偏好正常时不应出现这条提示。
+        let mut ok_state = init_with(Prefs::memory());
+        ok_state.screen = Screen::Settings;
+        let mut rt = Runtime::new(ok_state, view, (1120.0, 736.0), Env::new(false, 1.0));
+        rt.frame(0.0);
+        assert!(!a11y_says(&rt, "偏好没有写入"), "内存后端不该报警");
+    }
+
+    /// 返回手势：工具页/设置页回工作台，工作台上交还系统。
+    #[test]
+    fn back_gesture_returns_home_then_falls_through() {
+        use rune::{BackGestureEvent, BackSwipeEdge, Env};
+
+        let app = App::new(spec(|| init_with(Prefs::memory()))).on_back_gesture(back);
+        let mut rt = app.headless_runtime((390.0, 844.0), Env::default());
+        rt.frame(0.0);
+
+        rt.update(|s, _| s.screen = Screen::Tool("rent"));
+        rt.frame(0.0);
+        assert!(
+            rt.back_gesture(BackGestureEvent::Started {
+                touch_y: 220.0,
+                edge: BackSwipeEdge::Left,
+            }),
+            "手势在工具页被应用接管"
+        );
+        rt.back_gesture(BackGestureEvent::Committed);
+        rt.frame(0.0);
+        assert_eq!(rt.state.screen, Screen::Home);
+
+        assert!(
+            !rt.back_gesture(BackGestureEvent::Committed),
+            "工作台上不拦截，交还系统"
+        );
     }
 
     #[test]

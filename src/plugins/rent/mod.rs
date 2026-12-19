@@ -280,6 +280,8 @@ fn amount_panel(
         .border(1.0, border)
         .child(
             col()
+                .w_full()
+                .min_w(0.0)
                 .gap(4.0)
                 .child(text(tag).font(k.ty.text_small_medium).color(k.c.text_muted))
                 .child(

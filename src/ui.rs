@@ -1,6 +1,6 @@
 //! 与业务无关的排版、金额格式化与页面骨架小工具。
 
-use rune::{col, el, icon as icon_el, row, text, El, Icon, ScrollSpec, TextStyle};
+use rune::{El, Icon, ScrollSpec, TextStyle, col, el, icon as icon_el, row, text};
 use rune_kit::Kit;
 
 /// 展示型标题字重更重、字距略紧，接近原生应用的页面标题。
@@ -133,11 +133,22 @@ pub fn page_scroll(inner: El) -> El {
 pub fn empty(k: &Kit, title: &str, body: &str) -> El {
     col()
         .w_full()
+        .min_w(0.0)
         .padding(28.0)
         .gap(6.0)
         .center()
-        .child(text(title).font(k.ty.body_medium).color(k.c.text_muted))
-        .child(text(body).font(k.ty.text_small).color(k.c.text_faint))
+        .child(
+            text(title)
+                .font(k.ty.body_medium)
+                .color(k.c.text_muted)
+                .wrap(),
+        )
+        .child(
+            text(body)
+                .font(k.ty.text_small)
+                .color(k.c.text_faint)
+                .wrap(),
+        )
 }
 
 #[cfg(test)]
@@ -153,6 +164,8 @@ mod tests {
         assert_eq!(decimal(1234567.891), "1,234,567.89");
         assert_eq!(decimal(-42.4), "-42.40");
         assert_eq!(decimal(f64::NAN), "0.00");
+        // 金额上限（calc::MAX_AMOUNT）下仍要精确，不能把「分」撑出 u64。
+        assert_eq!(decimal(1e9), "1,000,000,000.00");
         assert_eq!(money(1575.0), "¥1,575.00");
     }
 }

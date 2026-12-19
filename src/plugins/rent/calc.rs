@@ -14,6 +14,10 @@
 /// A 间比 B 间每月多付的固定差价。
 pub const DIFF: f64 = 150.0;
 
+/// 允许输入的金额上限（十亿）。再大的输入没有现实意义，
+/// 而且会让 `ui::decimal` 的「分」溢出 `u64`，显示成错误数字。
+pub const MAX_AMOUNT: f64 = 1e9;
+
 /// 四舍五入到分，与 JS `Math.round(v * 100) / 100` 一致。
 pub fn round2(v: f64) -> f64 {
     (v * 100.0).round() / 100.0
@@ -37,7 +41,7 @@ pub fn parse_amount(raw: &str) -> Option<f64> {
         return None;
     }
     let v: f64 = buf.parse().ok()?;
-    (v.is_finite() && v >= 0.0).then_some(v)
+    (v.is_finite() && (0.0..=MAX_AMOUNT).contains(&v)).then_some(v)
 }
 
 /// 一次计算的全部结果；`valid == false` 时其余金额为 0（总费用低于基础房租）。
@@ -150,5 +154,8 @@ mod tests {
         assert_eq!(parse_amount("1.2.3"), None);
         assert_eq!(parse_amount("-5"), None);
         assert_eq!(parse_amount("abc"), None);
+        // 超过上限：输入框里不会有大于十亿的房租，且大数会撑破金额格式的整数部分。
+        assert_eq!(parse_amount("1000000000"), Some(1e9));
+        assert_eq!(parse_amount("99999999999"), None);
     }
 }

@@ -21,7 +21,7 @@ Rune 依赖固定在 `Cargo.toml` 里的一个不可变 rev 上，`rune` 与 `ru
 
 ```sh
 cargo run                      # 桌面运行（依赖已在 dev profile 里开优化，交互不卡）
-cargo test                     # 单元测试 + 无窗口 UI 测试（1314 个）
+cargo test                     # 单元测试 + 无窗口 UI 测试（17 个）
 cargo run --release            # 日常使用建议这个，渲染更顺
 cargo run -- --snap out.png --size 1120x736 --theme dark   # 无窗口截图
 cargo run -- --snap out.png --scene settings               # 指定快照场景
@@ -45,8 +45,9 @@ RUNE_CPU_FIRST=only cargo run -- --snap out.png --scene settings --theme dark
   不会读也不会改写你的真实设置，快照只由 `--scene` / `--theme` / `--size` 决定。
 - **帧耗时自检**：每次运行 Rune 都会打印 `frame cpu mean/p95`，例如
   `first frame 63.67 ms, frame cpu mean 63.667 ms`。这就是「卡不卡」的客观指标。
-- **实测（本机 macOS 12.6，CPU 渲染，1120×736）**：依赖未优化时首帧 907 ms；
-  在 `Cargo.toml` 里给依赖开 `opt-level = 3` 后降到 63 ms。GPU 渲染会更快，见下。
+- **实测（本机 macOS 12.6，1120×736）**：依赖未优化时首帧 907 ms；给依赖开 `opt-level = 3` 后 63 ms。
+  剩下的时间几乎全在 CPU 光栅化：进程内重建整棵界面 + 布局只需 11.5 ms（空白 `el()` 为 0.3 ms），
+  由 `--snap` 报出的几十毫秒是软渲染画字，GPU 路径上不存在。
 
 ### 性能
 
@@ -165,6 +166,9 @@ scripts/package-android.sh --abi arm64-v8a           # 调试包 → dist/ander-
 scripts/package-android.sh --abi arm64-v8a --release # 发布包
 adb install -r dist/ander-arm64-v8a.apk
 ```
+
+手机上的返回（Android 返回键 / 侧滑、iOS 边缘侧滑）由应用接管：不在工作台时回到工作台，
+在工作台上把手势交还系统（Android 退到后台，保留界面状态）。
 
 脚本不需要 Gradle：`cargo build --target …` → `llvm-strip` → `aapt2 compile/link`（`android/res` 图标）→
 `kotlinc` 编译 Rune 的 Kotlin 宿主（从 `rune` crate 源码里取）→ `d8` → 16 KiB 页对齐 → 签名。

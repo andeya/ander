@@ -1,7 +1,7 @@
 //! 设置页：外观（跟随系统 / 浅色 / 深色）与关于信息。
 
-use rune::{col, text, El, Tx};
-use rune_kit::{Kit, SegmentedControl};
+use rune::{El, Tx, col, text};
+use rune_kit::{Callout, Kit, SegmentedControl};
 
 use crate::app::{AppState, ThemeMode, VERSION};
 use crate::icons;
@@ -43,6 +43,16 @@ fn appearance(s: &AppState, k: &Kit) -> El {
 
 fn about(s: &AppState, k: &Kit) -> El {
     let mut card = ui::card(k).gap(10.0);
+    if !s.prefs_ok() {
+        card = card.child(
+            Callout::danger()
+                .title("偏好没有写入")
+                .description(
+                    "界面改动可以正常使用，但退出后不会保留。请检查偏好文件所在目录的权限。",
+                )
+                .build(k),
+        );
+    }
     card = card
         .child(text("关于").font(k.ty.ui_medium).color(k.c.text_base))
         .child(ui::fact(k, "版本", format!("v{VERSION}"), false))
