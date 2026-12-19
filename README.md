@@ -161,6 +161,10 @@ cargo pkg mac --release          # → dist/Ander.app + dist/ander.bundle.json
 cargo pkg mac --release --dmg    # → 另加 dist/ander-macos-x86_64.dmg
 ```
 
+`--dmg` 必须配 `--release`：debug 二进制带完整调试信息（约 85 MB），上游 `hdiutil create -srcfolder`
+按源目录估算卷大小且不留余量，会以「设备上无剩余空间」失败（macOS 12.6 实测复现）。
+`cargo pkg mac` 对 `--dmg` 不带 `--release` 的组合直接报错，不让它烂在 hdiutil 里。
+
 `rune bundle` 做的事：`cargo build` → 生成 `Info.plist`（显示名、bundle id、最低系统 13.0、类别、版权、图标）
 → 组装 `.app`（`MacOS/ander`、`PkgInfo`、`Resources/AppIcon.icns`）→ `codesign`（默认 ad-hoc，可选 hardened runtime）
 → `hdiutil` 出 dmg。签名与公证走环境变量和上游标志：

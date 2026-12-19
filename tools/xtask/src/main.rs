@@ -67,19 +67,24 @@ cargo pkg — Ander 的打包入口（转发给 Rune 官方 CLI）
 /// 与 `Cargo.toml` 依赖同一个 rev 的 `rune`；缺失时从 cargo 的 git checkout 现场安装。
 /// 装在仓库内 `target/rune-cli`，不依赖 PATH，也不污染用户的 `~/.cargo/bin`。
 fn rune_cli(root: &Path) -> Result<PathBuf, String> {
+    let rev = pinned_rev(root)?;
     let dir = root.join("target/rune-cli");
     let bin = dir
         .join("bin")
         .join(if cfg!(windows) { "rune.exe" } else { "rune" });
-    if bin.is_file() {
+    // 按 rev 记账：升级 Rune 后旧的 rune 会悄悄沿用旧 CLI，打包行为与依赖不一致。
+    let stamp = dir.join("REV");
+    let current = fs::read_to_string(&stamp).ok();
+    if bin.is_file() && current.as_deref().map(str::trim) == Some(rev.as_str()) {
         return Ok(bin);
     }
 
     let src = rune_cli_src(root)?;
     println!(
-        "+ cargo install --path {} --root {}（首次使用，约 1–2 分钟）",
+        "+ cargo install --path {} --root {}（rev {}，约 1–2 分钟）",
         src.display(),
-        dir.display()
+        dir.display(),
+        &rev[..rev.len().min(12)]
     );
     let src = src.to_string_lossy().into_owned();
     let dest = dir.to_string_lossy().into_owned();
@@ -89,11 +94,11 @@ fn rune_cli(root: &Path) -> Result<PathBuf, String> {
         root,
     )?;
 
-    if bin.is_file() {
-        Ok(bin)
-    } else {
-        Err(format!("安装后仍找不到 {}", bin.display()))
+    if !bin.is_file() {
+        return Err(format!("安装后仍找不到 {}", bin.display()));
     }
+    fs::write(&stamp, format!("{rev}\n")).map_err(|e| e.to_string())?;
+    Ok(bin)
 }
 
 /// `Cargo.toml` 里固定的 Rune rev。
@@ -175,6 +180,13 @@ fn mac(root: &Path, args: &[String]) -> Result<(), String> {
         }
     }
     if !release {
+        if formats.iter().any(|f| *f == "dmg") {
+            return Err(
+                "dmg 需要 --release：debug 二进制带完整调试信息（约 85 MB），上游 `hdiutil create -srcfolder` \
+                 按源目录估算卷大小、不留余量，会以「设备上无剩余空间」失败"
+                    .into(),
+            );
+        }
         argv.push("--debug".to_string());
     }
     if !argv.iter().any(|a| a == "--format") {
