@@ -1,7 +1,9 @@
 //! Ander — 一个用 [Rune](https://github.com/anomalyco/rune) 写的个人工具集。
 //!
 //! 结构：
-//! - [`app`]：窗口外壳、导航、主题与偏好持久化；
+//! - [`app`]：窗口外壳、分栏布局与导航；
+//! - [`state`]：唯一可变状态与偏好持久化；
+//! - [`theme`]：深浅调色板；
 //! - [`plugins`]：工具插件注册表，每个工具是一个自包含模块；
 //! - [`settings`]：设置页（外观跟随系统 / 浅色 / 深色）；
 //! - [`ui`]：与业务无关的排版、金额格式化等小工具。
@@ -12,6 +14,8 @@ pub mod app;
 pub mod icons;
 pub mod plugins;
 pub mod settings;
+pub mod state;
+pub mod theme;
 pub mod ui;
 
 /// 启动应用（桌面、Android、iOS、Web 共用）。

@@ -6,7 +6,7 @@ use rune::prefs::Prefs;
 use rune::{El, InputMode, TextEdit, Tx, col, row, text};
 use rune_kit::{Button, ButtonVariant, Callout, ControlSize, Field, Kit, TextInput};
 
-use crate::app::AppState;
+use crate::state::AppState;
 use crate::ui;
 
 use super::{Group, Tool};

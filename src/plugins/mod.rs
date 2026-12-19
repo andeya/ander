@@ -12,7 +12,7 @@ pub mod rent;
 use rune::{El, Icon};
 use rune_kit::Kit;
 
-use crate::app::AppState;
+use crate::state::AppState;
 
 /// 侧边栏分组。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

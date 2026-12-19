@@ -1,0 +1,292 @@
+//! 外壳测试：真实 Rune 运行时 + 无障碍树，验证渲染结果与导航行为。
+
+use rune::prefs::Prefs;
+use rune::{KeyEvent, TextEdit};
+
+use crate::state::{init_with, screen_from_key};
+use crate::theme::ThemeMode;
+
+use super::*;
+use rune::rune_json::Value;
+
+/// 深度优先遍历无障碍树。
+fn walk<'a>(node: &'a Value, f: &mut impl FnMut(&'a Value)) {
+    f(node);
+    if let Some(children) = node.get("children").and_then(|c| c.as_array()) {
+        for child in children {
+            walk(child, f);
+        }
+    }
+}
+
+/// 无障碍树里是否有节点文本包含 `needle`。
+fn a11y_says(rt: &rune::Runtime<AppState>, needle: &str) -> bool {
+    let json = rt.accessibility_json();
+    let mut hit = false;
+    walk(&json, &mut |node| {
+        if let Some(name) = node.get("name").and_then(|n| n.as_str()) {
+            hit |= name.contains(needle);
+        }
+    });
+    hit
+}
+
+/// `[x, y, w, h]`；滚动容器之类没有布局盒的节点返回 `None`。
+fn rect(node: &Value) -> Option<(f32, f32, f32, f32)> {
+    let b = node.get("bounds")?.as_array()?;
+    Some((
+        b.first()?.as_f64()? as f32,
+        b.get(1)?.as_f64()? as f32,
+        b.get(2)?.as_f64()? as f32,
+        b.get(3)?.as_f64()? as f32,
+    ))
+}
+
+#[test]
+fn command_comma_opens_settings() {
+    use rune::{Key, Mods};
+
+    let comma = KeyEvent {
+        key: Key::Command(','),
+        mods: Mods::default(),
+    };
+    assert_eq!(shortcut(&comma), Some(Screen::Settings));
+    let other = KeyEvent {
+        key: Key::Command('k'),
+        mods: Mods::default(),
+    };
+    assert_eq!(shortcut(&other), None);
+}
+
+#[test]
+fn prefs_roundtrip_restores_screen_theme_and_inputs() {
+    let path = std::env::temp_dir().join(format!("ander-prefs-{}.json", std::process::id()));
+    let _ = std::fs::remove_file(&path);
+    let mut state = init_with(Prefs::at(path.clone()));
+    state.screen = Screen::Tool("rent");
+    state.theme = ThemeMode::Dark;
+    state.tools.rent.total = TextEdit::new("4000");
+    state.flush();
+
+    let restored = init_with(Prefs::at(path.clone()));
+    assert_eq!(restored.screen, Screen::Tool("rent"));
+    assert_eq!(restored.theme, ThemeMode::Dark);
+    assert_eq!(restored.tools.rent.total.text, "4000");
+    assert_eq!(restored.tools.rent.base.text, "2500");
+
+    // 设置页与「跟随系统」同样能往返，未知 id 回退到工作台。
+    let mut state = restored;
+    state.screen = Screen::Settings;
+    state.theme = ThemeMode::System;
+    state.flush();
+    let restored = init_with(Prefs::at(path.clone()));
+    assert_eq!(restored.screen, Screen::Settings);
+    assert_eq!(restored.theme, ThemeMode::System);
+    assert_eq!(screen_from_key(Some("no-such-tool")), Screen::Home);
+}
+
+#[test]
+fn desktop_shell_renders_both_screens() {
+    use rune::{Env, Runtime};
+
+    let mut rt = Runtime::new(
+        init_with(Prefs::memory()),
+        view,
+        (1120.0, 736.0),
+        Env::new(false, 1.0),
+    );
+    rt.frame(0.0);
+    assert!(rt.find("nav-home").is_some(), "sidebar home row");
+    assert!(rt.find("tool-rent").is_some(), "home tool card");
+    assert!(rt.find("nav-settings").is_some(), "sidebar settings row");
+
+    rt.update(|s, _| s.screen = Screen::Tool("rent"));
+    rt.frame(0.0);
+    assert!(rt.find("rent-base").is_some());
+    assert!(rt.find("rent-total").is_some());
+    assert!(rt.find("rent-a").is_some());
+    assert!(rt.find("rent-b").is_some());
+
+    rt.update(|s, _| s.screen = Screen::Settings);
+    rt.frame(0.0);
+    assert!(rt.find("settings-theme").is_some(), "appearance control");
+    assert!(
+        rt.find("nav-settings").is_some(),
+        "settings row stays selected"
+    );
+}
+
+/// 首页卡片内的内容不得超出卡片自身宽度（曾因内层列没有宽度约束而溢出）。
+#[test]
+fn home_card_content_stays_inside_the_card() {
+    use rune::{Env, Runtime};
+
+    for width in [1120.0_f32, 760.0, 390.0] {
+        let mut rt = Runtime::new(
+            init_with(Prefs::memory()),
+            view,
+            (width, 736.0),
+            Env::new(false, 1.0),
+        );
+        rt.frame(0.0);
+        let json = rt.accessibility_json();
+
+        // 卡片是 key 为 tool-rent 的按钮节点；它的后代都必须落在卡片左右边界内。
+        let mut card = None;
+        walk(&json, &mut |node| {
+            if card.is_none() && node.get("key").and_then(|k| k.as_str()) == Some("tool-rent") {
+                card = Some(node.clone());
+            }
+        });
+        let card = card.unwrap_or_else(|| panic!("no card node at width {width}"));
+        let (left, _, width_of_card, _) = rect(&card).unwrap();
+        let right = left + width_of_card;
+        let mut checked = 0;
+        walk(&card, &mut |node| {
+            let Some((x, _, w, _)) = rect(node) else {
+                return;
+            };
+            checked += 1;
+            assert!(
+                x >= left - 0.5 && x + w <= right + 0.5,
+                "child [{x}, {}] escapes card [{left}, {right}] at width {width}",
+                x + w
+            );
+        });
+        assert!(checked > 1, "card subtree carries bounds at width {width}");
+    }
+}
+
+/// 无障碍树里的每个节点都应落在父节点盒子里：溢出、越界裁剪会在这里先暴露。
+#[test]
+fn accessibility_bounds_nest() {
+    use rune::{Env, Runtime};
+
+    let cases: [(&str, fn(&mut AppState)); 5] = [
+        ("home", |s| s.screen = Screen::Home),
+        ("settings", |s| s.screen = Screen::Settings),
+        ("rent", |s| s.screen = Screen::Tool("rent")),
+        ("home:no-search-match", |s| {
+            s.screen = Screen::Home;
+            s.search = TextEdit::new("zzz");
+        }),
+        ("missing-tool", |s| s.screen = Screen::Tool("missing")),
+    ];
+    for width in [1120.0_f32, 390.0] {
+        for (case, setup) in cases {
+            let mut state = init_with(Prefs::memory());
+            setup(&mut state);
+            let mut rt = Runtime::new(state, view, (width, 736.0), Env::new(false, 1.0));
+            rt.frame(0.0);
+            let json = rt.accessibility_json();
+            let mut checked = 0;
+            walk(&json, &mut |node| {
+                let Some((px, py, pw, ph)) = rect(node) else {
+                    return;
+                };
+                // 滚动容器里的内容本来就比视口高：只校验横向不越界。
+                let scrolls = node.get("role").and_then(|r| r.as_str()) == Some("scroll-view");
+                let Some(children) = node.get("children").and_then(|c| c.as_array()) else {
+                    return;
+                };
+                for child in children {
+                    let Some((x, y, w, h)) = rect(child) else {
+                        continue;
+                    };
+                    if w <= 0.0 || h <= 0.0 {
+                        continue;
+                    }
+                    checked += 1;
+                    let label = child.get("key").and_then(|k| k.as_str()).unwrap_or("?");
+                    assert!(
+                        x >= px - 0.6
+                            && x + w <= px + pw + 0.6
+                            && (scrolls || (y >= py - 0.6 && y + h <= py + ph + 0.6)),
+                        "{label} [{x},{y},{w},{h}] escapes [{px},{py},{pw},{ph}] on {case} at {width}"
+                    );
+                }
+            });
+            assert!(checked > 3, "a11y tree carries boxes on {case}");
+        }
+    }
+}
+
+/// 偏好写不进去时（目录只读、沙箱受限）设置页必须说出来，而不是静默丢改动。
+#[test]
+fn unwritable_prefs_are_reported_in_settings() {
+    use rune::{Env, Runtime};
+
+    let mut state = init_with(Prefs::at("/dev/null/ander/prefs.json"));
+    state.screen = Screen::Settings;
+    state.flush();
+    assert!(!state.prefs_ok(), "写入必然失败");
+
+    let mut rt = Runtime::new(state, view, (1120.0, 736.0), Env::new(false, 1.0));
+    rt.frame(0.0);
+    assert!(a11y_says(&rt, "偏好没有写入"), "设置页应提示偏好没有写入");
+
+    // 内存偏好正常时不应出现这条提示。
+    let mut ok_state = init_with(Prefs::memory());
+    ok_state.screen = Screen::Settings;
+    let mut rt = Runtime::new(ok_state, view, (1120.0, 736.0), Env::new(false, 1.0));
+    rt.frame(0.0);
+    assert!(!a11y_says(&rt, "偏好没有写入"), "内存后端不该报警");
+}
+
+/// 返回手势：工具页/设置页回工作台，工作台上交还系统。
+#[test]
+fn back_gesture_returns_home_then_falls_through() {
+    use rune::{BackGestureEvent, BackSwipeEdge, Env};
+
+    let app = App::new(spec(|| init_with(Prefs::memory()))).on_back_gesture(back);
+    let mut rt = app.headless_runtime((390.0, 844.0), Env::default());
+    rt.frame(0.0);
+
+    rt.update(|s, _| s.screen = Screen::Tool("rent"));
+    rt.frame(0.0);
+    assert!(
+        rt.back_gesture(BackGestureEvent::Started {
+            touch_y: 220.0,
+            edge: BackSwipeEdge::Left,
+        }),
+        "手势在工具页被应用接管"
+    );
+    rt.back_gesture(BackGestureEvent::Committed);
+    rt.frame(0.0);
+    assert_eq!(rt.state.screen, Screen::Home);
+
+    assert!(
+        !rt.back_gesture(BackGestureEvent::Committed),
+        "工作台上不拦截，交还系统"
+    );
+}
+
+#[test]
+fn rent_invalid_total_shows_placeholder_instead_of_zero() {
+    use rune::{Env, Runtime};
+
+    let mut state = init_with(Prefs::memory());
+    state.screen = Screen::Tool("rent");
+    state.tools.rent.total = TextEdit::new("1000");
+    let mut rt = Runtime::new(state, view, (1120.0, 736.0), Env::new(false, 1.0));
+    rt.frame(0.0);
+    let a11y = rt.accessibility_json().to_string();
+    assert!(a11y.contains("—"), "invalid amounts render a placeholder");
+    assert!(
+        !a11y.contains("¥0.00"),
+        "no zero amount is shown as a result"
+    );
+}
+
+#[test]
+fn mobile_shell_shows_header_back_button() {
+    use rune::{Env, Runtime};
+
+    let mut state = init_with(Prefs::memory());
+    state.screen = Screen::Tool("rent");
+    let mut rt = Runtime::new(state, view, (390.0, 780.0), Env::new(true, 2.0));
+    rt.set_safe_area([59.0, 0.0, 34.0, 0.0]);
+    rt.frame(0.0);
+    assert!(rt.find("nav-back").is_some());
+    assert!(rt.find("rent-total").is_some());
+}

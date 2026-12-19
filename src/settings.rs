@@ -3,9 +3,10 @@
 use rune::{El, Tx, col, text};
 use rune_kit::{Callout, Kit, SegmentedControl};
 
-use crate::app::{AppState, ThemeMode, VERSION};
 use crate::icons;
 use crate::plugins;
+use crate::state::{AppState, VERSION};
+use crate::theme::ThemeMode;
 use crate::ui;
 
 pub fn page(s: &AppState, k: &Kit) -> El {
