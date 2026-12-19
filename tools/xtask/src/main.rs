@@ -24,6 +24,7 @@ fn main() {
     };
 
     let result = match cmd.as_str() {
+        "all" => all(&root, rest),
         "mac" => mac(&root, rest),
         "android" => android(&root, rest),
         "ios" => ios(&root, rest),
@@ -49,6 +50,7 @@ fn usage() {
         "\
 cargo pkg — Ander 的打包入口（转发给 Rune 官方 CLI）
 
+  cargo pkg all     [--release]                       依次打 macOS(dmg)/Windows/Android/iOS
   cargo pkg mac     [--release] [--dmg] [--out DIR]   打包 macOS .app / dmg
   cargo pkg android [--abi arm64-v8a] [--release]     打包 APK
   cargo pkg ios     [--release] [--out DIR] [--dry-run]  产出 iOS 静态库 + Xcode 模板
@@ -60,6 +62,48 @@ cargo pkg — Ander 的打包入口（转发给 Rune 官方 CLI）
 打包配置在 rune.toml（[bundle] / [android]），命令行只覆盖本次需要的项。
 "
     );
+}
+
+/// 全平台打包：一个平台失败不影响其余平台，最后统一报告。
+///
+/// 每个平台仍然是原来那个子命令（`mac`/`windows`/`android`/`ios`），这里只负责顺序与汇总；
+/// macOS 一律产出 dmg，因为 `all` 的目标就是「一次拿到所有交付物」。
+fn all(root: &Path, rest: &[String]) -> Result<(), String> {
+    let mac_args = with_dmg(rest);
+    let mut failed = Vec::new();
+    let mut step = |label: &'static str, args: &[String], run: fn(&Path, &[String]) -> Result<(), String>| {
+        println!("\n==> {label}");
+        if let Err(why) = run(root, args) {
+            eprintln!("!! {label} 失败：{why}");
+            failed.push(label);
+        }
+    };
+    step("macOS", &mac_args, mac);
+    step("Windows", rest, windows);
+    step("Android", rest, android);
+    step("iOS", rest, ios);
+    match failure_summary(&failed) {
+        Some(why) => Err(why),
+        None => Ok(()),
+    }
+}
+
+/// macOS 那一步总带 `--dmg`；重复的 `--dmg` 会让下游收到两遍。
+fn with_dmg(rest: &[String]) -> Vec<String> {
+    let mut args = rest.to_vec();
+    if !args.iter().any(|a| a == "--dmg") {
+        args.push("--dmg".to_owned());
+    }
+    args
+}
+
+/// 全部成功返回 `None`，否则一行说明哪些平台失败。
+fn failure_summary(failed: &[&str]) -> Option<String> {
+    match failed {
+        [] => None,
+        [one] => Some(format!("1 个平台打包失败：{one}")),
+        many => Some(format!("{} 个平台打包失败：{}", many.len(), many.join("、"))),
+    }
 }
 
 // ---------------------------------------------------------------- Rune CLI
@@ -908,6 +952,22 @@ mod tests {
     use super::*;
 
     const MANIFEST: &str = "[package]\nname = \"ander\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n[dependencies]\nander = { version = \"9.9.9\" }\n";
+
+    #[test]
+    fn all_packaging_always_asks_for_the_dmg() {
+        assert_eq!(with_dmg(&["--release".into()]), ["--release", "--dmg"]);
+        // 已经写了 dmg 就不重复：重复参数会让下游命令拿到两遍。
+        assert_eq!(with_dmg(&["--release".into(), "--dmg".into()]), ["--release", "--dmg"]);
+    }
+
+    #[test]
+    fn all_packaging_summarizes_only_real_failures() {
+        assert_eq!(failure_summary(&[]), None);
+        assert_eq!(
+            failure_summary(&["Windows", "iOS"]).as_deref(),
+            Some("2 个平台打包失败：Windows、iOS")
+        );
+    }
 
     #[test]
     fn version_bump_touches_only_the_package_line() {

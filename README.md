@@ -98,6 +98,7 @@ cargo tree out.json --scene rent                  # = cargo run -- --tree ...
 cargo scenes                                      # = cargo run -- --list-scenes
 
 # 打包与维护：cargo pkg <子命令>，转发给 Rune 官方 CLI
+cargo pkg all     [--release]           # 依次打 macOS(dmg)/Windows/Android/iOS，一个失败不影响其余
 cargo pkg mac     [--release] [--dmg]   # macOS .app + dmg（rune bundle）
 cargo pkg android [--abi arm64-v8a] [--release]
 cargo pkg ios     [--release] [--out DIR]
