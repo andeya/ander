@@ -1,0 +1,158 @@
+//! 与业务无关的排版、金额格式化与页面骨架小工具。
+
+use rune::{col, el, icon as icon_el, row, text, El, Icon, ScrollSpec, TextStyle};
+use rune_kit::Kit;
+
+/// 展示型标题字重更重、字距略紧，接近原生应用的页面标题。
+pub fn display(k: &Kit, points: f32) -> TextStyle {
+    let size = k.text_size(points);
+    TextStyle::new(size, 620.0).lh(size * 1.22).tracking(-0.01)
+}
+
+/// 等宽数字，避免金额变化时左右抖动。
+pub fn numeric(style: TextStyle) -> TextStyle {
+    style.features("'tnum' 1")
+}
+
+/// `1234.5` → `1,234.50`。始终两位小数，负数带 `-`。
+pub fn decimal(v: f64) -> String {
+    if !v.is_finite() {
+        return "0.00".to_owned();
+    }
+    let neg = v < 0.0;
+    let cents = (v.abs() * 100.0).round() as u64;
+    let int = cents / 100;
+    let frac = (cents % 100) as u32;
+    let digits = int.to_string();
+    let len = digits.len();
+    let mut out = String::with_capacity(len + len / 3 + 5);
+    if neg {
+        out.push('-');
+    }
+    for (i, b) in digits.bytes().enumerate() {
+        if i > 0 && (len - i) % 3 == 0 {
+            out.push(',');
+        }
+        out.push(b as char);
+    }
+    out.push('.');
+    out.push((b'0' + (frac / 10) as u8) as char);
+    out.push((b'0' + (frac % 10) as u8) as char);
+    out
+}
+
+/// `1234.5` → `¥1,234.50`。
+pub fn money(v: f64) -> String {
+    let mut s = String::with_capacity(16);
+    s.push('¥');
+    s.push_str(&decimal(v));
+    s
+}
+
+/// 图标徽标本：强调色低透明度底 + 强调色图标。
+pub fn icon_badge(k: &Kit, icon: &'static Icon, size: f32) -> El {
+    el().size(size, size)
+        .radius(k.radius.md * size / 36.0)
+        .fill(k.c.bg_accent.alpha(0.12))
+        .center()
+        .child(icon_el(icon, size * 0.5).color(k.c.icon_accent))
+}
+
+/// 页面大标题：图标、标题、一句话说明。
+pub fn heading(k: &Kit, icon: &'static Icon, title: &str, subtitle: &str) -> El {
+    row()
+        .w_full()
+        .gap(14.0)
+        .center_y()
+        .child(icon_badge(k, icon, 42.0))
+        .child(
+            col()
+                .gap(3.0)
+                .grow(1.0)
+                .min_w(0.0)
+                .child(text(title).font(display(k, 23.0)).color(k.c.text_base))
+                .child(text(subtitle).font(k.ty.ui).color(k.c.text_muted).wrap()),
+        )
+}
+
+/// 内容卡片：一层底色 + 弱边框，内容纵向堆叠。
+pub fn card(k: &Kit) -> El {
+    col()
+        .w_full()
+        .gap(14.0)
+        .padding(18.0)
+        .radius(k.radius.lg)
+        .fill(k.c.layer_01)
+        .border(1.0, k.c.border_weak)
+}
+
+/// 小节标签，例如「分摊结果」。
+pub fn label(k: &Kit, s: &str) -> El {
+    let style = TextStyle {
+        tracking: 0.02,
+        ..k.ty.text_xsmall_medium
+    };
+    text(s).font(style).color(k.c.text_faint)
+}
+
+/// 1 pt 分隔线。
+pub fn divider(k: &Kit) -> El {
+    el().w_full().h(1.0).fill(k.c.border_weak)
+}
+
+/// 「标签 — 数值」一行，用于明细列表。
+pub fn fact(k: &Kit, name: &str, value: String, strong: bool) -> El {
+    let style = numeric(if strong { k.ty.ui_medium } else { k.ty.ui });
+    row()
+        .w_full()
+        .center_y()
+        .justify_between()
+        .gap(12.0)
+        .child(text(name).font(k.ty.ui).color(k.c.text_muted))
+        .child(text(value).font(style).color(if strong {
+            k.c.text_base
+        } else {
+            k.c.text_muted
+        }))
+}
+
+/// 竖向可滚动页面容器：占满剩余高度，内边距由调用方给。
+pub fn page_scroll(inner: El) -> El {
+    col()
+        .key("page-scroll")
+        .w_full()
+        .grow(1.0)
+        .min_h(0.0)
+        .scroll(ScrollSpec {
+            stick_bottom: false,
+        })
+        .child(inner)
+}
+
+/// 空状态提示。
+pub fn empty(k: &Kit, title: &str, body: &str) -> El {
+    col()
+        .w_full()
+        .padding(28.0)
+        .gap(6.0)
+        .center()
+        .child(text(title).font(k.ty.body_medium).color(k.c.text_muted))
+        .child(text(body).font(k.ty.text_small).color(k.c.text_faint))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn decimal_groups_thousands_and_keeps_two_places() {
+        assert_eq!(decimal(0.0), "0.00");
+        assert_eq!(decimal(1.5), "1.50");
+        assert_eq!(decimal(999.999), "1,000.00");
+        assert_eq!(decimal(1234.5), "1,234.50");
+        assert_eq!(decimal(1234567.891), "1,234,567.89");
+        assert_eq!(decimal(-42.4), "-42.40");
+        assert_eq!(decimal(f64::NAN), "0.00");
+        assert_eq!(money(1575.0), "¥1,575.00");
+    }
+}

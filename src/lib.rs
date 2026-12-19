@@ -1,0 +1,40 @@
+//! Ander — 一个用 [Rune](https://github.com/anomalyco/rune) 写的个人工具集。
+//!
+//! 结构：
+//! - [`app`]：窗口外壳、导航、主题与偏好持久化；
+//! - [`plugins`]：工具插件注册表，每个工具是一个自包含模块；
+//! - [`settings`]：设置页（外观跟随系统 / 浅色 / 深色）；
+//! - [`ui`]：与业务无关的排版、金额格式化等小工具。
+
+#![deny(unsafe_code)]
+
+pub mod app;
+pub mod icons;
+pub mod plugins;
+pub mod settings;
+pub mod ui;
+
+/// 启动应用（桌面、Android、iOS、Web 共用）。
+pub fn start() {
+    app::run();
+}
+
+#[cfg(target_arch = "wasm32")]
+#[wasm_bindgen::prelude::wasm_bindgen(start)]
+pub fn wasm_start() {
+    start();
+}
+
+#[cfg(target_os = "android")]
+rune::android_main!(start);
+
+/// iOS 宿主（SwiftUI / UIKit）调用的 C 入口：返回 +1 retain 的 `UIView *`。
+///
+/// 链接 `libander.a` 后由 `RuneHostView(factory:)` / `RuneViewController` 调用；
+/// 用 `rune_ios_view_destroy` 或交给 Swift 的 `Unmanaged<UIView>` 释放。
+#[cfg(target_os = "ios")]
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+pub extern "C" fn ander_create_view() -> *mut std::ffi::c_void {
+    rune::ios::view_app(app::app())
+}
