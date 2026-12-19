@@ -167,37 +167,115 @@ fn rune(root: &Path, args: &[String], envs: &[(&str, String)]) -> Result<(), Str
 
 // ---------------------------------------------------------------- 各平台
 
-/// macOS：`rune bundle` 生成 .app（含 Info.plist、签名）与可选 dmg。
+/// macOS：`rune bundle` 生成 .app（含 Info.plist、签名），`--dmg` 的安装盘自己组装。
+///
+/// 上游的 dmg 只是一句 `hdiutil create -srcfolder dist/Ander.app`：卷里只有 app，
+/// 没有 `/Applications` 快捷方式，Finder 里自然没有可以拖进去的「应用程序」图标。
+/// 这里先铺 staging 目录（app + Applications 符号链接）再压成 UDZO，双击就能拖拽安装。
+struct MacArgs {
+    dmg: bool,
+    release: bool,
+    passthrough: Vec<String>,
+}
+
 fn mac(root: &Path, args: &[String]) -> Result<(), String> {
-    let mut formats = vec!["app"];
-    let mut argv = vec!["bundle".to_string()];
-    let mut release = false;
+    let mut parsed = MacArgs {
+        dmg: false,
+        release: false,
+        passthrough: Vec::new(),
+    };
     for arg in args {
         match arg.as_str() {
-            "--release" => release = true,
-            "--dmg" => formats.push("dmg"),
-            other => argv.push(other.to_string()),
+            "--release" => parsed.release = true,
+            "--dmg" => parsed.dmg = true,
+            other => parsed.passthrough.push(other.to_string()),
         }
     }
-    if !release {
-        if formats.iter().any(|f| *f == "dmg") {
-            return Err(
-                "dmg 需要 --release：debug 二进制带完整调试信息（约 85 MB），上游 `hdiutil create -srcfolder` \
-                 按源目录估算卷大小、不留余量，会以「设备上无剩余空间」失败"
-                    .into(),
-            );
-        }
+    run_mac(root, parsed)
+}
+
+fn run_mac(root: &Path, parsed: MacArgs) -> Result<(), String> {
+    let mut argv = vec!["bundle".to_string()];
+    argv.extend(parsed.passthrough);
+    if !parsed.release {
         argv.push("--debug".to_string());
     }
     if !argv.iter().any(|a| a == "--format") {
+        // 只要 .app：dmg 由 write_dmg 组装，别让上游漏掉 Applications 快捷方式。
         argv.push("--format".to_string());
-        argv.push(formats.join(","));
+        argv.push("app".to_string());
     }
     if !argv.iter().any(|a| a == "--build-version") {
         argv.push("--build-version".to_string());
         argv.push(version_code(&cargo_version(root)?)?.to_string());
     }
-    rune(root, &argv, &[])
+    rune(root, &argv, &[])?;
+    if parsed.dmg {
+        write_dmg(root)?;
+    }
+    Ok(())
+}
+
+/// 组装可直接拖拽安装的 dmg：`Ander.app` + `/Applications` 符号链接。
+#[cfg(target_os = "macos")]
+fn write_dmg(root: &Path) -> Result<(), String> {
+    const APP: &str = "Ander";
+    let dist = root.join("dist");
+    let app = dist.join(format!("{APP}.app"));
+    if !app.is_dir() {
+        return Err(format!(
+            "缺少 {}：先让 `rune bundle --format app` 产出 .app",
+            app.display()
+        ));
+    }
+    let stage = dist.join("dmg-stage");
+    let _ = fs::remove_dir_all(&stage);
+    fs::create_dir_all(&stage).map_err(|e| format!("{}: {e}", stage.display()))?;
+    // ditto 保留签名与扩展属性；cp -R 会丢 xattr，ad-hoc 签名随之失效。
+    let (from, to) = (
+        app.to_string_lossy().into_owned(),
+        stage
+            .join(format!("{APP}.app"))
+            .to_string_lossy()
+            .into_owned(),
+    );
+    run("ditto", &[&from, &to], root)?;
+    std::os::unix::fs::symlink("/Applications", stage.join("Applications"))
+        .map_err(|e| format!("Applications 符号链接: {e}"))?;
+
+    let dmg = dist.join(format!("ander-macos-{}.dmg", env::consts::ARCH));
+    let (src, out) = (
+        stage.to_string_lossy().into_owned(),
+        dmg.to_string_lossy().into_owned(),
+    );
+    run(
+        "hdiutil",
+        &[
+            "create",
+            "-volname",
+            APP,
+            "-srcfolder",
+            &src,
+            "-ov",
+            "-fs",
+            "HFS+",
+            "-format",
+            "UDZO",
+            &out,
+        ],
+        root,
+    )?;
+    let _ = fs::remove_dir_all(&stage);
+    println!(
+        "==> {}（卷内含 /Applications 快捷方式，可拖拽安装）",
+        dmg.display()
+    );
+    Ok(())
+}
+
+#[cfg(not(target_os = "macos"))]
+fn write_dmg(_root: &Path) -> Result<(), String> {
+    Err("dmg 只能在 macOS 上打".into())
 }
 
 /// Android：`rune android build`。清单/资源/ABI/输出目录来自 `rune.toml` 的 `[android]`。
@@ -344,7 +422,25 @@ fn ios(root: &Path, args: &[String]) -> Result<(), String> {
         }
     }
 
+    // 一个目录产物在 Finder 里点不开，也传不到别人的 Xcode 工程里：
+    // 顺手压一个 zip（保留符号链接与扩展属性）。
+    let zip = stage.join("Ander-ios.zip");
+    let packed = if xcframework.is_dir() {
+        xcframework.clone()
+    } else {
+        stage.join("lib")
+    };
+    let (from, to) = (
+        packed.to_string_lossy().into_owned(),
+        zip.to_string_lossy().into_owned(),
+    );
+    run(
+        "ditto",
+        &["-c", "-k", "--sequesterRsrc", "--keepParent", &from, &to],
+        root,
+    )?;
     println!("==> {}", stage.display());
+    println!("==> {}", zip.display());
     Ok(())
 }
 
