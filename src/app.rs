@@ -9,7 +9,8 @@ use std::time::Duration;
 
 use rune::prefs::Prefs;
 use rune::{
-    col, el, oklch, row, text, App, AppSpec, Color, Cx, El, GridTrack, QuitResponse, TextEdit, Tx,
+    App, AppSpec, Color, Cx, El, GridTrack, Key, KeyEvent, Mods, QuitResponse, TextEdit, Tx, col,
+    el, oklch, row, text,
 };
 use rune_kit::shell::{
     PaneState, Sidebar, SidebarRow, SidebarSection, SidebarToggle, SplitView, Toolbar,
@@ -531,11 +532,27 @@ const SCENES: &[(&str, fn(&mut AppState))] = &[
     ("settings", |s| s.screen = Screen::Settings),
 ];
 
+/// 全局快捷键：⌘/Ctrl `,` 打开设置。
+fn shortcut(ev: &KeyEvent) -> Option<Screen> {
+    ev.is_command(',').then_some(Screen::Settings)
+}
+
+fn on_key(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
+    match shortcut(ev) {
+        Some(screen) => {
+            s.go(screen, tx);
+            true
+        }
+        None => false,
+    }
+}
+
 /// 构造应用（桌面 `run` 与 iOS `view_app` 共用同一份配置）。
 pub fn app() -> App<AppState> {
     let spec = AppSpec {
         scenes: SCENES,
         poll: Some(poll),
+        on_key: Some(on_key),
         ..AppSpec::new("Ander", (1120.0, 736.0), init, view)
     };
     let app = App::new(spec).on_quit_request(|s: &mut AppState, _tx: &mut Tx| {
@@ -558,6 +575,20 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn command_comma_opens_settings() {
+        let comma = KeyEvent {
+            key: Key::Command(','),
+            mods: Mods::default(),
+        };
+        assert_eq!(shortcut(&comma), Some(Screen::Settings));
+        let other = KeyEvent {
+            key: Key::Command('k'),
+            mods: Mods::default(),
+        };
+        assert_eq!(shortcut(&other), None);
+    }
 
     #[test]
     fn theme_mode_roundtrips_through_keys() {
