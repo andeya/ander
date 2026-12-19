@@ -4,11 +4,15 @@
 # 用法：scripts/package-macos.sh [--release] [--dmg]
 # 环境变量：
 #   CODESIGN_IDENTITY  Developer ID Application: ...（默认 "-" = ad-hoc 签名）
-#   VERSION            覆盖 Info.plist 里的 CFBundleShortVersionString
+#   VERSION            覆盖 Cargo.toml 里的版本号（默认取 Cargo.toml）
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
+. "$ROOT/scripts/lib.sh"
+
+VERSION_NAME="${VERSION:-$(ander_version "$ROOT")}"
+VERSION_CODE="$(ander_version_code "$VERSION_NAME")"
 
 PROFILE="debug"
 CARGO_ARGS=()
@@ -34,11 +38,12 @@ rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$BIN" "$APP/Contents/MacOS/Ander"
 cp "$ROOT/packaging/macos/Info.plist" "$APP/Contents/Info.plist"
-cp "$ROOT/assets/AppIcon.icns" "$APP/Contents/Resources/AppIcon.icns"
+cp "$ROOT/packaging/macos/AppIcon.icns" "$APP/Contents/Resources/AppIcon.icns"
 printf 'APPL????' > "$APP/Contents/PkgInfo"
-if [ -n "${VERSION:-}" ]; then
-  /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $VERSION" "$APP/Contents/Info.plist"
-fi
+/usr/libexec/PlistBuddy \
+  -c "Set :CFBundleShortVersionString $VERSION_NAME" \
+  -c "Set :CFBundleVersion $VERSION_CODE" \
+  "$APP/Contents/Info.plist"
 
 echo "==> codesign (${CODESIGN_IDENTITY:--})"
 codesign --force --deep --options runtime --timestamp=none \

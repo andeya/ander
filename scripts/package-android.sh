@@ -5,10 +5,15 @@
 #      Android NDK、kotlinc、JDK（keytool）。
 #
 # 用法：scripts/package-android.sh [--abi arm64-v8a|x86_64|armeabi-v7a] [--release] [--out DIR]
+# 版本号取自 Cargo.toml；VERSION=0.2.0 可临时覆盖（versionCode 由版本号推导）。
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
+. "$ROOT/scripts/lib.sh"
+
+VERSION_NAME="${VERSION:-$(ander_version "$ROOT")}"
+VERSION_CODE="$(ander_version_code "$VERSION_NAME")"
 
 ABI="arm64-v8a"
 PROFILE="debug"
@@ -54,6 +59,23 @@ CC_BIN="$NDK_BIN/${CLANG_PREFIX}${MIN_API}-clang"
 [ -x "$CC_BIN" ] || CC_BIN="$(ls "$NDK_BIN/${CLANG_PREFIX}"*-clang 2>/dev/null | sort -V | tail -1)"
 [ -x "$CC_BIN" ] || { echo "找不到 NDK clang: $CLANG_PREFIX" >&2; exit 1; }
 
+# kotlinc 决定成败，放到原生编译之前检查，免得白等十几分钟。
+# Android Studio 自带的 kotlinc 没有可执行位，用 sh 调；KOTLIN_HOME 由它定位 stdlib。
+KOTLIN_RUN=()
+KOTLINC_PATH="$(command -v kotlinc || true)"
+if [ -n "$KOTLINC_PATH" ]; then
+  KOTLIN_RUN=("$KOTLINC_PATH")
+else
+  for candidate in "/Applications/Android Studio.app/Contents/plugins/Kotlin/kotlinc/bin/kotlinc" \
+                   "$HOME/Applications/Android Studio.app/Contents/plugins/Kotlin/kotlinc/bin/kotlinc"; do
+    if [ -f "$candidate" ]; then KOTLINC_PATH="$candidate"; KOTLIN_RUN=(sh "$candidate"); break; fi
+  done
+fi
+[ -n "$KOTLINC_PATH" ] || {
+  echo "找不到 kotlinc：装命令行 Kotlin（brew install kotlin），或把 Android Studio 的 kotlinc 加进 PATH" >&2
+  exit 1
+}
+
 # --- 1. 原生库 ----------------------------------------------------------------
 TARGET_ENV="${TARGET//-/_}"
 TARGET_UPPER="$(printf '%s' "$TARGET_ENV" | tr '[:lower:]' '[:upper:]')"
@@ -76,26 +98,27 @@ KOTLIN_SRC="$(dirname "$RUNE_MANIFEST")/android/src/main/java/dev/rune"
 STAGE="$ROOT/target/android/$ABI"
 rm -rf "$STAGE"
 mkdir -p "$STAGE"/{classes,dex,apk/lib/$ABI}
-cp "$ROOT/AndroidManifest.xml" "$STAGE/AndroidManifest.xml"
+cp "$ROOT/packaging/android/AndroidManifest.xml" "$STAGE/AndroidManifest.xml"
 
 # 打包用 .so：去掉调试符号；未裁剪的副本留在 target/ 里给 ndk-stack 用。
 "$NDK_BIN/llvm-strip" --strip-debug -o "$STAGE/apk/lib/$ABI/libander.so" "$SO" 2>/dev/null \
   || cp "$SO" "$STAGE/apk/lib/$ABI/libander.so"
 
 # --- 3. 资源与清单 -------------------------------------------------------------
-echo "==> aapt2 compile/link"
-"$BUILD_TOOLS/aapt2" compile --dir "$ROOT/android/res" -o "$STAGE/res.zip"
+echo "==> aapt2 compile/link ($VERSION_NAME / $VERSION_CODE)"
+"$BUILD_TOOLS/aapt2" compile --dir "$ROOT/packaging/android/res" -o "$STAGE/res.zip"
 "$BUILD_TOOLS/aapt2" link -I "$ANDROID_JAR" --manifest "$STAGE/AndroidManifest.xml" \
+  --replace-version --version-name "$VERSION_NAME" --version-code "$VERSION_CODE" \
   -o "$STAGE/unaligned.apk" "$STAGE/res.zip"
 
 # --- 4. Kotlin -> dex ----------------------------------------------------------
 echo "==> kotlinc"
-KOTLIN_HOME="$(cd "$(dirname "$(command -v kotlinc)")/.." && pwd)"
+KOTLIN_HOME="$(cd "$(dirname "$KOTLINC_PATH")/.." && pwd)"
 KOTLIN_STDLIB=""
 for candidate in "$KOTLIN_HOME/lib/kotlin-stdlib.jar" "$KOTLIN_HOME/libexec/lib/kotlin-stdlib.jar"; do
   [ -f "$candidate" ] && KOTLIN_STDLIB="$candidate" && break
 done
-kotlinc -cp "$ANDROID_JAR" -jvm-target 11 -d "$STAGE/classes.jar" "$KOTLIN_SRC"/*.kt
+"${KOTLIN_RUN[@]}" -cp "$ANDROID_JAR" -jvm-target 11 -d "$STAGE/classes.jar" "$KOTLIN_SRC"/*.kt
 
 D8_INPUTS=("$STAGE/classes.jar")
 [ -n "$KOTLIN_STDLIB" ] && D8_INPUTS+=("$KOTLIN_STDLIB")
