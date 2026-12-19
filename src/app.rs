@@ -14,7 +14,7 @@ use rune_kit::{Callout, ControlSize, IconButton, IconButtonVariant, Kit, TextInp
 
 use crate::icons;
 use crate::plugins::{self, Group, Tool};
-use crate::state::{AppState, MOBILE_WIDTH, Screen, VERSION, init, poll};
+use crate::state::{AppState, MOBILE_WIDTH, Screen, ShareStatus, VERSION, init, poll};
 use crate::theme::{ThemeMode, kit};
 use crate::ui;
 
@@ -57,7 +57,7 @@ fn desktop(
         .key("theme-toggle");
 
     // 桌面端内容区已有页面大标题，工具栏留品牌名，避免同一句话出现两次。
-    let trailing = row().gap(2.0).children(share_button(k)).child(theme_btn);
+    let trailing = row().gap(2.0).child(share_button(k)).child(theme_btn);
     let toolbar = Toolbar::new().title("Ander").trailing(trailing);
 
     SplitView::new(ui::page_scroll(
@@ -196,48 +196,81 @@ fn theme_name(mode: ThemeMode) -> &'static str {
     }
 }
 
-/// 「截图分享」按钮：只在能整窗截图的平台出现，避免按不出东西的死按钮。
-fn share_button(k: &Kit) -> Option<El> {
-    crate::screenshot::supported().then(|| {
-        IconButton::new(&icons::SHARE)
-            .variant(IconButtonVariant::GhostMuted)
-            .label("截图分享")
-            .help("截取整个窗口并分享到微信等应用")
-            .on_press(|s: &mut AppState, tx: &mut Tx| share_shot(s, tx))
-            .build(k)
-            .key("share-shot")
-    })
+/// 「截图分享」按钮：截图本身每个平台都能做（Rune 子树捕获），出口按平台选：
+/// 有分享面板就交文件，没有就复制位图到剪贴板。
+fn share_button(k: &Kit) -> El {
+    IconButton::new(&icons::SHARE)
+        .variant(IconButtonVariant::GhostMuted)
+        .label("截图分享")
+        .help(if crate::screenshot::share_sheet() {
+            "整页截图，分享到微信等应用"
+        } else {
+            "整页截图，复制到剪贴板"
+        })
+        .on_press(|s: &mut AppState, tx: &mut Tx| share_shot(s, tx))
+        .build(k)
+        .key("share-shot")
 }
 
-/// 截整页 → 系统分享面板。截图失败或分享被平台拒绝时把原因留在页面上。
+/// 截整页 → 系统分享面板；没有分享面板的平台 → 位图剪贴板（粘贴进聊天窗口）。
 ///
 /// 截的是 `page-body` 子树，不是窗口：窗口只有可见的一屏，子树有页面的完整高度，
-/// 滚动位置与窗口大小都不影响结果。
+/// 滚动位置与窗口大小都不影响结果。哪一步失败，就把原因留在页面上。
 fn share_shot(s: &mut AppState, tx: &mut Tx) {
-    s.share_err = None;
+    s.share = ShareStatus::Idle;
     let label = screen_title(s).to_owned();
+    let share_sheet = crate::screenshot::share_sheet();
     tx.capture_subtree_with(
         PAGE_BODY,
         SubtreeCaptureOptions::new(),
         move |s: &mut AppState, result, tx| {
-            let saved = result
+            let png = match result
                 .map_err(|why| format!("截图失败：{why}"))
                 .and_then(|pixels| pixels.to_png().map_err(|e| format!("编码 PNG 失败：{e}")))
-                .and_then(|png| crate::screenshot::save(&label, &png));
-            match saved {
-                Ok(png) => {
-                    tx.share(
-                        share_payload(png),
-                        "share-shot",
-                        |s: &mut AppState, result, _| {
-                            s.share_err = result.err().map(share_error_text);
-                        },
-                    );
-                }
-                Err(why) => s.share_err = Some(why),
+            {
+                Ok(png) => png,
+                Err(why) => return s.share = ShareStatus::Failed(why),
+            };
+            match delivery(&label, png, share_sheet) {
+                Ok(Delivery::Share(path)) => tx.share(
+                    share_payload(path),
+                    "share-shot",
+                    |s: &mut AppState, result, _| {
+                        s.share = match result {
+                            Ok(_) => ShareStatus::Idle,
+                            Err(err) => ShareStatus::Failed(share_error_text(err)),
+                        };
+                    },
+                ),
+                Ok(Delivery::Clipboard(offer)) => tx.copy_formats_then(
+                    offer,
+                    |s: &mut AppState, result, _| {
+                        s.share = match result {
+                            Ok(()) => ShareStatus::Copied,
+                            Err(err) => ShareStatus::Failed(format!("复制到剪贴板失败：{err}")),
+                        };
+                    },
+                ),
+                Err(why) => s.share = ShareStatus::Failed(why),
             }
         },
     );
+}
+
+/// 一张整页 PNG 的去向：有分享面板就落盘交出去，没有就做成剪贴板位图。
+enum Delivery {
+    Share(std::path::PathBuf),
+    Clipboard(rune::ClipboardOffer),
+}
+
+fn delivery(label: &str, png: Vec<u8>, share_sheet: bool) -> Result<Delivery, String> {
+    if share_sheet {
+        crate::screenshot::save(label, &png).map(Delivery::Share)
+    } else {
+        crate::screenshot::clipboard_offer(png)
+            .map(Delivery::Clipboard)
+            .ok_or_else(|| "截图太大，复制不到剪贴板".to_owned())
+    }
 }
 
 /// 分享的内容：只有那张 PNG。
@@ -316,7 +349,7 @@ fn mobile_header(s: &AppState, k: &Kit, left: f32, right: f32) -> El {
                 .pl(if s.screen == Screen::Home { 6.0 } else { 0.0 }),
         )
         .child(el().grow(1.0))
-        .children(share_button(k))
+        .child(share_button(k))
         .children((s.screen != Screen::Settings).then(|| {
             IconButton::new(&icons::GEAR)
                 .variant(IconButtonVariant::GhostMuted)
@@ -351,14 +384,21 @@ fn page(s: &AppState, k: &Kit, cols: usize, tools: &[&'static Tool]) -> El {
         .w_full()
         .fill(k.c.bg_base)
         .gap(ui::GAP_SECTION);
-    if let Some(err) = s.share_err.as_deref() {
-        body = body.child(
+    body = match &s.share {
+        ShareStatus::Idle => body,
+        ShareStatus::Copied => body.child(
+            Callout::success()
+                .title("整页截图已复制到剪贴板")
+                .description("在聊天窗口里粘贴即可发送。")
+                .build(k),
+        ),
+        ShareStatus::Failed(why) => body.child(
             Callout::danger()
                 .title("截图分享失败")
-                .description(err)
+                .description(why)
                 .build(k),
-        );
-    }
+        ),
+    };
     match s.screen {
         Screen::Home => {
             body = body

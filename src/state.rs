@@ -47,14 +47,25 @@ pub(crate) fn screen_from_key(key: Option<&str>) -> Screen {
     }
 }
 
+/// 最近一次「整页截图」的去向。只活在内存里：下次截图时重置。
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum ShareStatus {
+    /// 什么都没发生，或分享面板已经接手。
+    #[default]
+    Idle,
+    /// 这个平台没有系统分享面板，整页已经复制成位图。粘贴即可发出去。
+    Copied,
+    /// 截图、编码、落盘或分享哪一步失败了。
+    Failed(String),
+}
+
 pub struct AppState {
     pub screen: Screen,
     pub search: TextEdit,
     pub theme: ThemeMode,
     pub tools: Tools,
     pub sidebar: PaneState,
-    /// 最近一次「截图分享」的失败原因。只活在内存里：分享成功或下次分享时清掉。
-    pub share_err: Option<String>,
+    pub share: ShareStatus,
     prefs: Prefs,
     dirty: bool,
 }
@@ -146,7 +157,7 @@ pub(crate) fn init_with(prefs: Prefs) -> AppState {
         theme,
         tools,
         sidebar: PaneState::new(SIDEBAR_WIDTH).range(208.0, 320.0),
-        share_err: None,
+        share: ShareStatus::Idle,
         prefs,
         dirty: false,
     }

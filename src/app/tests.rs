@@ -3,7 +3,7 @@
 use rune::prefs::Prefs;
 use rune::{KeyEvent, TextEdit};
 
-use crate::state::{init_with, screen_from_key};
+use crate::state::{ShareStatus, init_with, screen_from_key};
 use crate::theme::ThemeMode;
 
 use super::*;
@@ -374,12 +374,46 @@ fn share_failure_is_reported_on_the_page() {
     use rune::{Env, Runtime};
 
     let mut state = init_with(Prefs::memory());
-    state.share_err = Some("截图失败：没有屏幕录制权限".to_owned());
+    state.share = ShareStatus::Failed("截图失败：页面还没画出来".to_owned());
     let mut rt = Runtime::new(state, view, (1120.0, 736.0), Env::new(false, 1.0));
     rt.frame(0.0);
     assert!(a11y_says(&rt, "截图分享失败"), "失败原因要显示出来");
-    #[cfg(target_os = "macos")]
-    assert!(rt.find("share-shot").is_some(), "macOS 挂了截图分享按钮");
+    assert!(a11y_says(&rt, "页面还没画出来"));
+    assert!(rt.find("share-shot").is_some(), "分享按钮每个平台都有");
+}
+
+/// 同一张整页 PNG：有分享面板就落盘成文件，没有就变成剪贴板位图。
+#[test]
+fn a_screenshot_travels_by_the_platform_route() {
+    let png = rune::Pixels::from_rgba(1, 1, vec![0, 0, 0, 255])
+        .to_png()
+        .unwrap();
+
+    match delivery("工作台", png.clone(), false).expect("剪贴板路线") {
+        Delivery::Clipboard(offer) => {
+            assert_eq!(offer.resolve("image/png").as_deref(), Some(png.as_slice()));
+        }
+        Delivery::Share(_) => panic!("没有分享面板时不该落盘"),
+    }
+
+    let Delivery::Share(path) = delivery("工作台", png.clone(), true).expect("分享路线") else {
+        panic!("有分享面板时应该交出文件");
+    };
+    assert_eq!(std::fs::read(&path).unwrap(), png);
+    let _ = std::fs::remove_file(path);
+}
+
+/// 没有分享面板的平台把整页复制到剪贴板：页面上要说清楚去粘贴，而不是假装分享过。
+#[test]
+fn a_copied_page_says_where_it_went() {
+    use rune::{Env, Runtime};
+
+    let mut state = init_with(Prefs::memory());
+    state.share = ShareStatus::Copied;
+    let mut rt = Runtime::new(state, view, (1120.0, 736.0), Env::new(false, 1.0));
+    rt.frame(0.0);
+    assert!(a11y_says(&rt, "整页截图已复制到剪贴板"));
+    assert!(a11y_says(&rt, "粘贴"));
 }
 
 #[test]

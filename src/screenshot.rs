@@ -2,13 +2,26 @@
 //!
 //! 截图走 Rune 的 `Tx::capture_subtree_with`：它只渲染 `page-body` 子树，不受窗口高度
 //! 和滚动位置限制，所以拿到的是整页而不是当前可见的那一屏；超过 GPU 纹理上限时 Rune
-//! 自动分块拼接。像素编码成 PNG 后落进临时目录，再作为文件分享出去。
+//! 自动分块拼接。像素编码成 PNG 后按平台走两条路：
+//!
+//! - 有系统分享面板（macOS 的 `NSSharingServicePicker`、iOS 的 `UIActivityViewController`）：
+//!   落盘成文件交给面板，面板负责微信/QQ/隔空投送；
+//! - 其余平台（Windows、Linux、Android、Web）：Rune 没有分享面板，改把位图放进剪贴板，
+//!   在聊天窗口里粘贴即可发出。
 
 use std::path::PathBuf;
 
-/// 当前平台能否把整页渲染成图并分享。
-pub const fn supported() -> bool {
-    cfg!(target_os = "macos")
+/// 这个平台有 Rune 能调起的系统分享面板（且接得住文件）。
+pub const fn share_sheet() -> bool {
+    cfg!(any(target_os = "macos", target_os = "ios"))
+}
+
+/// 整页 PNG 的剪贴板载荷：一个 `image/png` 位图。
+///
+/// 图片按 PNG 存，粘贴时由接收方解码；超过剪贴板位图上限的截图返回 `None`。
+pub fn clipboard_offer(png: Vec<u8>) -> Option<rune::ClipboardOffer> {
+    let image = rune::ClipboardImage::from_png(png)?;
+    Some(rune::ClipboardOffer::new().image(&image))
 }
 
 /// 把 PNG 字节写进临时文件，返回它的路径。
@@ -45,7 +58,7 @@ fn file_name(label: &str, stamp: u128) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{file_name, save};
+    use super::{clipboard_offer, file_name, save};
 
     #[test]
     fn shared_file_is_named_after_the_page() {
@@ -53,6 +66,15 @@ mod tests {
         // 标题里混进分隔符也不能拼出别的目录。
         assert_eq!(file_name("房租/分摊:2026", 7), "Ander-房租-分摊-2026-7.png");
         assert_eq!(file_name("  ", 7), "Ander-7.png");
+    }
+
+    /// 剪贴板载荷必须是那张 PNG 本身，格式名是 `image/png`：粘贴时接收方按它解码。
+    #[test]
+    fn the_clipboard_offer_carries_the_png() {
+        let png = one_pixel_png();
+        let offer = clipboard_offer(png.clone()).expect("1×1 PNG is a valid clipboard image");
+        assert!(offer.formats().contains(&"image/png"));
+        assert_eq!(offer.resolve("image/png").as_deref(), Some(png.as_slice()));
     }
 
     #[test]
