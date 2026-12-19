@@ -585,6 +585,16 @@ mod tests {
         assert_eq!(restored.theme, ThemeMode::Dark);
         assert_eq!(restored.tools.rent.total.text, "4000");
         assert_eq!(restored.tools.rent.base.text, "2500");
+
+        // 设置页与「跟随系统」同样能往返，未知 id 回退到工作台。
+        let mut state = restored;
+        state.screen = Screen::Settings;
+        state.theme = ThemeMode::System;
+        state.flush();
+        let restored = init_with(Prefs::at(path.clone()));
+        assert_eq!(restored.screen, Screen::Settings);
+        assert_eq!(restored.theme, ThemeMode::System);
+        assert_eq!(screen_from_key(Some("no-such-tool")), Screen::Home);
     }
 
     #[test]
