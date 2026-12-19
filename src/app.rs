@@ -7,7 +7,7 @@
 
 use rune::{App, AppSpec, Cx, El, GridTrack, KeyEvent, QuitResponse, Tx, col, el, row, text};
 use rune_kit::shell::{Sidebar, SidebarRow, SidebarSection, SidebarToggle, SplitView, Toolbar};
-use rune_kit::{ControlSize, IconButton, IconButtonVariant, Kit, TextInput};
+use rune_kit::{Callout, ControlSize, IconButton, IconButtonVariant, Kit, TextInput};
 
 use crate::icons;
 use crate::plugins::{self, Group, Tool};
@@ -54,7 +54,8 @@ fn desktop(
         .key("theme-toggle");
 
     // 桌面端内容区已有页面大标题，工具栏留品牌名，避免同一句话出现两次。
-    let toolbar = Toolbar::new().title("Ander").trailing(theme_btn);
+    let trailing = row().gap(2.0).children(share_button(k)).child(theme_btn);
+    let toolbar = Toolbar::new().title("Ander").trailing(trailing);
 
     SplitView::new(ui::page_scroll(
         page(s, k, cols, tools).padding(ui::PAGE_PAD),
@@ -82,16 +83,26 @@ fn desktop(
 }
 
 fn sidebar(s: &AppState, k: &Kit, tools: &[&'static Tool]) -> El {
-    let search = TextInput::new(&s.search)
+    // `clear_button()` 只负责画那个 ×：清空必须自己在 `on_action` 里做，
+    // 而且清空后按钮就该消失，否则空输入框旁边留着一个按不出东西的 ×。
+    let mut search = TextInput::new(&s.search)
         .plain()
         .width(None)
         .leading_icon(&icons::SEARCH)
         .label("搜索工具")
         .placeholder("搜索工具")
-        .clear_button()
         .on_edit(|s: &mut AppState| &mut s.search)
-        .build(k)
-        .key("search");
+        .on_action(|s: &mut AppState, tx: &mut Tx| {
+            if s.search.text.is_empty() {
+                return;
+            }
+            s.search.replace_text("");
+            s.touch(tx);
+        });
+    if !s.search.text.is_empty() {
+        search = search.clear_button();
+    }
+    let search = search.build(k).key("search");
 
     let mut bar = Sidebar::new()
         .label("工具")
@@ -182,6 +193,54 @@ fn theme_name(mode: ThemeMode) -> &'static str {
     }
 }
 
+/// 「截图分享」按钮：只在能整窗截图的平台出现，避免按不出东西的死按钮。
+fn share_button(k: &Kit) -> Option<El> {
+    crate::screenshot::supported().then(|| {
+        IconButton::new(&icons::SHARE)
+            .variant(IconButtonVariant::GhostMuted)
+            .label("截图分享")
+            .help("截取整个窗口并分享到微信等应用")
+            .on_press(|s: &mut AppState, tx: &mut Tx| share_shot(s, tx))
+            .build(k)
+            .key("share-shot")
+    })
+}
+
+/// 截图 → 系统分享面板。截图失败或分享被平台拒绝时把原因留在页面上。
+fn share_shot(s: &mut AppState, tx: &mut Tx) {
+    match crate::screenshot::capture(screen_title(s)) {
+        Ok(png) => {
+            s.share_err = None;
+            tx.share(
+                share_payload(png),
+                "share-shot",
+                |s: &mut AppState, result, _| {
+                    s.share_err = result.err().map(share_error_text);
+                },
+            );
+        }
+        Err(why) => s.share_err = Some(why),
+    }
+}
+
+/// 分享的内容：只有那张 PNG。
+///
+/// 不能顺手塞一句摘要：`Share` 的文字在 macOS 上变成一个 `NSString` 条目，
+/// `NSSharingServicePicker` 只列出能处理**全部**条目的服务——微信的扩展只收图片，
+/// 混进文字后它整条消失；QQ 能收两种，于是只发那段文字、把截图丢掉。
+fn share_payload(png: std::path::PathBuf) -> rune::Share {
+    rune::Share::new().file(png)
+}
+
+fn share_error_text(err: rune::ShareError) -> String {
+    match err {
+        rune::ShareError::Empty => "没有可分享的内容".to_owned(),
+        rune::ShareError::Busy => "分享面板已经打开了".to_owned(),
+        rune::ShareError::Unsupported(_) => "这个平台没有系统分享面板".to_owned(),
+        rune::ShareError::Failed(why) => format!("系统拒绝了这次分享：{why}"),
+    }
+}
+
 /// 当前页面的名字：桌面工具栏标题与移动端顶栏共用一份定义。
 fn screen_title(s: &AppState) -> &'static str {
     match s.screen {
@@ -240,6 +299,7 @@ fn mobile_header(s: &AppState, k: &Kit, left: f32, right: f32) -> El {
                 .pl(if s.screen == Screen::Home { 6.0 } else { 0.0 }),
         )
         .child(el().grow(1.0))
+        .children(share_button(k))
         .children((s.screen != Screen::Settings).then(|| {
             IconButton::new(&icons::GEAR)
                 .variant(IconButtonVariant::GhostMuted)
@@ -265,6 +325,14 @@ fn mobile_header(s: &AppState, k: &Kit, left: f32, right: f32) -> El {
 fn page(s: &AppState, k: &Kit, cols: usize, tools: &[&'static Tool]) -> El {
     let wide = cols > 1;
     let mut body = col().w_full().gap(ui::GAP_SECTION);
+    if let Some(err) = s.share_err.as_deref() {
+        body = body.child(
+            Callout::danger()
+                .title("截图分享失败")
+                .description(err)
+                .build(k),
+        );
+    }
     match s.screen {
         Screen::Home => {
             body = body

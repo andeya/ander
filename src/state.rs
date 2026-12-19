@@ -53,6 +53,8 @@ pub struct AppState {
     pub theme: ThemeMode,
     pub tools: Tools,
     pub sidebar: PaneState,
+    /// 最近一次「截图分享」的失败原因。只活在内存里：分享成功或下次分享时清掉。
+    pub share_err: Option<String>,
     prefs: Prefs,
     dirty: bool,
 }
@@ -144,6 +146,7 @@ pub(crate) fn init_with(prefs: Prefs) -> AppState {
         theme,
         tools,
         sidebar: PaneState::new(SIDEBAR_WIDTH).range(208.0, 320.0),
+        share_err: None,
         prefs,
         dirty: false,
     }

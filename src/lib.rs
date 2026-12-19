@@ -6,13 +6,15 @@
 //! - [`theme`]：深浅调色板；
 //! - [`plugins`]：工具插件注册表，每个工具是一个自包含模块；
 //! - [`settings`]：设置页（外观跟随系统 / 浅色 / 深色）；
-//! - [`ui`]：与业务无关的排版、金额格式化等小工具。
+//! - [`ui`]：与业务无关的排版、金额格式化等小工具；
+//! - [`screenshot`]：整窗截图，供系统分享面板使用（macOS 实现）。
 
 #![deny(unsafe_code)]
 
 pub mod app;
 pub mod icons;
 pub mod plugins;
+pub mod screenshot;
 pub mod settings;
 pub mod state;
 pub mod theme;

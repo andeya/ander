@@ -52,6 +52,12 @@ pub static GEAR: Icon = glyph(
     r#"<circle cx="8" cy="8" r="2.1" stroke="currentColor" stroke-width="1.2" fill="none"/><path d="M6.7 2.3h2.6l.35 1.5 1.25.72 1.5-.4 1.3 2.25-1.1 1.06v1.44l1.1 1.06-1.3 2.25-1.5-.4-1.25.72-.35 1.5H6.7l-.35-1.5-1.25-.72-1.5.4L2.3 10.9l1.1-1.06V8.4L2.3 7.34 3.6 5.09l1.5.4 1.25-.72z" stroke="currentColor" stroke-width="1.1" fill="none" stroke-linejoin="round"/>"#,
 );
 
+/// 截图分享：从盒子里向上的箭头。
+pub static SHARE: Icon = glyph(
+    "ander-share",
+    r#"<path d="M8 10.4V2.6" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/><path d="M5.3 5.3 8 2.6l2.7 2.7" stroke="currentColor" stroke-width="1.2" fill="none" stroke-linecap="round" stroke-linejoin="round"/><path d="M3.2 8.8v3.6a.9.9 0 0 0 .9.9h7.8a.9.9 0 0 0 .9-.9V8.8" stroke="currentColor" stroke-width="1.2" fill="none" stroke-linecap="round"/>"#,
+);
+
 pub static CHEVRON: Icon = glyph(
     "ander-chevron",
     r#"<path d="M6.2 3.6 10.6 8l-4.4 4.4" stroke="currentColor" stroke-width="1.4" fill="none" stroke-linecap="round" stroke-linejoin="round"/>"#,

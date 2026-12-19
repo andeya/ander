@@ -31,6 +31,26 @@ fn a11y_says(rt: &rune::Runtime<AppState>, needle: &str) -> bool {
     hit
 }
 
+/// 树里第一个 `key` 相符的节点。
+fn node_with_key<'a>(root: &'a Value, key: &str) -> Option<&'a Value> {
+    let mut hit = None;
+    walk(root, &mut |node| {
+        if hit.is_none() && node.get("key").and_then(|k| k.as_str()) == Some(key) {
+            hit = Some(node);
+        }
+    });
+    hit
+}
+
+/// 在节点的几何中心按下并抬起，跑一帧让状态改完后的视图重建。
+fn press_node(rt: &mut rune::Runtime<AppState>, node: &Value) {
+    let (x, y, w, h) = rect(node).expect("pressable node carries bounds");
+    let (cx, cy) = (x + w * 0.5, y + h * 0.5);
+    rt.pointer_down(cx, cy);
+    rt.pointer_up(cx, cy);
+    rt.frame(1.0 / 60.0);
+}
+
 /// `[x, y, w, h]`；滚动容器之类没有布局盒的节点返回 `None`。
 fn rect(node: &Value) -> Option<(f32, f32, f32, f32)> {
     let b = node.get("bounds")?.as_array()?;
@@ -276,6 +296,78 @@ fn rent_invalid_total_shows_placeholder_instead_of_zero() {
         !a11y.contains("¥0.00"),
         "no zero amount is shown as a result"
     );
+}
+
+/// 输入框的 × 必须真的清空内容；清空后按钮自身消失（空框旁边不该留死按钮）。
+#[test]
+fn clear_button_empties_a_field() {
+    use rune::{Env, Runtime};
+
+    let mut state = init_with(Prefs::memory());
+    state.search = TextEdit::new("rent");
+    let mut rt = Runtime::new(state, view, (1120.0, 736.0), Env::new(false, 1.0));
+    rt.frame(0.0);
+
+    let tree = rt.accessibility_json();
+    let search = node_with_key(&tree, "search").expect("sidebar search");
+    let clear = node_with_key(search, "action").expect("clear button while text is present");
+    press_node(&mut rt, clear);
+    assert_eq!(rt.state.search.text, "", "× 清空搜索框");
+
+    rt.frame(0.0);
+    let tree = rt.accessibility_json();
+    let search = node_with_key(&tree, "search").expect("sidebar search stays mounted");
+    assert!(
+        node_with_key(search, "action").is_none(),
+        "空输入框不挂清空按钮"
+    );
+
+    // 房租的两个输入框各清各的，不能互相串。
+    let mut state = init_with(Prefs::memory());
+    state.screen = Screen::Tool("rent");
+    let mut rt = Runtime::new(state, view, (1120.0, 736.0), Env::new(false, 1.0));
+    rt.frame(0.0);
+    let tree = rt.accessibility_json();
+    let base = node_with_key(&tree, "rent-base").expect("base field");
+    let clear = node_with_key(base, "action").expect("base clear button");
+    press_node(&mut rt, clear);
+    assert_eq!(rt.state.tools.rent.base.text, "");
+    assert_eq!(rt.state.tools.rent.total.text, "3000", "只清被点的那一栏");
+}
+
+/// A/B 两栏是同一组卡片：底色与边框必须一样，强调只落在金额的墨色上。
+#[test]
+fn rent_amount_panels_share_one_background() {
+    let k = crate::theme::kit(false, false);
+    let (a_fill, a_border, a_ink) = crate::plugins::rent::panel_look(&k, true);
+    let (b_fill, b_border, b_ink) = crate::plugins::rent::panel_look(&k, false);
+    assert_eq!(a_fill, b_fill, "A/B 两栏同一张底");
+    assert_eq!(a_border, b_border, "A/B 两栏同一条边框");
+    assert_ne!(a_ink, b_ink, "强调色只落在金额上");
+}
+
+/// 分享的内容只能是截图本身：带文字会让微信从分享面板消失，并让 QQ 只发文字。
+#[test]
+fn a_shared_screenshot_carries_no_text() {
+    let png = std::path::PathBuf::from("/tmp/Ander-工作台-1.png");
+    let share = share_payload(png.clone());
+    assert!(share.title.is_none(), "标题也会变成文字条目");
+    assert!(share.text.is_none(), "摘要是 QQ 抢走截图的原因");
+    assert_eq!(share.files, [png]);
+}
+
+/// 截图分享失败时把原因留在页面上，而不是静默什么都不发生。
+#[test]
+fn share_failure_is_reported_on_the_page() {
+    use rune::{Env, Runtime};
+
+    let mut state = init_with(Prefs::memory());
+    state.share_err = Some("截图失败：没有屏幕录制权限".to_owned());
+    let mut rt = Runtime::new(state, view, (1120.0, 736.0), Env::new(false, 1.0));
+    rt.frame(0.0);
+    assert!(a11y_says(&rt, "截图分享失败"), "失败原因要显示出来");
+    #[cfg(target_os = "macos")]
+    assert!(rt.find("share-shot").is_some(), "macOS 挂了截图分享按钮");
 }
 
 #[test]

@@ -3,7 +3,7 @@
 mod calc;
 
 use rune::prefs::Prefs;
-use rune::{El, InputMode, TextEdit, Tx, col, row, text};
+use rune::{Color, El, InputMode, TextEdit, Tx, col, row, text};
 use rune_kit::{Button, ButtonVariant, Callout, ControlSize, Field, Kit, TextInput};
 
 use crate::state::AppState;
@@ -81,22 +81,29 @@ fn render(s: &AppState, k: &Kit, wide: bool) -> El {
         .build(k)
         .key("rent-reset");
 
+    // `clear_button()` 只画按钮，清空要自己做；清空后隐藏按钮，别留一个按不出东西的 ×。
+    let mut base_input = TextInput::new(&st.base)
+        .width(None)
+        .label("基础房租")
+        .input_mode(InputMode::Decimal)
+        .invalid(base_bad)
+        .on_edit(|s: &mut AppState| &mut s.tools.rent.base)
+        .on_action(|s: &mut AppState, tx: &mut Tx| {
+            if s.tools.rent.base.text.is_empty() {
+                return;
+            }
+            s.tools.rent.base.replace_text("");
+            s.touch(tx);
+        })
+        .on_blur(|s: &mut AppState, tx: &mut Tx| s.touch(tx));
+    if !st.base.text.is_empty() {
+        base_input = base_input.clear_button();
+    }
     let base_field = Field::new()
         .label("基础房租")
         .suffix("元 / 月")
         .error_opt(base_bad.then_some("请输入金额"))
-        .control(
-            TextInput::new(&st.base)
-                .width(None)
-                .label("基础房租")
-                .input_mode(InputMode::Decimal)
-                .invalid(base_bad)
-                .clear_button()
-                .on_edit(|s: &mut AppState| &mut s.tools.rent.base)
-                .on_blur(|s: &mut AppState, tx: &mut Tx| s.touch(tx))
-                .build(k)
-                .key("rent-base"),
-        )
+        .control(base_input.build(k).key("rent-base"))
         .build(k);
 
     let total_msg = if total_bad {
@@ -106,22 +113,28 @@ fn render(s: &AppState, k: &Kit, wide: bool) -> El {
     } else {
         None
     };
+    let mut total_input = TextInput::new(&st.total)
+        .width(None)
+        .label("月总费用")
+        .input_mode(InputMode::Decimal)
+        .invalid(total_bad || below)
+        .on_edit(|s: &mut AppState| &mut s.tools.rent.total)
+        .on_action(|s: &mut AppState, tx: &mut Tx| {
+            if s.tools.rent.total.text.is_empty() {
+                return;
+            }
+            s.tools.rent.total.replace_text("");
+            s.touch(tx);
+        })
+        .on_blur(|s: &mut AppState, tx: &mut Tx| s.touch(tx));
+    if !st.total.text.is_empty() {
+        total_input = total_input.clear_button();
+    }
     let total_field = Field::new()
         .label("月总费用")
         .suffix("房租 + 水电等")
         .error_opt(total_msg)
-        .control(
-            TextInput::new(&st.total)
-                .width(None)
-                .label("月总费用")
-                .input_mode(InputMode::Decimal)
-                .invalid(total_bad || below)
-                .clear_button()
-                .on_edit(|s: &mut AppState| &mut s.tools.rent.total)
-                .on_blur(|s: &mut AppState, tx: &mut Tx| s.touch(tx))
-                .build(k)
-                .key("rent-total"),
-        )
+        .control(total_input.build(k).key("rent-total"))
         .build(k);
 
     let fields = if wide {
@@ -246,6 +259,19 @@ fn render(s: &AppState, k: &Kit, wide: bool) -> El {
     page.child(note)
 }
 
+/// 两栏的外观：同一张卡片底、同一条边框，只有金额的墨色不同（A 间用强调色）。
+///
+/// 之前 A 栏铺了 `bg_accent` 底色而 B 栏没有，两栏在同一个页面里看着不像一组；
+/// 现在背景统一，强调只留在金额上。
+pub(crate) fn panel_look(k: &Kit, accent: bool) -> (Color, Color, Color) {
+    let ink = if accent {
+        k.c.text_accent
+    } else {
+        k.c.text_base
+    };
+    (k.c.layer_01, k.c.border_weak, ink)
+}
+
 fn amount_panel(
     k: &Kit,
     key: &'static str,
@@ -254,21 +280,7 @@ fn amount_panel(
     note: &str,
     accent: bool,
 ) -> El {
-    let ink = if accent {
-        k.c.text_accent
-    } else {
-        k.c.text_base
-    };
-    let fill = if accent {
-        k.c.bg_accent.alpha(0.08)
-    } else {
-        k.c.layer_01
-    };
-    let border = if accent {
-        k.c.border_focus.alpha(0.35)
-    } else {
-        k.c.border_weak
-    };
+    let (fill, border, ink) = panel_look(k, accent);
     rune::el()
         .key(key)
         .grow(1.0)
