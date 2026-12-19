@@ -20,8 +20,9 @@
 Rune 依赖固定在 `Cargo.toml` 里的一个不可变 rev 上，`rune` 与 `rune-kit` 必须同 rev。
 
 ```sh
-cargo run                      # 桌面运行
-cargo test                     # 单元测试 + 无窗口 UI 测试（13 个）
+cargo run                      # 桌面运行（依赖已在 dev profile 里开优化，交互不卡）
+cargo test                     # 单元测试 + 无窗口 UI 测试（1314 个）
+cargo run --release            # 日常使用建议这个，渲染更顺
 cargo run -- --snap out.png --size 1120x736 --theme dark   # 无窗口截图
 cargo run -- --snap out.png --scene settings               # 指定快照场景
 cargo run -- --list-scenes                                 # 列出场景
@@ -29,6 +30,31 @@ cargo run -- --tree out.json --scene rent                   # 导出元素树，
 ```
 
 快捷键：`⌘/Ctrl ,` 打开设置页；工具栏太阳/月亮/自动图标循环 `跟随系统 → 浅色 → 深色`。
+
+### 无头渲染（不需要显示器 / 显卡）
+
+`--snap` 与 `--tree` 走 Rune 的真实布局与渲染管线，但用 `CpuPainter` 出图，不打开窗口：
+
+```sh
+RUNE_CPU_FIRST=only cargo run -- --snap out.png --scene settings --theme dark
+```
+
+- **为什么要这个环境变量**：Rune 的无头渲染默认仍会探测 GPU。macOS 13 以下的 Metal 探测会崩（`MACOS_FLOOR = 13`），
+  所以老系统或没有可用适配器的机器上必须 `RUNE_CPU_FIRST=only`（等价于 `App::cpu_first(CpuFirst::Only)`）。
+- **可复现**：命令行里出现 `--snap` / `--tree` / `--script` 等工具参数时，App 用内存偏好启动，
+  不会读也不会改写你的真实设置，快照只由 `--scene` / `--theme` / `--size` 决定。
+- **帧耗时自检**：每次运行 Rune 都会打印 `frame cpu mean/p95`，例如
+  `first frame 63.67 ms, frame cpu mean 63.667 ms`。这就是「卡不卡」的客观指标。
+- **实测（本机 macOS 12.6，CPU 渲染，1120×736）**：依赖未优化时首帧 907 ms；
+  在 `Cargo.toml` 里给依赖开 `opt-level = 3` 后降到 63 ms。GPU 渲染会更快，见下。
+
+### 性能
+
+- `[profile.dev.package."*"] opt-level = 3`：Rune 自身在未优化构建下单帧要几百毫秒，`cargo run` 会明显卡顿；
+  这个设置让依赖始终优化、本 crate 保留调试信息。改完第一次构建会久一些，之后正常。
+- 界面是保留模式（retained），只有状态变化才重跑 `view` 并重新布局；空闲帧不重绘（`at-rest frames` 为 0 即证明）。
+- 视图里不缓存派生数据：金额、搜索结果每次现算，代价是几次浮点运算，换取不会出现两份真相。
+- 滚动与悬停走 Rune 的 `Live` 通道，不触发 `view` 重跑。
 
 ### 目录
 
@@ -39,8 +65,33 @@ src/
   plugins/      工具注册表；每个工具一个自包含模块，纯计算与渲染分离
   ui.rs         与业务无关的排版、金额格式化等小工具
   icons.rs      线性图标
+assets/         应用图标源文件（icon.svg）与各平台派生图（icns / png）
+android/res/    Android 启动图标（mipmap-*，由打包脚本 aapt2 编译）
 packaging/      各平台打包用的模板（macOS Info.plist）
 scripts/        打包脚本
+```
+
+### 图标
+
+图标是一张 1024×1024 的圆角方形渐变底 + 白色「A」，源文件 `assets/icon.svg`，派生文件已入库：
+
+| 平台 | 文件 | 接线 |
+| --- | --- | --- |
+| macOS（Dock / Finder） | `assets/AppIcon.icns` | `Info.plist` 的 `CFBundleIconFile` + 打包脚本复制进 `Contents/Resources/` |
+| 运行时窗口 / 任务栏 | `assets/icon-256.png` | `app()` 里 `rune::set_app_icon(include_bytes!(..))`（macOS Dock、Windows 窗口、Linux 窗口） |
+| Windows 可执行文件 | 需要 `.ico` 资源 | 用 `rune::set_app_icon_resource(id)` 配合自建 `.rc`；当前窗口/任务栏图标已由运行时接管 |
+| Android | `android/res/mipmap-*/ic_launcher.png` | 清单 `android:icon="@mipmap/ic_launcher"`，打包脚本 `aapt2 compile --dir android/res` |
+| iOS | Assets.xcassets 的 AppIcon | 在 Xcode 工程里放 1024 PNG（即 `assets/icon-1024.png`） |
+
+改图标只需重画 `assets/icon.svg`，然后：
+
+```sh
+# 1. 用任意 SVG 工具把 assets/icon.svg 导出为 assets/icon-1024.png（透明背景）
+sips -z 256 256 assets/icon-1024.png --out assets/icon-256.png
+# icns：把 16/32/64/128/256/512(+@2x) 放进 AppIcon.iconset，再 iconutil -c icns
+for pair in mdpi:48 hdpi:72 xhdpi:96 xxhdpi:144 xxxhdpi:192; do
+  sips -z ${pair#*:} ${pair#*:} assets/icon-1024.png --out android/res/mipmap-${pair%:*}/ic_launcher.png
+done
 ```
 
 ### 加一个工具
@@ -77,7 +128,7 @@ scripts/package-macos.sh --release --dmg    # → 另外产出 dist/Ander-0.1.0.
 VERSION=0.2.0 scripts/package-macos.sh --release
 ```
 
-脚本做的事：`cargo build --release` → 组 `.app`（`Contents/MacOS/Ander` + `Info.plist` + `PkgInfo`）→ `codesign`。
+脚本做的事：`cargo build --release` → 组 `.app`（`Contents/MacOS/Ander` + `Info.plist` + `PkgInfo` + `Resources/AppIcon.icns`）→ `codesign`。
 默认 ad-hoc 签名（`-`），可分发给自己；对外分发用开发者证书：
 
 ```sh
@@ -115,8 +166,8 @@ scripts/package-android.sh --abi arm64-v8a --release # 发布包
 adb install -r dist/ander-arm64-v8a.apk
 ```
 
-脚本不需要 Gradle：`cargo build --target …` → `llvm-strip` → `aapt2 link` → `kotlinc` 编译 Rune 的
-Kotlin 宿主（从 `rune` crate 源码里取）→ `d8` → 16 KiB 页对齐 → 签名。
+脚本不需要 Gradle：`cargo build --target …` → `llvm-strip` → `aapt2 compile/link`（`android/res` 图标）→
+`kotlinc` 编译 Rune 的 Kotlin 宿主（从 `rune` crate 源码里取）→ `d8` → 16 KiB 页对齐 → 签名。
 正式发布用自己的 keystore：
 
 ```sh
