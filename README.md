@@ -94,8 +94,7 @@ packaging/
   android/        AndroidManifest.xml、res/mipmap-*
   ios/            Info.plist、AnderView.swift、AppIcon.appiconset
   windows/        ander.ico、ander.rc（由 build.rs 编进 exe）
-scripts/          仅 iOS 打包脚本（上游没有 iOS 命令）+ 共用 lib.sh
-tools/xtask/      cargo pkg 的实现
+tools/xtask/      cargo pkg 的实现（含上游没有的 iOS 打包）
 rune.toml         rune bundle / rune android build 的配置
 build.rs          仅 windows 目标：嵌入 exe 图标
 .cargo/config.toml  cargo 别名
@@ -166,6 +165,17 @@ cargo pkg mac --release --dmg    # → 另加 dist/ander-macos-x86_64.dmg
 → 组装 `.app`（`MacOS/ander`、`PkgInfo`、`Resources/AppIcon.icns`）→ `codesign`（默认 ad-hoc，可选 hardened runtime）
 → `hdiutil` 出 dmg。签名与公证走环境变量和上游标志：
 
+最低系统默认 13.0：Rune 的原生 Metal 后端写 MSL 3.0、预编译 metallib 也按 13 构建，低于 13 会被
+`gate()` 踢到 wgpu——而该 rev 已把 Apple 的 wgpu 回退退役（`wgpu-metal-fallback` 是空别名），
+实际得到 CPU 渲染器。要在 macOS 12 上跑（开发机就是 12.6）：
+
+```sh
+cargo pkg mac --release --min-macos 12.0   # Info.plist 写 12.0，LaunchServices 才允许双击
+```
+
+实测 `LSMinimumSystemVersion=13.0` 时 `open` 报 `kLSIncompatibleSystemVersionErr (-10825)`；
+改成 12.0 后能启动，但每帧走 CPU 软光栅（整窗重绘约 40–50 ms），只有 13+ 才是 GPU 路径。
+
 ```sh
 APPLE_SIGN_IDENTITY="Developer ID Application: Your Name (TEAMID)" \
 APPLE_NOTARY_PROFILE=AC_PASSWORD \
@@ -232,9 +242,12 @@ cargo pkg android --abi arm64-v8a --release
 ```sh
 rustup target add aarch64-apple-ios aarch64-apple-ios-sim
 cargo pkg ios --release
-# → dist/ios/Ander.xcframework（有 xcodebuild 时）+ dist/ios/Template/（Info.plist、AppIcon、AnderView.swift）
+# → dist/ios/Ander.xcframework（有 xcodebuild 时）+ dist/ios/Template/（Info.plist、AppIcon、AnderView.swift）+ VERSION.txt
 # 没有 xcodebuild 时：dist/ios/lib/{iphoneos,iphonesimulator}/libander.a
 ```
+
+`cargo pkg ios` 直接构建两个目标（`IPHONEOS_DEPLOYMENT_TARGET=16.0`，模拟器用 `iphonesimulator` SDK），
+不依赖 shell 脚本；缺目标或缺模板时报出可执行的修复命令。
 
 Xcode 里新建 iOS App，链接上面的静态库与系统框架 `UIKit`、`QuartzCore`、`Metal`、`CoreText`、
 `CoreGraphics`、`CoreFoundation`，然后把 `Template/AnderView.swift` 与 `Template/AppIcon.appiconset`
@@ -251,7 +264,7 @@ Xcode 里新建 iOS App，链接上面的静态库与系统框架 `UIKit`、`Qua
   但 UI 需要新增一整套平台后端（窗口表面、输入、IME、安全区、无障碍、深色模式）。
 
 要真正上鸿蒙，需要给 Rune 补一个 `platform/ohos` 后端（`NativeXComponent` → wgpu 表面 + ArkTS 宿主），
-再加一个 `scripts/package-harmony.sh`（DevEco 工程 + `.hap` 签名）。这笔工作量不在本仓库范围内。
+再加一个 `cargo pkg harmony`（DevEco 工程 + `.hap` 签名）。这笔工作量不在本仓库范围内。
 
 ## 发布
 

@@ -26,7 +26,7 @@ fn main() {
     let result = match cmd.as_str() {
         "mac" => mac(&root, rest),
         "android" => android(&root, rest),
-        "ios" => script(&root, "scripts/package-ios.sh", rest),
+        "ios" => ios(&root, rest),
         "windows" => windows(&root, rest),
         "icons" => icons(&root),
         "version" => version(&root, rest),
@@ -51,7 +51,7 @@ cargo pkg — Ander 的打包入口（转发给 Rune 官方 CLI）
 
   cargo pkg mac     [--release] [--dmg] [--out DIR]   打包 macOS .app / dmg
   cargo pkg android [--abi arm64-v8a] [--release]     打包 APK
-  cargo pkg ios     [--release] [--out DIR]           产出 iOS 静态库 + Xcode 模板
+  cargo pkg ios     [--release] [--out DIR] [--dry-run]  产出 iOS 静态库 + Xcode 模板
   cargo pkg windows [--release]                       打包 exe / zip / setup.exe
   cargo pkg icons                                     从 assets/icon-1024.png 重生成各平台图标
   cargo pkg version X.Y.Z                             同步 Cargo.toml 与各平台清单里的版本号
@@ -196,6 +196,172 @@ fn android(root: &Path, args: &[String]) -> Result<(), String> {
     rune(root, &argv, &envs)
 }
 
+/// iOS：上游没有对应命令，直接用 rustup 目标 + `xcodebuild -create-xcframework` 出模板。
+fn ios(root: &Path, args: &[String]) -> Result<(), String> {
+    let mut release = false;
+    let mut dry_run = false;
+    let mut out = root.join("dist");
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--release" => release = true,
+            "--dry-run" => dry_run = true,
+            "--out" => {
+                i += 1;
+                let dir = args.get(i).ok_or("--out 需要一个目录")?;
+                out = root.join(dir);
+            }
+            other => return Err(format!("未知参数 `{other}`（cargo pkg ios --help 看用法）")),
+        }
+        i += 1;
+    }
+
+    let version = cargo_version(root)?;
+    let code = version_code(&version)?;
+    let targets = [
+        ("aarch64-apple-ios", "target/ios-device", "iphoneos"),
+        ("aarch64-apple-ios-sim", "target/ios-sim", "iphonesimulator"),
+    ];
+    let installed = installed_rustup_targets()?;
+    for (target, _, _) in targets {
+        if !installed.iter().any(|t| t == target) {
+            return Err(format!(
+                "缺少 Rust 目标 {target}：rustup target add {target}"
+            ));
+        }
+    }
+    let templates = [
+        "packaging/ios/Info.plist",
+        "packaging/ios/AnderView.swift",
+        "packaging/ios/AppIcon.appiconset/Contents.json",
+        "packaging/ios/AppIcon.appiconset/icon-1024.png",
+    ];
+    for file in templates {
+        if !root.join(file).is_file() {
+            return Err(format!("缺少模板 {file}"));
+        }
+    }
+
+    let profile = if release { "release" } else { "debug" };
+    if dry_run {
+        println!("版本：{version}（{code}），profile：{profile}");
+        for (target, dir, _) in targets {
+            let release_flag = if release { " --release" } else { "" };
+            println!("构建：cargo build --target {target} --lib --target-dir {dir}{release_flag}");
+        }
+        println!(
+            "产物：{}/ios/Ander.xcframework（无 xcodebuild 时为 {}/ios/lib/<sdk>/）",
+            out.display(),
+            out.display()
+        );
+        return Ok(());
+    }
+
+    for (target, dir, _) in targets {
+        let mut argv = vec![
+            "build".to_string(),
+            "--target".to_string(),
+            target.to_string(),
+            "--lib".to_string(),
+            "--target-dir".to_string(),
+            dir.to_string(),
+        ];
+        if release {
+            argv.push("--release".to_string());
+        }
+        run_env(
+            "cargo",
+            &argv,
+            root,
+            &[
+                ("IPHONEOS_DEPLOYMENT_TARGET", "16.0".to_string()),
+                (
+                    "CARGO_TARGET_AARCH64_APPLE_IOS_SIM_SDKROOT",
+                    "iphonesimulator".to_string(),
+                ),
+            ],
+        )?;
+    }
+
+    let libs: Vec<PathBuf> = targets
+        .iter()
+        .map(|(target, dir, _)| root.join(dir).join(target).join(profile).join("libander.a"))
+        .collect();
+    for lib in &libs {
+        if !lib.is_file() {
+            return Err(format!("未生成 {}", lib.display()));
+        }
+    }
+
+    let stage = out.join("ios");
+    let _ = fs::remove_dir_all(&stage);
+    fs::create_dir_all(stage.join("Template/AppIcon.appiconset")).map_err(|e| e.to_string())?;
+    for file in templates {
+        let name = Path::new(file)
+            .strip_prefix("packaging/ios")
+            .unwrap_or_else(|_| Path::new(file));
+        fs::copy(root.join(file), stage.join("Template").join(name))
+            .map_err(|e| format!("{file}: {e}"))?;
+    }
+    fs::write(
+        stage.join("VERSION.txt"),
+        format!("版本：{version}（{code}）\n"),
+    )
+    .map_err(|e| e.to_string())?;
+
+    let xcframework = stage.join("Ander.xcframework");
+    if command_exists("xcodebuild") {
+        run(
+            "xcodebuild",
+            &[
+                "-create-xcframework",
+                "-library",
+                &libs[0].to_string_lossy(),
+                "-library",
+                &libs[1].to_string_lossy(),
+                "-output",
+                &xcframework.to_string_lossy(),
+            ],
+            root,
+        )?;
+    } else {
+        for (lib, (_, _, sdk)) in libs.iter().zip(targets) {
+            let dir = stage.join("lib").join(sdk);
+            fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+            fs::copy(lib, dir.join("libander.a")).map_err(|e| e.to_string())?;
+        }
+    }
+
+    println!("==> {}", stage.display());
+    Ok(())
+}
+
+fn installed_rustup_targets() -> Result<Vec<String>, String> {
+    let out = Command::new("rustup")
+        .args(["target", "list", "--installed"])
+        .output()
+        .map_err(|e| format!("无法执行 rustup: {e}"))?;
+    if !out.status.success() {
+        return Err("rustup target list --installed 失败".into());
+    }
+    Ok(String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .map(str::to_owned)
+        .collect())
+}
+
+fn command_exists(program: &str) -> bool {
+    Command::new(program)
+        .arg("-version")
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .map(|s| s.success())
+        .unwrap_or(false)
+}
+
 /// Windows：交叉编译产物存在时直接打包，否则交给 rune 在当前主机上构建。
 fn windows(root: &Path, args: &[String]) -> Result<(), String> {
     let profile = if args.iter().any(|a| a == "--debug") {
@@ -235,20 +401,6 @@ fn windows(root: &Path, args: &[String]) -> Result<(), String> {
         ));
     }
     rune(root, &argv, &[])
-}
-
-fn script(root: &Path, rel: &str, args: &[String]) -> Result<(), String> {
-    let path = root.join(rel);
-    if !path.is_file() {
-        return Err(format!("找不到脚本 {}", path.display()));
-    }
-    let mut argv = vec![path.to_string_lossy().into_owned()];
-    argv.extend(args.iter().cloned());
-    run("bash", &borrow(&argv), root)
-}
-
-fn borrow(args: &[String]) -> Vec<&str> {
-    args.iter().map(String::as_str).collect()
 }
 
 fn run(program: &str, args: &[&str], cwd: &Path) -> Result<(), String> {
