@@ -215,7 +215,14 @@ fn windows(root: &Path, args: &[String]) -> Result<(), String> {
         "--format".to_string(),
         "win-zip,win-setup".to_string(),
     ];
-    argv.extend(args.iter().cloned());
+    // `--release` 是 bundle 的默认 profile，上游不认这个开关；`--debug` 原样传。
+    for arg in args {
+        match arg.as_str() {
+            "--release" => {}
+            "--debug" => argv.push("--debug".to_string()),
+            other => argv.push(other.to_string()),
+        }
+    }
 
     if exe.is_file() && !argv.iter().any(|a| a == "--bin-path") {
         argv.push("--bin-path".to_string());
@@ -370,43 +377,66 @@ fn version(root: &Path, args: &[String]) -> Result<(), String> {
 
 fn cargo_version(root: &Path) -> Result<String, String> {
     let text = fs::read_to_string(root.join("Cargo.toml")).map_err(|e| e.to_string())?;
-    let header_end = text
-        .find("\n[")
-        .ok_or_else(|| "Cargo.toml 缺少 [package] 段".to_string())?;
-    let package = &text[..header_end];
-    let key = "version = \"";
-    let start = package
-        .find(key)
-        .ok_or_else(|| "Cargo.toml 的 [package] 段里没有 version".to_string())?
-        + key.len();
-    let len = package[start..]
-        .find('"')
-        .ok_or_else(|| "version 的值没有闭合引号".to_string())?;
-    Ok(package[start..start + len].to_string())
+    package_key(&text, "version")
+        .ok_or_else(|| "Cargo.toml 的 [package] 段里没有 version".to_string())
 }
 
-/// 只改 `[package]` 段里的 `version`，依赖表里的版本号不动；其余字节原样保留。
+/// `[package]` 段里某个 `key = "value"` 的值。
+fn package_key(text: &str, key: &str) -> Option<String> {
+    let mut in_package = false;
+    for line in text.lines() {
+        let trimmed = line.trim();
+        if trimmed.starts_with('[') {
+            in_package = trimmed == "[package]";
+            continue;
+        }
+        if !in_package {
+            continue;
+        }
+        let Some((name, value)) = line.split_once('=') else {
+            continue;
+        };
+        if name.trim() != key {
+            continue;
+        }
+        return value
+            .trim()
+            .strip_prefix('"')?
+            .split('"')
+            .next()
+            .map(str::to_owned);
+    }
+    None
+}
+
+/// 只改 `[package]` 段里的 `version` 行，依赖表里的版本号不动；其余字节原样保留。
 fn set_cargo_version(text: &str, next: &str) -> Result<String, String> {
-    let header_end = text
-        .find("\n[")
-        .ok_or_else(|| "Cargo.toml 缺少 [package] 段".to_string())?;
-    let package = &text[..header_end];
-    let key = "version = \"";
-    let start = match package.find(&format!("\n{key}")) {
-        Some(i) => i + 1,
-        None if package.starts_with(key) => 0,
-        None => return Err("Cargo.toml 的 [package] 段里没有 version".into()),
-    };
-    let value_start = start + key.len();
-    let value_end = text[value_start..]
-        .find('"')
-        .map(|i| value_start + i)
-        .ok_or_else(|| "version 的值没有闭合引号".to_string())?;
-    Ok(format!(
-        "{}version = \"{next}{}",
-        &text[..start],
-        &text[value_end..]
-    ))
+    let mut out = String::with_capacity(text.len());
+    let mut in_package = false;
+    let mut replaced = false;
+    for line in text.split_inclusive('\n') {
+        let trimmed = line.trim_start();
+        if trimmed.starts_with('[') {
+            in_package = trimmed.trim_end() == "[package]";
+        }
+        if in_package && !replaced {
+            if let Some((name, _)) = line.split_once('=') {
+                if name.trim() == "version" {
+                    let indent = &line[..line.len() - trimmed.len()];
+                    let newline = if line.ends_with('\n') { "\n" } else { "" };
+                    out.push_str(&format!("{indent}version = \"{next}\"{newline}"));
+                    replaced = true;
+                    continue;
+                }
+            }
+        }
+        out.push_str(line);
+    }
+    if replaced {
+        Ok(out)
+    } else {
+        Err("Cargo.toml 的 [package] 段里没有 version".into())
+    }
 }
 
 /// 0.1.0 → 100，与 scripts/lib.sh 的 `ander_version_code` 一致。
@@ -611,4 +641,47 @@ fn verify(root: &Path) -> Result<(), String> {
         println!("==> {scene}: {} KiB", bytes / 1024);
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const MANIFEST: &str = "[package]\nname = \"ander\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n[dependencies]\nander = { version = \"9.9.9\" }\n";
+
+    #[test]
+    fn version_bump_touches_only_the_package_line() {
+        let next = set_cargo_version(MANIFEST, "1.2.3").expect("包段里有 version");
+        assert_eq!(
+            next,
+            "[package]\nname = \"ander\"\nversion = \"1.2.3\"\nedition = \"2024\"\n\n[dependencies]\nander = { version = \"9.9.9\" }\n"
+        );
+        assert_eq!(package_key(&next, "version").as_deref(), Some("1.2.3"));
+    }
+
+    #[test]
+    fn version_bump_is_idempotent() {
+        let once = set_cargo_version(MANIFEST, "0.1.0").expect("包段里有 version");
+        assert_eq!(once, MANIFEST);
+        let twice = set_cargo_version(&once, "0.1.0").expect("包段里有 version");
+        assert_eq!(twice, once);
+    }
+
+    #[test]
+    fn plist_and_manifest_writes_are_idempotent() {
+        let plist = "<key>CFBundleVersion</key>\n    <string>1</string>\n";
+        let plist = set_plist_string(plist, "CFBundleVersion", "100");
+        assert_eq!(
+            plist,
+            "<key>CFBundleVersion</key>\n    <string>100</string>\n"
+        );
+
+        let xml = "<manifest android:versionCode=\"1\" android:versionName=\"0.1.0\">";
+        let xml = set_xml_attr(xml, "android:versionCode", "100").expect("清单里有 versionCode");
+        let xml = set_xml_attr(&xml, "android:versionName", "0.1.0").expect("清单里有 versionName");
+        assert_eq!(
+            xml,
+            "<manifest android:versionCode=\"100\" android:versionName=\"0.1.0\">"
+        );
+    }
 }

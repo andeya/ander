@@ -2,3 +2,4 @@
 /dist
 /tools/xtask/target
 Cargo.lock
+.DS_Store
