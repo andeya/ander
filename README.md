@@ -1,18 +1,78 @@
-# Ander
+<p align="center">
+  <img src="assets/icon-1024.png" width="120" alt="Ander">
+</p>
 
-个人工具集：一个用 [Rune](https://github.com/anomalyco/rune)（原生 GPU 渲染的 Rust UI）写的跨平台应用。
-一套 Rust 代码同时跑在 macOS / Windows / iOS / Android 上，工具以插件方式加入。
+<h1 align="center">Ander</h1>
+
+<p align="center">把日常小事，做成顺手的工具。</p>
+
+<p align="center">
+一套 Rust 代码，用 <a href="https://github.com/anomalyco/rune">Rune</a> 原生 GPU 渲染，<br>
+同源跑在 macOS / Windows / Linux / iOS / Android 上，工具以插件方式加入。
+</p>
+
+<p align="center">
+  <img alt="platforms" src="https://img.shields.io/badge/macOS%20%7C%20Windows%20%7C%20Linux%20%7C%20iOS%20%7C%20Android-6D5DFC">
+  <img alt="rust" src="https://img.shields.io/badge/Rust-1.99.1-DEA584?logo=rust&logoColor=black">
+  <img alt="rune rev" src="https://img.shields.io/badge/Rune-rev%209fefff1-4B5563">
+  <img alt="tests" src="https://img.shields.io/badge/tests-17%20passed-2EA043">
+  <img alt="license" src="https://img.shields.io/badge/license-MIT-2EA043">
+</p>
+
+<p align="center">
+  <a href="#截图">截图</a> ·
+  <a href="#特性">特性</a> ·
+  <a href="#快速开始">快速开始</a> ·
+  <a href="#打包">打包</a> ·
+  <a href="#目录结构">目录结构</a> ·
+  <a href="#发布">发布</a>
+</p>
+
+## 截图
+
+<p align="center">
+  <img src="docs/home.png" alt="工作台：工具网格、搜索与分组侧栏" width="880">
+</p>
+
+| 房租分摊 | 设置 |
+| --- | --- |
+| <img src="docs/rent.png" alt="房租分摊工具：输入月总费用与基础房租，实时给出分摊结果" width="440"> | <img src="docs/settings.png" alt="设置页：外观、版本、已启用工具与偏好文件" width="440"> |
+
+> 1120×736 窗口在 2x 屏下的实拍；深浅色跟随系统，工具栏右侧的三态图标可在「跟随系统 / 浅色 / 深色」间循环。
+
+## 特性
+
+- **同一套代码，五个平台**：桌面走 Rune 的平台后端（macOS Metal、Windows DX12、Linux Vulkan/X11/Wayland），移动端走各自的原生宿主；已实机验证的是 macOS / Android / iOS。
+- **工具即插件**：`src/plugins/` 里每个工具一个自包含模块，导出 `Tool` 静态、状态与 `render`，注册表加一行即可上线。
+- **唯一状态源**：界面是保留模式，`AppState` 是唯一可变状态；派生数据每次现算，不会出现两份真相。
+- **可无头验证**：`--snap` / `--tree` 走真实布局与渲染管线但不出窗口，`cargo pkg verify` 把三个场景的画面对比当成回归测试。
+- **打包不自研**：`cargo pkg` 薄封装 Rune 官方 CLI，macOS `.app`/dmg、Windows zip/setup.exe、Android 签名 APK、iOS xcframework 一条命令。
+- **没有前端工具链**：不需要 `npm`、`make`、Gradle；`cargo run` 即跑，`cargo pkg` 即出包。
 
 ## 平台支持
 
 | 平台 | 状态 | 说明 |
 | --- | --- | --- |
-| macOS 13+ | ✅ 构建、`.app` 打包、ad-hoc 签名已验证 | 低于 13 的 Metal 后端会在适配器探测阶段失败，界面无法启动 |
+| macOS 13+ | ✅ 构建、`.app` 打包、ad-hoc 签名已验证 | 低于 13 的 Metal 后端会在适配器探测阶段失败，界面无法启动（可用 `--min-macos 12.0` 走 CPU 渲染器，见「macOS」） |
 | Windows 10 / 11 (x64) | ✅ 走 `win32` + DX12 后端 | 需在 Windows 上构建（或交叉编译 + MSVC 链接器）；本仓库未在 Windows 实机验证 |
-| iOS 16+ | ✅ `aarch64-apple-ios` 静态库交叉编译已验证 | 打包脚本产出静态库 + Xcode 模板（`packaging/ios/`） |
+| Linux (x11 / Wayland) | 🧪 可构建，未在 Linux 实机验证 | Rune 的 Vulkan 后端；`cargo pkg linux` 尚未接线，可先用 `rune bundle` 直出 deb/AppImage |
+| iOS 16+ | ✅ `aarch64-apple-ios` 静态库交叉编译已验证 | `cargo pkg ios` 产出静态库 + Xcode 模板（`packaging/ios/`） |
 | Android 8.0+ (API 26) | ✅ `arm64-v8a` 交叉编译 + 签名 APK 已验证 | 需 NDK、SDK build-tools ≥ 35、kotlinc（自动找 Android Studio 自带的） |
 | HarmonyOS NEXT | ❌ 暂不支持 | Rune 没有 OHOS 后端（见下文「鸿蒙」） |
 | Web (wasm32) | 🧪 可编译，未做场景验证 | `wasm_start` 已导出；桌面外壳布局在浏览器里未经验证 |
+
+## 快速开始
+
+```sh
+git clone https://github.com/andeya/ander.git
+cd ander
+cargo run
+```
+
+首次构建会编译 Rune 依赖（本仓库给依赖开了 `opt-level = 3`，冷构建约 15–25 分钟），之后增量很快。
+日常使用建议 `cargo run --release`：渲染更顺，启动更快。
+
+快捷键：`⌘/Ctrl ,` 打开设置页；工具栏太阳/月亮/自动图标循环「跟随系统 → 浅色 → 深色」。
 
 ## cargo 命令
 
@@ -45,102 +105,7 @@ cargo pkg verify                        # cargo test + 三个场景的快照体�
 
 打包本体不自研：macOS / Windows / Linux 交给 Rune 官方 CLI 的 `rune bundle`，Android 交给 `rune android build`
 （配置在 `rune.toml`）。`cargo pkg` 只负责定位/安装与 `Cargo.toml` 同 rev 的 `rune`（装进 `target/rune-cli`，
-不依赖 PATH）、补齐本机工具链环境、维护版本号唯一来源。首次打包会多花 1–2 分钟编译这个 CLI。
-
-快捷键：`⌘/Ctrl ,` 打开设置页；工具栏太阳/月亮/自动图标循环 `跟随系统 → 浅色 → 深色`。
-
-### 无头渲染（不需要显示器 / 显卡）
-
-`--snap` 与 `--tree` 走 Rune 的真实布局与渲染管线，但用 `CpuPainter` 出图，不打开窗口：
-
-```sh
-RUNE_CPU_FIRST=only cargo snap out.png --scene settings --theme dark
-```
-
-- **为什么要这个环境变量**：Rune 的无头渲染默认仍会探测 GPU。macOS 13 以下的 Metal 探测会崩（`MACOS_FLOOR = 13`），
-  所以老系统或没有可用适配器的机器上必须 `RUNE_CPU_FIRST=only`（等价于 `App::cpu_first(CpuFirst::Only)`）。
-  `cargo pkg verify` 已默认带上它。
-- **可复现**：命令行里出现 `--snap` / `--tree` / `--script` 等工具参数时，App 用内存偏好启动，
-  不会读也不会改写你的真实设置，快照只由 `--scene` / `--theme` / `--size` 决定。
-- **帧耗时自检**：每次运行 Rune 都会打印 `frame cpu mean/p95`，例如
-  `first frame 63.67 ms, frame cpu mean 63.667 ms`。这就是「卡不卡」的客观指标。
-- **实测（本机 macOS 12.6，1120×736）**：依赖未优化时首帧 907 ms；给依赖开 `opt-level = 3` 后 63 ms。
-  剩下的时间几乎全在 CPU 光栅化：进程内重建整棵界面 + 布局只需 11.5 ms（空白 `el()` 为 0.3 ms），
-  由 `--snap` 报出的几十毫秒是软渲染画字，GPU 路径上不存在。
-
-### 性能
-
-- `[profile.dev.package."*"] opt-level = 3`：Rune 自身在未优化构建下单帧要几百毫秒，`cargo run` 会明显卡顿；
-  这个设置让依赖始终优化、本 crate 保留调试信息。改完第一次构建会久一些，之后正常。
-- 界面是保留模式（retained），只有状态变化才重跑 `view` 并重新布局；空闲帧不重绘（`at-rest frames` 为 0 即证明）。
-- 视图里不缓存派生数据：金额、搜索结果每次现算，代价是几次浮点运算，换取不会出现两份真相。
-- 滚动与悬停走 Rune 的 `Live` 通道，不触发 `view` 重跑。
-
-### 目录
-
-```
-src/
-  app.rs          外壳：分栏布局、导航、快捷键与启动
-  app/tests.rs    外壳测试：真实运行时 + 无障碍树
-  state.rs        唯一可变状态（页面/搜索/主题/工具状态）与偏好持久化
-  theme.rs        深浅调色板
-  settings.rs     设置页：外观（跟随系统/浅色/深色）与关于
-  plugins/        工具注册表；每个工具一个自包含模块，纯计算与渲染分离
-  ui.rs           与业务无关的排版、金额格式化等小工具
-  icons.rs        线性图标
-assets/           图标源（icon.svg）、1024 源 PNG、运行时 256 PNG
-packaging/
-  macos/          AppIcon.icns
-  android/        AndroidManifest.xml、res/mipmap-*
-  ios/            Info.plist、AnderView.swift、AppIcon.appiconset
-  windows/        ander.ico、ander.rc（由 build.rs 编进 exe）
-tools/xtask/      cargo pkg 的实现（含上游没有的 iOS 打包）
-rune.toml         rune bundle / rune android build 的配置
-build.rs          仅 windows 目标：嵌入 exe 图标
-.cargo/config.toml  cargo 别名
-```
-
-### 图标
-
-图标是一张 1024×1024 的圆角方形渐变底 + 白色「A」，源文件 `assets/icon.svg`，派生文件已入库：
-
-| 平台 | 文件 | 接线 |
-| --- | --- | --- |
-| macOS（Dock / Finder） | `packaging/macos/AppIcon.icns` | `rune bundle --icon` 复制进 `Contents/Resources/` 并写进 Info.plist 的 `CFBundleIconFile` |
-| 运行时窗口 / 任务栏 | `assets/icon-256.png` | `app()` 里 `rune::set_app_icon(include_bytes!(..))` |
-| Windows 可执行文件 | `packaging/windows/ander.ico` | `ander.rc`（`1 ICON "ander.ico"`）由 `build.rs` 在 windows 目标上编进 exe |
-| Android | `packaging/android/res/mipmap-*/ic_launcher.png` | 清单 `android:icon="@mipmap/ic_launcher"` |
-| iOS | `packaging/ios/AppIcon.appiconset/` | 打包脚本把整个 appiconset 拷进 Xcode 模板 |
-
-改图标只需重画 `assets/icon.svg`，导出为 `assets/icon-1024.png`（透明背景），然后：
-
-```sh
-cargo pkg icons
-```
-
-一条命令覆盖 icns（16–512 含 @2x）、256 运行时 PNG、五档 Android mipmap、iOS 1024、Windows 多尺寸 ico
-（只依赖 macOS 自带的 `sips` / `iconutil`）。
-
-### 加一个工具
-
-1. 新建 `src/plugins/<id>/mod.rs`，导出 `pub static TOOL: Tool`、`State`、`render`：
-
-```rust
-pub static TOOL: Tool = Tool {
-    id: "todo",
-    title: "待办",
-    blurb: "一句话说明这个工具做什么。",
-    group: Group::Life,
-    icon: &crate::icons::HOME,
-    keywords: &["todo", "待办"],
-    render,
-};
-```
-
-2. 把 `&todo::TOOL` 加进 `src/plugins/mod.rs` 的 `TOOLS`。
-3. 在 `Tools` 里加 `pub todo: todo::State` 字段，并同步 `load` / `save`。
-
-纯计算放模块内的 `calc.rs`，用普通单元测试覆盖；`render` 只读状态，派生数据现算不缓存。
+按 rev 记账、不依赖 PATH）、补齐本机工具链环境、维护版本号唯一来源。首次打包会多花 1–2 分钟编译这个 CLI。
 
 ## 打包
 
@@ -167,7 +132,7 @@ cargo pkg mac --release --dmg    # → 另加 dist/ander-macos-x86_64.dmg
 
 `rune bundle` 做的事：`cargo build` → 生成 `Info.plist`（显示名、bundle id、最低系统 13.0、类别、版权、图标）
 → 组装 `.app`（`MacOS/ander`、`PkgInfo`、`Resources/AppIcon.icns`）→ `codesign`（默认 ad-hoc，可选 hardened runtime）
-→ `hdiutil` 出 dmg。签名与公证走环境变量和上游标志：
+→ `hdiutil` 出 dmg。
 
 最低系统默认 13.0：Rune 的原生 Metal 后端写 MSL 3.0、预编译 metallib 也按 13 构建，低于 13 会被
 `gate()` 踢到 wgpu——而该 rev 已把 Apple 的 wgpu 回退退役（`wgpu-metal-fallback` 是空别名），
@@ -179,6 +144,8 @@ cargo pkg mac --release --min-macos 12.0   # Info.plist 写 12.0，LaunchService
 
 实测 `LSMinimumSystemVersion=13.0` 时 `open` 报 `kLSIncompatibleSystemVersionErr (-10825)`；
 改成 12.0 后能启动，但每帧走 CPU 软光栅（整窗重绘约 40–50 ms），只有 13+ 才是 GPU 路径。
+
+签名与公证走环境变量和上游标志：
 
 ```sh
 APPLE_SIGN_IDENTITY="Developer ID Application: Your Name (TEAMID)" \
@@ -270,6 +237,102 @@ Xcode 里新建 iOS App，链接上面的静态库与系统框架 `UIKit`、`Qua
 要真正上鸿蒙，需要给 Rune 补一个 `platform/ohos` 后端（`NativeXComponent` → wgpu 表面 + ArkTS 宿主），
 再加一个 `cargo pkg harmony`（DevEco 工程 + `.hap` 签名）。这笔工作量不在本仓库范围内。
 
+## 性能与无头渲染
+
+- `[profile.dev.package."*"] opt-level = 3`：Rune 自身在未优化构建下单帧要几百毫秒，`cargo run` 会明显卡顿；
+  这个设置让依赖始终优化、本 crate 保留调试信息。改完第一次构建会久一些，之后正常。
+- 界面是保留模式（retained），只有状态变化才重跑 `view` 并重新布局；空闲帧不重绘（`at-rest frames` 为 0 即证明）。
+- 视图里不缓存派生数据：金额、搜索结果每次现算，代价是几次浮点运算，换取不会出现两份真相。
+- 滚动与悬停走 Rune 的 `Live` 通道，不触发 `view` 重跑。
+
+`--snap` 与 `--tree` 走 Rune 的真实布局与渲染管线，但用 `CpuPainter` 出图，不打开窗口：
+
+```sh
+RUNE_CPU_FIRST=only cargo snap out.png --scene settings --theme dark
+```
+
+- **为什么要这个环境变量**：Rune 的无头渲染默认仍会探测 GPU。macOS 13 以下的 Metal 探测会崩（`MACOS_FLOOR = 13`），
+  所以老系统或没有可用适配器的机器上必须 `RUNE_CPU_FIRST=only`（等价于 `App::cpu_first(CpuFirst::Only)`）。
+  `cargo pkg verify` 已默认带上它。
+- **可复现**：命令行里出现 `--snap` / `--tree` / `--script` 等工具参数时，App 用内存偏好启动，
+  不会读也不会改写你的真实设置，快照只由 `--scene` / `--theme` / `--size` 决定。
+- **帧耗时自检**：每次运行 Rune 都会打印 `frame cpu mean/p95`，例如
+  `first frame 63.67 ms, frame cpu mean 63.667 ms`。这就是「卡不卡」的客观指标。
+- **实测（本机 macOS 12.6，1120×736）**：依赖未优化时首帧 907 ms；给依赖开 `opt-level = 3` 后 63 ms。
+  剩下的时间几乎全在 CPU 光栅化：进程内重建整棵界面 + 布局只需 11.5 ms（空白 `el()` 为 0.3 ms），
+  由 `--snap` 报出的几十毫秒是软渲染画字，GPU 路径上不存在。
+
+## 目录结构
+
+```
+src/
+  app.rs          外壳：分栏布局、导航、快捷键与启动
+  app/tests.rs    外壳测试：真实运行时 + 无障碍树
+  state.rs        唯一可变状态（页面/搜索/主题/工具状态）与偏好持久化
+  theme.rs        深浅调色板
+  settings.rs     设置页：外观（跟随系统/浅色/深色）与关于
+  plugins/        工具注册表；每个工具一个自包含模块，纯计算与渲染分离
+  ui.rs           与业务无关的排版、金额格式化等小工具
+  icons.rs        线性图标
+assets/           图标源（icon.svg）、1024 源 PNG、运行时 256 PNG
+docs/             README 截图
+packaging/
+  macos/          AppIcon.icns
+  android/        AndroidManifest.xml、res/mipmap-*
+  ios/            Info.plist、AnderView.swift、AppIcon.appiconset
+  windows/        ander.ico、ander.rc（由 build.rs 编进 exe）
+tools/xtask/      cargo pkg 的实现（含上游没有的 iOS 打包）
+rune.toml         rune bundle / rune android build 的配置
+build.rs          仅 windows 目标：嵌入 exe 图标
+.cargo/config.toml  cargo 别名
+```
+
+## 图标
+
+<p align="left">
+  <img src="assets/icon-256.png" width="96" alt="运行时会话图标">
+</p>
+
+图标是一张 1024×1024 的圆角方形渐变底 + 白色「A」，源文件 `assets/icon.svg`，派生文件已入库：
+
+| 平台 | 文件 | 接线 |
+| --- | --- | --- |
+| macOS（Dock / Finder） | `packaging/macos/AppIcon.icns` | `rune bundle --icon` 复制进 `Contents/Resources/` 并写进 Info.plist 的 `CFBundleIconFile` |
+| 运行时窗口 / 任务栏 | `assets/icon-256.png` | `app()` 里 `rune::set_app_icon(include_bytes!(..))` |
+| Windows 可执行文件 | `packaging/windows/ander.ico` | `ander.rc`（`1 ICON "ander.ico"`）由 `build.rs` 在 windows 目标上编进 exe |
+| Android | `packaging/android/res/mipmap-*/ic_launcher.png` | 清单 `android:icon="@mipmap/ic_launcher"` |
+| iOS | `packaging/ios/AppIcon.appiconset/` | `cargo pkg ios` 把整个 appiconset 拷进 Xcode 模板 |
+
+改图标只需重画 `assets/icon.svg`，导出为 `assets/icon-1024.png`（透明背景），然后：
+
+```sh
+cargo pkg icons
+```
+
+一条命令覆盖 icns（16–512 含 @2x）、256 运行时 PNG、五档 Android mipmap、iOS 1024、Windows 多尺寸 ico
+（只依赖 macOS 自带的 `sips` / `iconutil`）。
+
+## 加一个工具
+
+1. 新建 `src/plugins/<id>/mod.rs`，导出 `pub static TOOL: Tool`、`State`、`render`：
+
+```rust
+pub static TOOL: Tool = Tool {
+    id: "todo",
+    title: "待办",
+    blurb: "一句话说明这个工具做什么。",
+    group: Group::Life,
+    icon: &crate::icons::HOME,
+    keywords: &["todo", "待办"],
+    render,
+};
+```
+
+2. 把 `&todo::TOOL` 加进 `src/plugins/mod.rs` 的 `TOOLS`。
+3. 在 `Tools` 里加 `pub todo: todo::State` 字段，并同步 `load` / `save`。
+
+纯计算放模块内的 `calc.rs`，用普通单元测试覆盖；`render` 只读状态，派生数据现算不缓存。
+
 ## 发布
 
 ```sh
@@ -295,3 +358,7 @@ gh release create v0.2.0 dist/ander-macos-x86_64.dmg dist/ander-arm64-v8a.apk \
 
 发布检查单：`cargo pkg verify` 全绿、`cargo clippy` 无新增告警、`cargo pkg version` 后各清单一致、
 macOS 已公证并 staple、Android 用正式 keystore（debug keystore 不能上架）、iOS 用 Distribution 证书 Archive。
+
+## 许可
+
+[MIT](LICENSE)
