@@ -10,6 +10,9 @@ category = "public.app-category.utilities"
 copyright = "© 2026 Ander"
 formats = ["app", "dmg"]
 out_dir = "dist"
+# 默认 13.0 会被 LaunchServices 挡在 12.x 之外（kLSIncompatibleSystemVersionErr）；
+# Rune 在 12.x 上自动退到 CPU 渲染器，界面可用，GPU 仍需 13+。
+min_macos = "12.0"
 
 [android]
 manifest = "packaging/android/AndroidManifest.xml"

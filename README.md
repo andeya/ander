@@ -53,7 +53,7 @@
 
 | 平台 | 状态 | 说明 |
 | --- | --- | --- |
-| macOS 13+ | ✅ 构建、`.app` 打包、ad-hoc 签名已验证 | 低于 13 的 Metal 后端会在适配器探测阶段失败，界面无法启动（可用 `--min-macos 12.0` 走 CPU 渲染器，见「macOS」） |
+| macOS 12+ | ✅ 构建、`.app` 打包、安装到 `/Applications`、ad-hoc 签名已验证 | `LSMinimumSystemVersion` 默认写 12.0，12.x 也能双击启动；GPU（Metal）仍要求 13+，12.x 自动走 CPU 渲染器 |
 | Windows 10 / 11 (x64) | ✅ 走 `win32` + DX12 后端 | 需在 Windows 上构建（或交叉编译 + MSVC 链接器）；本仓库未在 Windows 实机验证 |
 | Linux (x11 / Wayland) | 🧪 可构建，未在 Linux 实机验证 | Rune 的 Vulkan 后端；`cargo pkg linux` 尚未接线，可先用 `rune bundle` 直出 deb/AppImage |
 | iOS 16+ | ✅ `aarch64-apple-ios` 静态库交叉编译已验证 | `cargo pkg ios` 产出静态库 + Xcode 模板（`packaging/ios/`） |
@@ -130,20 +130,22 @@ cargo pkg mac --release --dmg    # → 另加 dist/ander-macos-x86_64.dmg
 按源目录估算卷大小且不留余量，会以「设备上无剩余空间」失败（macOS 12.6 实测复现）。
 `cargo pkg mac` 对 `--dmg` 不带 `--release` 的组合直接报错，不让它烂在 hdiutil 里。
 
-`rune bundle` 做的事：`cargo build` → 生成 `Info.plist`（显示名、bundle id、最低系统 13.0、类别、版权、图标）
+`rune bundle` 做的事：`cargo build` → 生成 `Info.plist`（显示名、bundle id、最低系统取 `rune.toml` 的 `min_macos`、类别、版权、图标）
 → 组装 `.app`（`MacOS/ander`、`PkgInfo`、`Resources/AppIcon.icns`）→ `codesign`（默认 ad-hoc，可选 hardened runtime）
 → `hdiutil` 出 dmg。
 
-最低系统默认 13.0：Rune 的原生 Metal 后端写 MSL 3.0、预编译 metallib 也按 13 构建，低于 13 会被
-`gate()` 踢到 wgpu——而该 rev 已把 Apple 的 wgpu 回退退役（`wgpu-metal-fallback` 是空别名），
-实际得到 CPU 渲染器。要在 macOS 12 上跑（开发机就是 12.6）：
+`rune.toml` 把 `min_macos` 固定为 12.0 而不是上游默认的 13.0：上游默认会让 LaunchServices 在 12.x 上
+直接拒绝打开成品（实测 `open` 报 `kLSIncompatibleSystemVersionErr -10825`，与 `cargo run` 能跑形成诡异反差——
+`cargo run` 直接 exec 二进制，不经过 LaunchServices 的版本检查）。
+
+为什么二进制本身能跑：Rune 的原生 Metal 后端写 MSL 3.0、预编译 metallib 也按 13 构建，低于 13 会被
+`gate()` 踢到 wgpu——而该 rev 已把 Apple 的 wgpu 回退退役（`wgpu-metal-fallback` 是空别名），于是落到
+`CpuPainter` 软件光栅。界面完整可用，只是整窗重绘约 40–50 ms；13+ 才是 GPU 路径。
 
 ```sh
-cargo pkg mac --release --min-macos 12.0   # Info.plist 写 12.0，LaunchServices 才允许双击
+cargo pkg mac --release --dmg              # Info.plist 写 12.0（rune.toml 的 min_macos）
+cargo pkg mac --release --dmg --min-macos 13.0   # 只要 GPU 机器：装不上 12.x 是预期行为
 ```
-
-实测 `LSMinimumSystemVersion=13.0` 时 `open` 报 `kLSIncompatibleSystemVersionErr (-10825)`；
-改成 12.0 后能启动，但每帧走 CPU 软光栅（整窗重绘约 40–50 ms），只有 13+ 才是 GPU 路径。
 
 签名与公证走环境变量和上游标志：
 
