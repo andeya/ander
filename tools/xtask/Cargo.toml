@@ -1,0 +1,10 @@
+[package]
+name = "xtask"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+# 独立包：不进 ander 的依赖图，`cargo build` 不会编译它。
+[workspace]
+
+[dependencies]
