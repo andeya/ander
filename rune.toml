@@ -1,0 +1,18 @@
+# Rune 官方 CLI 的打包配置。`cargo pkg` 只转发，不重复这里的一切。
+# 读取者：`rune bundle`（[bundle]）与 `rune android build`（[android]）。
+
+[bundle]
+bin = "ander"
+name = "Ander"
+id = "dev.ander.app"
+icon = "packaging/macos/AppIcon.icns"
+category = "public.app-category.utilities"
+copyright = "© 2026 Ander"
+formats = ["app", "dmg"]
+out_dir = "dist"
+
+[android]
+manifest = "packaging/android/AndroidManifest.xml"
+res = "packaging/android/res"
+abis = ["arm64-v8a"]
+out_dir = "dist"

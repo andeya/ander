@@ -1,8 +1,11 @@
 //! `cargo pkg` 的实现：把各平台的打包、图标与版本号收敛到一个入口。
 //!
-//! 只做三件事：定位仓库根、调用 `scripts/` 里的脚本、维护「版本号只有一个来源」。
-//! 不引入第三方依赖，保证 `cargo pkg` 在任何机器上都能先跑起来。
+//! 打包本体交给 Rune 官方 CLI（`rune bundle` / `rune android build`）：它由 Rune 上游维护，
+//! 产物自带 sha256/blake3 收据，并覆盖 dmg、Windows 安装器、Linux 包。这里只做三件事：
+//! 定位（必要时安装）与依赖同 rev 的 `rune`、补齐本机工具链环境、维护版本号唯一来源。
+//! iOS 上游没有对应命令，仍走 `scripts/package-ios.sh`。
 
+use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -21,8 +24,8 @@ fn main() {
     };
 
     let result = match cmd.as_str() {
-        "mac" => script(&root, "scripts/package-macos.sh", rest),
-        "android" => script(&root, "scripts/package-android.sh", rest),
+        "mac" => mac(&root, rest),
+        "android" => android(&root, rest),
         "ios" => script(&root, "scripts/package-ios.sh", rest),
         "windows" => windows(&root, rest),
         "icons" => icons(&root),
@@ -44,20 +47,188 @@ fn main() {
 fn usage() {
     print!(
         "\
-cargo pkg — Ander 的脚本入口
+cargo pkg — Ander 的打包入口（转发给 Rune 官方 CLI）
 
   cargo pkg mac     [--release] [--dmg] [--out DIR]   打包 macOS .app / dmg
   cargo pkg android [--abi arm64-v8a] [--release]     打包 APK
   cargo pkg ios     [--release] [--out DIR]           产出 iOS 静态库 + Xcode 模板
-  cargo pkg windows [--release]                       打包 exe（需在 Windows 上执行）
+  cargo pkg windows [--release]                       打包 exe / zip / setup.exe
   cargo pkg icons                                     从 assets/icon-1024.png 重生成各平台图标
   cargo pkg version X.Y.Z                             同步 Cargo.toml 与各平台清单里的版本号
   cargo pkg verify                                    跑测试 + 三个场景的无头快照
+
+打包配置在 rune.toml（[bundle] / [android]），命令行只覆盖本次需要的项。
 "
     );
 }
 
-// ---------------------------------------------------------------- 脚本转发
+// ---------------------------------------------------------------- Rune CLI
+
+/// 与 `Cargo.toml` 依赖同一个 rev 的 `rune`；缺失时从 cargo 的 git checkout 现场安装。
+/// 装在仓库内 `target/rune-cli`，不依赖 PATH，也不污染用户的 `~/.cargo/bin`。
+fn rune_cli(root: &Path) -> Result<PathBuf, String> {
+    let dir = root.join("target/rune-cli");
+    let bin = dir
+        .join("bin")
+        .join(if cfg!(windows) { "rune.exe" } else { "rune" });
+    if bin.is_file() {
+        return Ok(bin);
+    }
+
+    let src = rune_cli_src(root)?;
+    println!(
+        "+ cargo install --path {} --root {}（首次使用，约 1–2 分钟）",
+        src.display(),
+        dir.display()
+    );
+    let src = src.to_string_lossy().into_owned();
+    let dest = dir.to_string_lossy().into_owned();
+    run(
+        "cargo",
+        &["install", "--path", &src, "--locked", "--root", &dest],
+        root,
+    )?;
+
+    if bin.is_file() {
+        Ok(bin)
+    } else {
+        Err(format!("安装后仍找不到 {}", bin.display()))
+    }
+}
+
+/// `Cargo.toml` 里固定的 Rune rev。
+fn pinned_rev(root: &Path) -> Result<String, String> {
+    let text = fs::read_to_string(root.join("Cargo.toml")).map_err(|e| e.to_string())?;
+    let anchor = text
+        .find("anomalyco/rune")
+        .ok_or_else(|| "Cargo.toml 里没有 anomalyco/rune 依赖".to_string())?;
+    let rest = &text[anchor..];
+    let key = "rev = \"";
+    let start = rest
+        .find(key)
+        .ok_or_else(|| "Rune 依赖没有 `rev = \"...\"`".to_string())?
+        + key.len();
+    let len = rest[start..]
+        .find('"')
+        .ok_or_else(|| "rev 的值没有闭合引号".to_string())?;
+    Ok(rest[start..start + len].to_string())
+}
+
+/// 该 rev 在 cargo git checkout 里的 `rune-cli` 包目录。
+fn rune_cli_src(root: &Path) -> Result<PathBuf, String> {
+    let rev = pinned_rev(root)?;
+    let cargo_home = env::var_os("CARGO_HOME")
+        .map(PathBuf::from)
+        .or_else(|| env::var_os("HOME").map(|h| PathBuf::from(h).join(".cargo")))
+        .ok_or("既没有 CARGO_HOME 也没有 HOME，无法定位 Rune 源码")?;
+    let checkouts = cargo_home.join("git/checkouts");
+
+    let entries = fs::read_dir(&checkouts).map_err(|e| {
+        format!(
+            "{}（先跑一次 cargo fetch 拉取 Rune 源码）: {e}",
+            checkouts.display()
+        )
+    })?;
+    // cargo 把 checkout 目录名截成 7 位短 rev（如 981ce4a），这里按前缀匹配。
+    let short = &rev[..rev.len().min(7)];
+    for entry in entries.flatten() {
+        if !entry.file_name().to_string_lossy().starts_with("rune-") {
+            continue;
+        }
+        let Ok(revisions) = fs::read_dir(entry.path()) else {
+            continue;
+        };
+        for revision in revisions.flatten() {
+            let name = revision.file_name().to_string_lossy().into_owned();
+            if name != rev && !name.starts_with(short) {
+                continue;
+            }
+            let dir = revision.path().join("crates/rune-cli");
+            if dir.join("Cargo.toml").is_file() {
+                return Ok(dir);
+            }
+        }
+    }
+    Err(format!(
+        "{} 里没有 rev {rev} 的 Rune 源码：先执行 `cargo fetch`",
+        checkouts.display()
+    ))
+}
+
+fn rune(root: &Path, args: &[String], envs: &[(&str, String)]) -> Result<(), String> {
+    let bin = rune_cli(root)?;
+    run_env(&bin.to_string_lossy(), args, root, envs)
+}
+
+// ---------------------------------------------------------------- 各平台
+
+/// macOS：`rune bundle` 生成 .app（含 Info.plist、签名）与可选 dmg。
+fn mac(root: &Path, args: &[String]) -> Result<(), String> {
+    let mut formats = vec!["app"];
+    let mut argv = vec!["bundle".to_string()];
+    let mut release = false;
+    for arg in args {
+        match arg.as_str() {
+            "--release" => release = true,
+            "--dmg" => formats.push("dmg"),
+            other => argv.push(other.to_string()),
+        }
+    }
+    if !release {
+        argv.push("--debug".to_string());
+    }
+    if !argv.iter().any(|a| a == "--format") {
+        argv.push("--format".to_string());
+        argv.push(formats.join(","));
+    }
+    if !argv.iter().any(|a| a == "--build-version") {
+        argv.push("--build-version".to_string());
+        argv.push(version_code(&cargo_version(root)?)?.to_string());
+    }
+    rune(root, &argv, &[])
+}
+
+/// Android：`rune android build`。清单/资源/ABI/输出目录来自 `rune.toml` 的 `[android]`。
+fn android(root: &Path, args: &[String]) -> Result<(), String> {
+    let envs = kotlin_env(root)?;
+    let mut argv = vec!["android".to_string(), "build".to_string()];
+    argv.extend(args.iter().cloned());
+    rune(root, &argv, &envs)
+}
+
+/// Windows：交叉编译产物存在时直接打包，否则交给 rune 在当前主机上构建。
+fn windows(root: &Path, args: &[String]) -> Result<(), String> {
+    let profile = if args.iter().any(|a| a == "--debug") {
+        "debug"
+    } else {
+        "release"
+    };
+    let exe = root
+        .join("target/x86_64-pc-windows-msvc")
+        .join(profile)
+        .join("ander.exe");
+
+    let mut argv = vec![
+        "bundle".to_string(),
+        "--target".to_string(),
+        "x86_64-pc-windows-msvc".to_string(),
+        "--format".to_string(),
+        "win-zip,win-setup".to_string(),
+    ];
+    argv.extend(args.iter().cloned());
+
+    if exe.is_file() && !argv.iter().any(|a| a == "--bin-path") {
+        argv.push("--bin-path".to_string());
+        argv.push(exe.to_string_lossy().into_owned());
+    } else if !exe.is_file() && !cfg!(windows) {
+        return Err(format!(
+            "缺少 {}：先交叉编译（cargo xwin build --target x86_64-pc-windows-msvc）\
+             或在 Windows 上执行 cargo pkg windows",
+            exe.display()
+        ));
+    }
+    rune(root, &argv, &[])
+}
 
 fn script(root: &Path, rel: &str, args: &[String]) -> Result<(), String> {
     let path = root.join(rel);
@@ -69,36 +240,32 @@ fn script(root: &Path, rel: &str, args: &[String]) -> Result<(), String> {
     run("bash", &borrow(&argv), root)
 }
 
-fn windows(root: &Path, args: &[String]) -> Result<(), String> {
-    if !cfg!(windows) {
-        return Err("Windows 包要在 Windows 上打（MSVC 工具链）：\
-            在仓库根执行 `pwsh scripts/package-windows.ps1 -Release`"
-            .into());
-    }
-    let script = root.join("scripts/package-windows.ps1");
-    let mut argv = vec![
-        "-NoProfile".to_owned(),
-        "-File".to_owned(),
-        script.to_string_lossy().into_owned(),
-    ];
-    if args.is_empty() {
-        argv.push("-Release".to_owned());
-    } else {
-        argv.extend(args.iter().cloned());
-    }
-    run("pwsh", &borrow(&argv), root)
-}
-
 fn borrow(args: &[String]) -> Vec<&str> {
     args.iter().map(String::as_str).collect()
 }
 
 fn run(program: &str, args: &[&str], cwd: &Path) -> Result<(), String> {
+    run_env(
+        program,
+        &args.iter().map(|s| s.to_string()).collect::<Vec<_>>(),
+        cwd,
+        &[],
+    )
+}
+
+fn run_env(
+    program: &str,
+    args: &[String],
+    cwd: &Path,
+    envs: &[(&str, String)],
+) -> Result<(), String> {
     println!("+ {program} {}", args.join(" "));
-    let status = Command::new(program)
-        .args(args)
-        .current_dir(cwd)
-        .stdin(Stdio::null())
+    let mut cmd = Command::new(program);
+    cmd.args(args).current_dir(cwd).stdin(Stdio::null());
+    for (key, value) in envs {
+        cmd.env(key, value);
+    }
+    let status = cmd
         .status()
         .map_err(|e| format!("无法执行 {program}: {e}"))?;
     if status.success() {
@@ -108,9 +275,68 @@ fn run(program: &str, args: &[&str], cwd: &Path) -> Result<(), String> {
     }
 }
 
+// ---------------------------------------------------------------- Kotlin 工具链
+
+/// Android Studio 自带的 kotlinc 没有可执行位，而 `rune android build` 直接 exec 它。
+/// 这里把 `KOTLIN_HOME` 指向一个影子目录：`bin/kotlinc` 是 `sh` 包装，`lib` 软链到真身。
+fn kotlin_env(root: &Path) -> Result<Vec<(&'static str, String)>, String> {
+    if env::var_os("KOTLIN_HOME").is_some() {
+        return Ok(Vec::new());
+    }
+    let home = match env::var_os("HOME") {
+        Some(home) => PathBuf::from(home),
+        None => return Ok(Vec::new()),
+    };
+    let candidates = [
+        home.join("Applications/Android Studio.app/Contents/plugins/Kotlin/kotlinc"),
+        PathBuf::from("/Applications/Android Studio.app/Contents/plugins/Kotlin/kotlinc"),
+    ];
+
+    for dir in candidates {
+        let kotlinc = dir.join("bin/kotlinc");
+        if !kotlinc.is_file() {
+            continue;
+        }
+        if executable(&kotlinc) {
+            return Ok(vec![("KOTLIN_HOME", dir.to_string_lossy().into_owned())]);
+        }
+        let shim = root.join("target/kotlin-home");
+        let bin = shim.join("bin/kotlinc");
+        fs::create_dir_all(shim.join("bin")).map_err(|e| e.to_string())?;
+        let script = format!("#!/bin/sh\nexec sh \"{}\" \"$@\"\n", kotlinc.display());
+        fs::write(&bin, script).map_err(|e| e.to_string())?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&bin, fs::Permissions::from_mode(0o755))
+                .map_err(|e| e.to_string())?;
+            let _ = fs::remove_file(shim.join("lib"));
+            std::os::unix::fs::symlink(dir.join("lib"), shim.join("lib"))
+                .map_err(|e| e.to_string())?;
+        }
+        return Ok(vec![("KOTLIN_HOME", shim.to_string_lossy().into_owned())]);
+    }
+    // 交给 rune 报错：它会提示安装 kotlinc 或设置 KOTLIN_HOME。
+    Ok(Vec::new())
+}
+
+#[cfg(unix)]
+fn executable(path: &Path) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    fs::metadata(path)
+        .map(|m| m.permissions().mode() & 0o111 != 0)
+        .unwrap_or(false)
+}
+
+#[cfg(not(unix))]
+fn executable(_: &Path) -> bool {
+    true
+}
+
 // ---------------------------------------------------------------- 版本号
 
 /// `version` 是唯一的版本来源：Cargo.toml。其余清单只被同步，不被手工编辑。
+/// macOS 的 Info.plist 由 `rune bundle` 现场生成，所以不在这里同步。
 fn version(root: &Path, args: &[String]) -> Result<(), String> {
     let Some(next) = args.first() else {
         return Err("用法：cargo pkg version X.Y.Z".into());
@@ -126,13 +352,11 @@ fn version(root: &Path, args: &[String]) -> Result<(), String> {
     let text = set_cargo_version(&text, next)?;
     fs::write(&cargo, text).map_err(|e| e.to_string())?;
 
-    for plist in ["packaging/macos/Info.plist", "packaging/ios/Info.plist"] {
-        let path = root.join(plist);
-        let text = fs::read_to_string(&path).map_err(|e| e.to_string())?;
-        let text = set_plist_string(&text, "CFBundleShortVersionString", next);
-        let text = set_plist_string(&text, "CFBundleVersion", &code.to_string());
-        fs::write(&path, text).map_err(|e| e.to_string())?;
-    }
+    let plist = root.join("packaging/ios/Info.plist");
+    let text = fs::read_to_string(&plist).map_err(|e| e.to_string())?;
+    let text = set_plist_string(&text, "CFBundleShortVersionString", next);
+    let text = set_plist_string(&text, "CFBundleVersion", &code.to_string());
+    fs::write(&plist, text).map_err(|e| e.to_string())?;
 
     let manifest = root.join("packaging/android/AndroidManifest.xml");
     let text = fs::read_to_string(&manifest).map_err(|e| e.to_string())?;
@@ -142,6 +366,23 @@ fn version(root: &Path, args: &[String]) -> Result<(), String> {
 
     println!("版本 → {next}（versionCode {code}）");
     Ok(())
+}
+
+fn cargo_version(root: &Path) -> Result<String, String> {
+    let text = fs::read_to_string(root.join("Cargo.toml")).map_err(|e| e.to_string())?;
+    let header_end = text
+        .find("\n[")
+        .ok_or_else(|| "Cargo.toml 缺少 [package] 段".to_string())?;
+    let package = &text[..header_end];
+    let key = "version = \"";
+    let start = package
+        .find(key)
+        .ok_or_else(|| "Cargo.toml 的 [package] 段里没有 version".to_string())?
+        + key.len();
+    let len = package[start..]
+        .find('"')
+        .ok_or_else(|| "version 的值没有闭合引号".to_string())?;
+    Ok(package[start..start + len].to_string())
 }
 
 /// 只改 `[package]` 段里的 `version`，依赖表里的版本号不动；其余字节原样保留。
