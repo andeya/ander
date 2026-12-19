@@ -1,8 +1,7 @@
 //! 整页截图：把页面渲染成 PNG，交给系统分享面板（微信、QQ、隔空投送）。
 //!
-//! 截图走 Rune 的 `Tx::capture_subtree_with`：它只渲染 `page-body` 子树，不受窗口高度
-//! 和滚动位置限制，所以拿到的是整页而不是当前可见的那一屏；超过 GPU 纹理上限时 Rune
-//! 自动分块拼接。像素编码成 PNG 后按平台走两条路：
+//! 截图由 `app::capture_page` 在离屏运行时里重画 `page-body` 子树后编码成 PNG：不受
+//! 窗口高度和滚动位置限制，所以拿到的是整页而不是当前可见的那一屏。PNG 按平台走两条路：
 //!
 //! - 有系统分享面板（macOS 的 `NSSharingServicePicker`、iOS 的 `UIActivityViewController`）：
 //!   落盘成文件交给面板，面板负责微信/QQ/隔空投送；

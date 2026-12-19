@@ -5,8 +5,10 @@
 //! - 状态与持久化在 [`crate::state`]，主题在 [`crate::theme`]，本模块只负责界面；
 //! - 窄窗口（< [`crate::state::MOBILE_WIDTH`]）切换为单栏 + 顶栏返回，桌面端为侧边栏 + 工具栏分栏。
 
+use std::cell::Cell;
+
 use rune::{
-    App, AppSpec, Cx, El, GridTrack, KeyEvent, QuitResponse, SubtreeCaptureOptions, Tx, col, el,
+    App, AppSpec, Cx, El, Env, GridTrack, KeyEvent, QuitResponse, Runtime, TextEdit, Tx, col, el,
     row, text,
 };
 use rune_kit::shell::{Sidebar, SidebarRow, SidebarSection, SidebarToggle, SplitView, Toolbar};
@@ -22,6 +24,14 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
     let dark = s.theme.resolve(cx.system_dark());
     let k = kit(dark, cx.system_increased_contrast());
     let width = cx.window_width();
+    FRAME.with(|f| {
+        f.set(FrameMetrics {
+            width,
+            height: cx.window_height(),
+            env: cx.env(),
+            safe: cx.safe_area(),
+        })
+    });
     // 搜索只在每帧过滤一次：侧边栏与首页网格共用同一份结果。
     let tools = plugins::visible(s.search.text.trim());
     if width < MOBILE_WIDTH {
@@ -212,49 +222,80 @@ fn share_button(k: &Kit) -> El {
         .key("share-shot")
 }
 
+/// 上一帧的窗口度量：离屏重画要和屏幕用同一套尺寸、缩放、安全区。
+#[derive(Clone, Copy)]
+struct FrameMetrics {
+    width: f32,
+    height: f32,
+    env: Env,
+    safe: [f32; 4],
+}
+
+thread_local! {
+    static FRAME: Cell<FrameMetrics> = const { Cell::new(FrameMetrics { width: 0.0, height: 0.0, env: Env::new(true, 1.0), safe: [0.0; 4] }) };
+}
+
 /// 截整页 → 系统分享面板；没有分享面板的平台 → 位图剪贴板（粘贴进聊天窗口）。
 ///
-/// 截的是 `page-body` 子树，不是窗口：窗口只有可见的一屏，子树有页面的完整高度，
-/// 滚动位置与窗口大小都不影响结果。哪一步失败，就把原因留在页面上。
+/// 截的是 `page-body` 子树：窗口只有可见的一屏，子树有页面完整高度，滚动位置不影响结果。
+/// 但**不在屏幕上那份画面上截**——屏幕那份是 GPU 保留图层与程序化滚动（软键盘把输入框
+/// 顶进视野）的合成结果，`capture_subtree_with` 在部分帧会把上一帧图层与这一帧节点混在
+/// 一起（Android 实测：键盘出现过一次后，截图多出上一帧的分摊结果、输入值变空、高度多
+/// 211px，且同一进程内不再恢复）。所以每次按需新建一个离屏运行时，用同一尺寸 / 缩放 /
+/// 安全区把同一状态重画一帧再截：结果只由状态决定，和屏幕上滚动到哪、键盘开没开无关。
 fn share_shot(s: &mut AppState, tx: &mut Tx) {
     s.share = ShareStatus::Idle;
     let label = screen_title(s).to_owned();
     let share_sheet = crate::screenshot::share_sheet();
-    tx.capture_subtree_with(
-        PAGE_BODY,
-        SubtreeCaptureOptions::new(),
-        move |s: &mut AppState, result, tx| {
-            let png = match result
-                .map_err(|why| format!("截图失败：{why}"))
-                .and_then(|pixels| pixels.to_png().map_err(|e| format!("编码 PNG 失败：{e}")))
-            {
-                Ok(png) => png,
-                Err(why) => return s.share = ShareStatus::Failed(why),
-            };
-            match delivery(&label, png, share_sheet) {
-                Ok(Delivery::Share(path)) => tx.share(
-                    share_payload(path),
-                    "share-shot",
-                    |s: &mut AppState, result, _| {
-                        s.share = match result {
-                            Ok(_) => ShareStatus::Idle,
-                            Err(err) => ShareStatus::Failed(share_error_text(err)),
-                        };
-                    },
-                ),
-                Ok(Delivery::Clipboard(offer)) => tx.copy_formats_then(
-                    offer,
-                    |s: &mut AppState, result, _| {
-                        s.share = match result {
-                            Ok(()) => ShareStatus::Copied,
-                            Err(err) => ShareStatus::Failed(format!("复制到剪贴板失败：{err}")),
-                        };
-                    },
-                ),
-                Err(why) => s.share = ShareStatus::Failed(why),
-            }
-        },
-    );
+    let png = match capture_page(s) {
+        Ok(png) => png,
+        Err(why) => return s.share = ShareStatus::Failed(why),
+    };
+    match delivery(&label, png, share_sheet) {
+        Ok(Delivery::Share(path)) => tx.share(
+            share_payload(path),
+            "share-shot",
+            |s: &mut AppState, result, _| {
+                s.share = match result {
+                    Ok(_) => ShareStatus::Idle,
+                    Err(err) => ShareStatus::Failed(share_error_text(err)),
+                };
+            },
+        ),
+        Ok(Delivery::Clipboard(offer)) => {
+            tx.copy_formats_then(offer, |s: &mut AppState, result, _| {
+                s.share = match result {
+                    Ok(()) => ShareStatus::Copied,
+                    Err(err) => ShareStatus::Failed(format!("复制到剪贴板失败：{err}")),
+                };
+            })
+        }
+        Err(why) => s.share = ShareStatus::Failed(why),
+    }
+}
+
+/// 在离屏运行时里重画当前页并截成 PNG（见 [`share_shot`] 的说明）。
+fn capture_page(s: &AppState) -> Result<Vec<u8>, String> {
+    let frame = FRAME.with(|f| f.get());
+    if frame.width <= 0.0 || frame.height <= 0.0 {
+        return Err("截图失败：窗口还没有量出尺寸".to_owned());
+    }
+    let mut state = crate::state::init_with(rune::prefs::Prefs::memory());
+    state.screen = s.screen;
+    state.search = TextEdit::new(s.search.text.clone());
+    state.theme = s.theme;
+    state.sidebar = s.sidebar;
+    state.tools.rent = plugins::rent::State {
+        base: TextEdit::new(s.tools.rent.base.text.clone()),
+        total: TextEdit::new(s.tools.rent.total.text.clone()),
+    };
+    let mut rt = Runtime::new(state, view, (frame.width, frame.height), frame.env);
+    rt.set_safe_area(frame.safe);
+    rt.frame(0.0);
+    rt.capture_subtree_pixels(PAGE_BODY)
+        .map_err(|why| format!("截图失败：{why}"))?
+        .to_png()
+        .map_err(|e| format!("编码 PNG 失败：{e}"))
 }
 
 /// 一张整页 PNG 的去向：有分享面板就落盘交出去，没有就做成剪贴板位图。

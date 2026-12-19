@@ -396,7 +396,8 @@ fn a_screenshot_travels_by_the_platform_route() {
         Delivery::Share(_) => panic!("没有分享面板时不该落盘"),
     }
 
-    let Delivery::Share(path) = delivery("工作台", png.clone(), true).expect("分享路线") else {
+    let Delivery::Share(path) = delivery("工作台", png.clone(), true).expect("分享路线")
+    else {
         panic!("有分享面板时应该交出文件");
     };
     assert_eq!(std::fs::read(&path).unwrap(), png);
@@ -431,6 +432,54 @@ fn mobile_shell_shows_header_back_button() {
 
 /// 在无窗口运行时里按下分享，要真的把**整页**渲染成 PNG：窗口故意开得比页面矮，
 /// 截图高度必须跟着页面走、而不是卡在窗口高度。
+/// 按一次「截图分享」并把这次写出的 PNG 读出来（文件名带时间戳，只认新增的那一个）。
+fn press_share_png(rt: &mut rune::Runtime<AppState>) -> Vec<u8> {
+    let files = || {
+        std::fs::read_dir(std::env::temp_dir())
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .map(|e| e.path())
+            .filter(|p| {
+                p.file_name()
+                    .and_then(|n| n.to_str())
+                    .is_some_and(|n| n.starts_with("Ander-"))
+            })
+            .collect::<Vec<_>>()
+    };
+    let before = files();
+    let tree = rt.accessibility_json();
+    let btn = node_with_key(&tree, "share-shot").expect("share button");
+    press_node(rt, btn);
+    for _ in 0..4 {
+        rt.frame(1.0 / 60.0);
+    }
+    let shot = files()
+        .into_iter()
+        .find(|p| !before.contains(p))
+        .expect("整页截图落盘");
+    let bytes = std::fs::read(&shot).unwrap();
+    let _ = std::fs::remove_file(&shot);
+    bytes
+}
+
+/// 截图只由状态决定：软键盘 inset（程序化滚动 + 保留图层）与连按两次都不能改变像素。
+#[test]
+fn share_image_follows_state_not_keyboard_or_live_scroll() {
+    use rune::{Env, Runtime};
+
+    let mut state = init_with(Prefs::memory());
+    state.screen = Screen::Tool("rent");
+    let mut rt = Runtime::new(state, view, (1120.0, 400.0), Env::new(false, 1.0));
+    rt.frame(0.0);
+    let quiet = press_share_png(&mut rt);
+    rt.set_keyboard_inset(300.0);
+    for _ in 0..10 {
+        rt.frame(1.0 / 60.0);
+    }
+    let with_keyboard = press_share_png(&mut rt);
+    assert_eq!(quiet, with_keyboard, "键盘开合不能改变截图内容");
+}
+
 #[test]
 fn sharing_renders_the_whole_page_not_just_the_viewport() {
     use rune::{Env, Runtime};
@@ -440,7 +489,8 @@ fn sharing_renders_the_whole_page_not_just_the_viewport() {
     let mut rt = Runtime::new(state, view, (1120.0, 400.0), Env::new(false, 1.0));
     rt.frame(0.0);
     let tree = rt.accessibility_json();
-    let (_, _, body_w, body_h) = rect(node_with_key(&tree, "page-body").expect("page-body")).unwrap();
+    let (_, _, body_w, body_h) =
+        rect(node_with_key(&tree, "page-body").expect("page-body")).unwrap();
     assert!(body_h > 400.0, "测试前提：页面比窗口高（{body_h}）");
     // 临时目录里有别人（或上一轮测试）留下的同名截图：只认这次新写的那一个。
     let matching = || {
