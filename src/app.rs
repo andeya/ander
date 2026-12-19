@@ -9,8 +9,8 @@ use std::time::Duration;
 
 use rune::prefs::Prefs;
 use rune::{
-    App, AppSpec, Color, Cx, El, GridTrack, Key, KeyEvent, Mods, QuitResponse, TextEdit, Tx, col,
-    el, oklch, row, text,
+    App, AppSpec, Color, Cx, El, GridTrack, KeyEvent, QuitResponse, TextEdit, Tx, col, el, oklch,
+    row, text,
 };
 use rune_kit::shell::{
     PaneState, Sidebar, SidebarRow, SidebarSection, SidebarToggle, SplitView, Toolbar,
@@ -161,7 +161,33 @@ impl AppState {
 }
 
 fn init() -> AppState {
-    init_with(Prefs::open(APP_ID))
+    // 快照 / 元素树等工具化运行不读用户偏好，否则上一次的界面会污染快照。
+    if is_tooling_run() {
+        init_with(Prefs::memory())
+    } else {
+        init_with(Prefs::open(APP_ID))
+    }
+}
+
+/// 命令行里出现无头工具参数时，本次运行必须可复现。
+fn is_tooling_run() -> bool {
+    std::env::args().skip(1).any(|arg| {
+        matches!(
+            arg.as_str(),
+            "--snap"
+                | "--tree"
+                | "--tree-at"
+                | "--script"
+                | "--video"
+                | "--trace"
+                | "--frames"
+                | "--every"
+                | "--strip"
+                | "--list-scenes"
+                | "--playground"
+                | "--cpu-boot"
+        )
+    })
 }
 
 fn init_with(prefs: Prefs) -> AppState {
@@ -498,6 +524,8 @@ fn tool_card(t: &'static Tool, k: &Kit) -> El {
         .on_press(move |s: &mut AppState, tx: &mut Tx| s.go(Screen::Tool(t.id), tx))
         .child(
             col()
+                .w_full()
+                .min_w(0.0)
                 .gap(10.0)
                 .child(
                     row()
@@ -527,7 +555,7 @@ fn tool_card(t: &'static Tool, k: &Kit) -> El {
 
 /// 快照场景：`cargo run -- --snap out.png --scene settings`。
 const SCENES: &[(&str, fn(&mut AppState))] = &[
-    ("home", |_s| {}),
+    ("home", |s| s.screen = Screen::Home),
     ("rent", |s| s.screen = Screen::Tool("rent")),
     ("settings", |s| s.screen = Screen::Settings),
 ];
@@ -549,6 +577,10 @@ fn on_key(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
 
 /// 构造应用（桌面 `run` 与 iOS `view_app` 共用同一份配置）。
 pub fn app() -> App<AppState> {
+    // 运行时图标：Dock / 任务栏 / 窗口。打包成 .app 后以 Info.plist 的 icns 为准，无头运行不设置。
+    if let Err(err) = rune::set_app_icon(include_bytes!("../assets/icon-256.png").to_vec()) {
+        eprintln!("rune: 应用图标加载失败: {err}");
+    }
     let spec = AppSpec {
         scenes: SCENES,
         poll: Some(poll),
@@ -578,6 +610,8 @@ mod tests {
 
     #[test]
     fn command_comma_opens_settings() {
+        use rune::{Key, Mods};
+
         let comma = KeyEvent {
             key: Key::Command(','),
             mods: Mods::default(),
@@ -657,6 +691,60 @@ mod tests {
             rt.find("nav-settings").is_some(),
             "settings row stays selected"
         );
+    }
+
+    /// 首页卡片内的内容不得超出卡片自身宽度（曾因内层列没有宽度约束而溢出）。
+    #[test]
+    fn home_card_content_stays_inside_the_card() {
+        use rune::rune_json::Value;
+        use rune::{Env, Runtime};
+
+        fn walk<'a>(node: &'a Value, f: &mut impl FnMut(&'a Value)) {
+            f(node);
+            if let Some(children) = node.get("children").and_then(|c| c.as_array()) {
+                for child in children {
+                    walk(child, f);
+                }
+            }
+        }
+
+        fn bounds(node: &Value) -> Option<(f32, f32)> {
+            let b = node.get("bounds")?.as_array()?;
+            let x = b.first()?.as_f64()? as f32;
+            let w = b.get(2)?.as_f64()? as f32;
+            Some((x, x + w))
+        }
+
+        for width in [1120.0_f32, 760.0, 390.0] {
+            let mut rt = Runtime::new(
+                init_with(Prefs::memory()),
+                view,
+                (width, 736.0),
+                Env::new(false, 1.0),
+            );
+            rt.frame(0.0);
+            let json = rt.accessibility_json();
+
+            // 卡片是 key 为 tool-rent 的按钮节点卡片是 key 为 tool-rent 的按钮节点；它的后代都必须落在卡片左右边界内。
+            let mut card = None;
+            walk(&json, &mut |node| {
+                if card.is_none() && node.get("key").and_then(|k| k.as_str()) == Some("tool-rent") {
+                    card = Some(node.clone());
+                }
+            });
+            let card = card.unwrap_or_else(|| panic!("no card node at width {width}"));
+            let (left, right) = bounds(&card).unwrap();
+            let mut checked = 0;
+            walk(&card, &mut |node| {
+                let Some((l, r)) = bounds(node) else { return };
+                checked += 1;
+                assert!(
+                    l >= left - 0.5 && r <= right + 0.5,
+                    "child [{l}, {r}] escapes card [{left}, {right}] at width {width}"
+                );
+            });
+            assert!(checked > 1, "card subtree carries bounds at width {width}");
+        }
     }
 
     #[test]

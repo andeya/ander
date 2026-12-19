@@ -3,7 +3,7 @@
 mod calc;
 
 use rune::prefs::Prefs;
-use rune::{col, row, text, El, InputMode, TextEdit, Tx};
+use rune::{El, InputMode, TextEdit, Tx, col, row, text};
 use rune_kit::{Button, ButtonVariant, Callout, ControlSize, Field, Kit, TextInput};
 
 use crate::app::AppState;
@@ -88,6 +88,7 @@ fn render(s: &AppState, k: &Kit, wide: bool) -> El {
         .control(
             TextInput::new(&st.base)
                 .width(None)
+                .label("基础房租")
                 .input_mode(InputMode::Decimal)
                 .invalid(base_bad)
                 .clear_button()
@@ -112,6 +113,7 @@ fn render(s: &AppState, k: &Kit, wide: bool) -> El {
         .control(
             TextInput::new(&st.total)
                 .width(None)
+                .label("月总费用")
                 .input_mode(InputMode::Decimal)
                 .invalid(total_bad || below)
                 .clear_button()

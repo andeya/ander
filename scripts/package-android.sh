@@ -83,9 +83,10 @@ cp "$ROOT/AndroidManifest.xml" "$STAGE/AndroidManifest.xml"
   || cp "$SO" "$STAGE/apk/lib/$ABI/libander.so"
 
 # --- 3. 资源与清单 -------------------------------------------------------------
-echo "==> aapt2 link"
+echo "==> aapt2 compile/link"
+"$BUILD_TOOLS/aapt2" compile --dir "$ROOT/android/res" -o "$STAGE/res.zip"
 "$BUILD_TOOLS/aapt2" link -I "$ANDROID_JAR" --manifest "$STAGE/AndroidManifest.xml" \
-  -o "$STAGE/unaligned.apk"
+  -o "$STAGE/unaligned.apk" "$STAGE/res.zip"
 
 # --- 4. Kotlin -> dex ----------------------------------------------------------
 echo "==> kotlinc"
