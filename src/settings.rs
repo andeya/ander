@@ -13,8 +13,8 @@ pub fn page(s: &AppState, k: &Kit) -> El {
     col()
         .w_full()
         .max_w(720.0)
-        .gap(16.0)
-        .child(ui::heading(k, &icons::GEAR, "设置", "外观与偏好"))
+        .gap(ui::GAP_SECTION)
+        .child(ui::page_header(k, &icons::GEAR, "设置", "外观与偏好"))
         .child(appearance(s, k))
         .child(about(s, k))
 }

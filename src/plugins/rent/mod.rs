@@ -127,7 +127,7 @@ fn render(s: &AppState, k: &Kit, wide: bool) -> El {
     let fields = if wide {
         row()
             .w_full()
-            .gap(16.0)
+            .gap(ui::GAP_SECTION)
             .items_start()
             .child(base_field.grow(1.0).min_w(0.0))
             .child(total_field.grow(1.0).min_w(0.0))
@@ -209,7 +209,7 @@ fn render(s: &AppState, k: &Kit, wide: bool) -> El {
     let mut page = col()
         .w_full()
         .max_w(860.0)
-        .gap(16.0)
+        .gap(ui::GAP_SECTION)
         .child(input_card)
         .child(results);
     if split.valid {
@@ -274,7 +274,7 @@ fn amount_panel(
         .grow(1.0)
         .shrink()
         .min_w(0.0)
-        .padding(18.0)
+        .padding(ui::CARD_PAD)
         .radius(k.radius.lg)
         .fill(fill)
         .border(1.0, border)

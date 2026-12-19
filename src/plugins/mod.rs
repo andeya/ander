@@ -49,16 +49,29 @@ pub struct Tool {
 
 impl Tool {
     /// 搜索命中：标题、说明或关键词包含查询串（查询串由 [`visible`] 预先转小写）。
-    /// 中文无需分词，子串匹配即可。
+    /// 中文无需分词，子串匹配即可；比较按 ASCII 忽略大小写，不分配临时字符串。
     pub fn matches(&self, query: &str) -> bool {
         query.is_empty()
-            || self.title.to_lowercase().contains(query)
-            || self.blurb.to_lowercase().contains(query)
-            || self
-                .keywords
-                .iter()
-                .any(|k| k.to_lowercase().contains(query))
+            || contains_ci(self.title, query)
+            || contains_ci(self.blurb, query)
+            || self.keywords.iter().any(|k| contains_ci(k, query))
     }
+}
+
+/// `hay` 是否包含 `needle`，只对 ASCII 做大小写折叠。
+///
+/// `needle` 已由 [`visible`] 转成小写；非 ASCII 字节（UTF-8 续字节）都 ≥ 0x80，
+/// 不会与 ASCII 折叠结果相等，所以按字节比较对中文是精确子串匹配。
+fn contains_ci(hay: &str, needle: &str) -> bool {
+    let (hay, needle) = (hay.as_bytes(), needle.as_bytes());
+    if needle.is_empty() {
+        return true;
+    }
+    hay.windows(needle.len()).any(|w| {
+        w.iter()
+            .zip(needle)
+            .all(|(a, b)| a.to_ascii_lowercase() == *b)
+    })
 }
 
 /// 全部已注册工具。顺序决定侧边栏与首页的顺序。
@@ -71,6 +84,33 @@ pub fn find(id: &str) -> Option<&'static Tool> {
 pub fn visible(query: &str) -> Vec<&'static Tool> {
     let q = query.trim().to_lowercase();
     TOOLS.iter().copied().filter(|t| t.matches(&q)).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn ids(query: &str) -> Vec<&'static str> {
+        visible(query).into_iter().map(|t| t.id).collect()
+    }
+
+    #[test]
+    fn search_ignores_ascii_case_and_keeps_cjk_substrings() {
+        assert_eq!(ids("RENT"), ids("rent"));
+        assert_eq!(ids("  Rent "), ids("rent"));
+        assert_eq!(ids("房租"), vec!["rent"]);
+        assert_eq!(ids("珠海"), vec!["rent"]);
+        assert!(ids("zzz").is_empty());
+        assert_eq!(ids(""), TOOLS.iter().map(|t| t.id).collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn contains_ci_never_mixes_up_multibyte_text() {
+        assert!(contains_ci("房租分摊", "房租"));
+        assert!(!contains_ci("房租分摊", "房水"));
+        assert!(contains_ci("Rent", "rent"));
+        assert!(!contains_ci("rent", "rental"));
+    }
 }
 
 /// 各工具自己的可变状态。

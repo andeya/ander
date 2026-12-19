@@ -55,7 +55,8 @@ impl ThemeMode {
     }
 }
 
-pub fn kit(dark: bool) -> Kit {
+/// 深浅两套调色板，`increased` 对应系统的「提高对比度」开关。
+pub fn kit(dark: bool, increased: bool) -> Kit {
     let seed = if dark {
         PaletteSeed {
             bg: oklch(0.175, 0.006, 265.0),
@@ -77,12 +78,41 @@ pub fn kit(dark: bool) -> Kit {
     let mut base = c.bg_base.to_oklab();
     base[0] = (base[0] + if dark { 0.03 } else { 0.014 }).min(1.0);
     c.bg_base = Color::from_oklab(base);
-    k
+    // 先按系统偏好抬升对比度，再把正文/次要文字压到 WCAG 下限之上（背景被调过之后才算得准）。
+    let k = if increased { k.increased_contrast() } else { k };
+    k.legible_text()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 四种组合下，正文 / 次要 / 弱化文字都要在各层底色上达到 WCAG 下限。
+    #[test]
+    fn kits_hold_text_to_contrast_floors() {
+        for dark in [false, true] {
+            for increased in [false, true] {
+                let k = kit(dark, increased);
+                let short = k.text_short_of_floor();
+                assert!(
+                    short.is_empty(),
+                    "dark={dark} increased={increased} 仍不达标：{short:?}"
+                );
+            }
+        }
+    }
+
+    /// 系统要求提高对比度时，文字颜色必须真的变深/变浅，而不是只标个旗标。
+    #[test]
+    fn increased_contrast_lifts_secondary_ink() {
+        for dark in [false, true] {
+            let normal = kit(dark, false);
+            let high = kit(dark, true);
+            assert_ne!(normal.c.text_faint, high.c.text_faint);
+            assert_ne!(normal.c.text_muted, high.c.text_muted);
+            assert_eq!(normal.c.text_base, high.c.text_base);
+        }
+    }
 
     #[test]
     fn theme_mode_roundtrips_through_keys() {

@@ -17,18 +17,26 @@ use crate::ui;
 
 pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
     let dark = s.theme.resolve(cx.system_dark());
-    let k = kit(dark);
+    let k = kit(dark, cx.system_increased_contrast());
     let width = cx.window_width();
+    // 搜索只在每帧过滤一次：侧边栏与首页网格共用同一份结果。
+    let tools = plugins::visible(s.search.text.trim());
     if width < MOBILE_WIDTH {
-        mobile(s, cx, &k)
+        mobile(s, cx, &k, &tools)
     } else {
-        desktop(s, cx, &k, width)
+        desktop(s, cx, &k, width, &tools)
     }
 }
 
 // ---------------------------------------------------------------- 桌面端
 
-fn desktop(s: &AppState, cx: &mut Cx<AppState>, k: &Kit, width: f32) -> El {
+fn desktop(
+    s: &AppState,
+    cx: &mut Cx<AppState>,
+    k: &Kit,
+    width: f32,
+    tools: &[&'static Tool],
+) -> El {
     // 工具网格的列数：主栏宽度决定一屏放几个工具。
     let cols = if width >= 1000.0 {
         3
@@ -45,29 +53,35 @@ fn desktop(s: &AppState, cx: &mut Cx<AppState>, k: &Kit, width: f32) -> El {
         .build(k)
         .key("theme-toggle");
 
+    // 桌面端内容区已有页面大标题，工具栏留品牌名，避免同一句话出现两次。
     let toolbar = Toolbar::new().title("Ander").trailing(theme_btn);
 
-    SplitView::new(ui::page_scroll(page(s, k, cols).padding(26.0)))
-        .sidebar(&s.sidebar, |s: &mut AppState| &mut s.sidebar, sidebar(s, k))
-        .toolbar(toolbar)
-        .titlebar_inset(cx.titlebar_inset())
-        .frame_inset(8.0)
-        .toolbar_in_panel()
-        .sidebar_padding(16.0, 8.0)
-        .sidebar_toggle(
-            SidebarToggle::new()
-                .size(ControlSize::Large)
-                .past_lights(16.0)
-                .edge(18.0)
-                .gap(4.0)
-                .in_header(),
-        )
-        .reduced_motion(cx.is_reduced_motion())
-        .build(k)
+    SplitView::new(ui::page_scroll(
+        page(s, k, cols, tools).padding(ui::PAGE_PAD),
+    ))
+    .sidebar(
+        &s.sidebar,
+        |s: &mut AppState| &mut s.sidebar,
+        sidebar(s, k, tools),
+    )
+    .toolbar(toolbar)
+    .titlebar_inset(cx.titlebar_inset())
+    .frame_inset(8.0)
+    .toolbar_in_panel()
+    .sidebar_padding(16.0, 8.0)
+    .sidebar_toggle(
+        SidebarToggle::new()
+            .size(ControlSize::Large)
+            .past_lights(16.0)
+            .edge(18.0)
+            .gap(4.0)
+            .in_header(),
+    )
+    .reduced_motion(cx.is_reduced_motion())
+    .build(k)
 }
 
-fn sidebar(s: &AppState, k: &Kit) -> El {
-    let query = s.search.text.trim();
+fn sidebar(s: &AppState, k: &Kit, tools: &[&'static Tool]) -> El {
     let search = TextInput::new(&s.search)
         .plain()
         .width(None)
@@ -88,7 +102,6 @@ fn sidebar(s: &AppState, k: &Kit) -> El {
         .footer(footer(s, k))
         .child(home_row(s, k));
 
-    let tools = plugins::visible(query);
     for group in Group::ALL {
         let rows: Vec<El> = tools
             .iter()
@@ -101,7 +114,12 @@ fn sidebar(s: &AppState, k: &Kit) -> El {
         }
     }
     if tools.is_empty() {
-        bar = bar.child(ui::empty(k, "没有匹配的工具", "换个关键词试试。"));
+        bar = bar.child(ui::empty(
+            k,
+            &icons::SEARCH,
+            "没有匹配的工具",
+            "换个关键词试试。",
+        ));
     }
     bar.build(k)
 }
@@ -143,7 +161,8 @@ fn footer(s: &AppState, k: &Kit) -> El {
         .child(
             text(format!("Ander v{VERSION}"))
                 .font(k.ty.text_xsmall)
-                .color(k.c.text_faint),
+                .color(k.c.text_faint)
+                .pl(8.0),
         )
 }
 
@@ -163,9 +182,18 @@ fn theme_name(mode: ThemeMode) -> &'static str {
     }
 }
 
+/// 当前页面的名字：桌面工具栏标题与移动端顶栏共用一份定义。
+fn screen_title(s: &AppState) -> &'static str {
+    match s.screen {
+        Screen::Home => "工作台",
+        Screen::Settings => "设置",
+        Screen::Tool(id) => plugins::find(id).map_or("工具", |t| t.title),
+    }
+}
+
 // ---------------------------------------------------------------- 移动端
 
-fn mobile(s: &AppState, cx: &mut Cx<AppState>, k: &Kit) -> El {
+fn mobile(s: &AppState, cx: &mut Cx<AppState>, k: &Kit, tools: &[&'static Tool]) -> El {
     let [top, right, bottom, left] = cx.safe_area();
     let keyboard = cx.keyboard_inset();
     let pad = 16.0;
@@ -177,7 +205,7 @@ fn mobile(s: &AppState, cx: &mut Cx<AppState>, k: &Kit) -> El {
         .pb(bottom.max(keyboard))
         .child(mobile_header(s, k, left, right))
         .child(ui::page_scroll(
-            page(s, k, 1)
+            page(s, k, 1, tools)
                 .padding(pad)
                 .pl(left.max(pad))
                 .pr(right.max(pad)),
@@ -197,11 +225,6 @@ fn mobile_header(s: &AppState, k: &Kit, left: f32, right: f32) -> El {
                 .key("nav-back"),
         ),
     };
-    let title = match s.screen {
-        Screen::Home => "工作台",
-        Screen::Settings => "设置",
-        Screen::Tool(id) => plugins::find(id).map_or("工具", |t| t.title),
-    };
     row()
         .w_full()
         .h(52.0)
@@ -211,7 +234,7 @@ fn mobile_header(s: &AppState, k: &Kit, left: f32, right: f32) -> El {
         .center_y()
         .children(back)
         .child(
-            text(title)
+            text(screen_title(s))
                 .font(ui::display(k, 16.0))
                 .color(k.c.text_base)
                 .pl(if s.screen == Screen::Home { 6.0 } else { 0.0 }),
@@ -239,63 +262,62 @@ fn mobile_header(s: &AppState, k: &Kit, left: f32, right: f32) -> El {
 
 // ---------------------------------------------------------------- 页面内容
 
-fn page(s: &AppState, k: &Kit, cols: usize) -> El {
+fn page(s: &AppState, k: &Kit, cols: usize, tools: &[&'static Tool]) -> El {
     let wide = cols > 1;
-    let mut body = col().w_full().gap(18.0);
+    let mut body = col().w_full().gap(ui::GAP_SECTION);
     match s.screen {
         Screen::Home => {
             body = body
-                .child(
-                    col()
-                        .gap(5.0)
-                        .child(
-                            text("工作台")
-                                .font(ui::display(k, 27.0))
-                                .color(k.c.text_base),
-                        )
-                        .child(
-                            text("把日常小事，做成顺手的工具。")
-                                .font(k.ty.ui)
-                                .color(k.c.text_muted),
-                        ),
-                )
-                .child(home_grid(s, k, cols));
+                .child(ui::page_header(
+                    k,
+                    &icons::HOME,
+                    "工作台",
+                    "把日常小事，做成顺手的工具。",
+                ))
+                .child(home_grid(k, cols, tools));
         }
         Screen::Tool(id) => match plugins::find(id) {
             Some(t) => {
                 body = body
-                    .child(ui::heading(k, t.icon, t.title, t.blurb))
+                    .child(ui::page_header(k, t.icon, t.title, t.blurb))
                     .child((t.render)(s, k, wide));
             }
-            None => body = body.child(ui::empty(k, "工具不存在", "它可能已经被移除。")),
+            None => {
+                body = body.child(ui::empty(
+                    k,
+                    &icons::GEAR,
+                    "工具不存在",
+                    "它可能已经被移除。",
+                ))
+            }
         },
         Screen::Settings => body = body.child(crate::settings::page(s, k)),
     }
     body
 }
 
-fn home_grid(s: &AppState, k: &Kit, cols: usize) -> El {
-    let tools = plugins::visible(s.search.text.trim());
+fn home_grid(k: &Kit, cols: usize, tools: &[&'static Tool]) -> El {
     if tools.is_empty() {
-        return ui::empty(k, "没有匹配的工具", "换个关键词试试。");
+        return ui::empty(k, &icons::SEARCH, "没有匹配的工具", "换个关键词试试。");
     }
     let tracks = vec![GridTrack::new(220.0, 1.0); cols];
     col()
         .w_full()
         .grid_columns(&tracks)
-        .gap(14.0)
-        .children(tools.into_iter().map(|t| tool_card(t, k)))
+        .gap(ui::GAP_GRID)
+        .children(tools.iter().copied().map(|t| tool_card(t, k)))
 }
 
 fn tool_card(t: &'static Tool, k: &Kit) -> El {
     el().key(format!("tool-{}", t.id))
         .w_full()
         .min_w(0.0)
-        .padding(16.0)
+        .padding(ui::CARD_PAD)
         .radius(k.radius.lg)
         .fill(k.c.layer_01)
         .border(1.0, k.c.border_weak)
         .hover_fill(k.c.surface_hover)
+        .hover_border(k.c.border_muted)
         .press_fill(k.c.pressed)
         .press_scale(0.985)
         .on_press(move |s: &mut AppState, tx: &mut Tx| s.go(Screen::Tool(t.id), tx))

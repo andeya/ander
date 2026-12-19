@@ -3,6 +3,16 @@
 use rune::{El, Icon, ScrollSpec, TextStyle, col, el, icon as icon_el, row, text};
 use rune_kit::Kit;
 
+// 页面节奏：外边距与段间距都落在 4 pt 的倍数上，避免 18/26/14 这类互相不成比例的间距。
+/// 页面内容距窗口边缘的内边距。
+pub const PAGE_PAD: f32 = 24.0;
+/// 页面内大块内容（标题区、卡片区）之间的间距。
+pub const GAP_SECTION: f32 = 16.0;
+/// 卡片网格的横纵间距。
+pub const GAP_GRID: f32 = 16.0;
+/// 卡片内边距。
+pub const CARD_PAD: f32 = 18.0;
+
 /// 展示型标题字重更重、字距略紧，接近原生应用的页面标题。
 pub fn display(k: &Kit, points: f32) -> TextStyle {
     let size = k.text_size(points);
@@ -58,8 +68,8 @@ pub fn icon_badge(k: &Kit, icon: &'static Icon, size: f32) -> El {
         .child(icon_el(icon, size * 0.5).color(k.c.icon_accent))
 }
 
-/// 页面大标题：图标、标题、一句话说明。
-pub fn heading(k: &Kit, icon: &'static Icon, title: &str, subtitle: &str) -> El {
+/// 页面大标题：图标、标题、一句话说明。所有页面共用同一套尺寸与间距。
+pub fn page_header(k: &Kit, icon: &'static Icon, title: &str, subtitle: &str) -> El {
     row()
         .w_full()
         .gap(14.0)
@@ -79,8 +89,8 @@ pub fn heading(k: &Kit, icon: &'static Icon, title: &str, subtitle: &str) -> El 
 pub fn card(k: &Kit) -> El {
     col()
         .w_full()
-        .gap(14.0)
-        .padding(18.0)
+        .gap(GAP_SECTION)
+        .padding(CARD_PAD)
         .radius(k.radius.lg)
         .fill(k.c.layer_01)
         .border(1.0, k.c.border_weak)
@@ -129,14 +139,16 @@ pub fn page_scroll(inner: El) -> El {
         .child(inner)
 }
 
-/// 空状态提示。
-pub fn empty(k: &Kit, title: &str, body: &str) -> El {
+/// 空状态提示：图标 + 标题 + 一句解释，占住内容区高度，不留一块悬空的文字。
+pub fn empty(k: &Kit, icon: &'static Icon, title: &str, body: &str) -> El {
     col()
         .w_full()
         .min_w(0.0)
+        .min_h(240.0)
         .padding(28.0)
-        .gap(6.0)
+        .gap(8.0)
         .center()
+        .child(icon_badge(k, icon, 44.0))
         .child(
             text(title)
                 .font(k.ty.body_medium)
