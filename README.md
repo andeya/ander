@@ -42,7 +42,7 @@
 
 ## 特性
 
-- **同一套代码，五个平台**：桌面走 Rune 的平台后端（macOS Metal、Windows DX12、Linux Vulkan/X11/Wayland），移动端走各自的原生宿主；已实机验证的是 macOS / Android / iOS。
+- **同一套代码，六个平台**：桌面走 Rune 的平台后端（macOS Metal、Windows DX12、Linux Vulkan/X11/Wayland），移动端走各自的原生宿主，浏览器走 wasm32；已实机验证的是 macOS / Android / iOS，Web 在 Chromium 实测。
 - **工具即插件**：`src/plugins/` 里每个工具一个自包含模块，导出 `Tool` 静态、状态与 `render`，注册表加一行即可上线。
 - **唯一状态源**：界面是保留模式，`AppState` 是唯一可变状态；派生数据每次现算，不会出现两份真相。
 - **可无头验证**：`--snap` / `--tree` 走真实布局与渲染管线但不出窗口，`cargo pkg verify` 对三个场景的出图做空白体检（像素基线比对见 `AGENTS.md` 的升级流程）。
@@ -70,7 +70,7 @@
 | iOS 16+ | ✅ `aarch64-apple-ios` 静态库交叉编译已验证 | `cargo pkg ios` 产出静态库 + Xcode 模板（`packaging/ios/`） |
 | Android 8.0+ (API 26) | ✅ `arm64-v8a` 交叉编译 + 签名 APK 已验证 | 需 NDK、SDK build-tools ≥ 35、kotlinc（自动找 Android Studio 自带的） |
 | HarmonyOS NEXT | ❌ 暂不支持 | Rune 没有 OHOS 后端（见下文「鸿蒙」） |
-| Web (wasm32) | 🧪 仅验证能编译 | `wasm_start` 入口在，但 Rune 的 web 宿主未接：浏览器里没有 canvas、应用不启动，所以不提供打包命令 |
+| Web (wasm32) | 🧪 可构建，Chromium 实测能跑 | `cargo pkg-wasm` 产出 `dist/web`（页面 + wasm + 字体），实测渲染首页、切换主题；截图分享等桌面能力不可用 |
 
 ## 快速开始
 
@@ -107,7 +107,8 @@ cargo pkg-win                           # = cargo pkg windows      zip + setup.e
 cargo pkg-linux                         # = cargo pkg linux        deb（需 Linux 主机）
 cargo pkg-android                       # = cargo pkg android      APK（ABI 等取自 rune.toml）
 cargo pkg-ios                           # = cargo pkg ios          静态库 + Xcode 模板 + zip
-cargo pkg-all                           # = cargo pkg all          四平台依次打包
+cargo pkg-wasm                          # = cargo pkg wasm         dist/web（wasm-bindgen 包）
+cargo pkg-all                           # = cargo pkg all          四平台依次打包（不含 wasm）
 
 # 维护
 cargo pkg-version [X.Y.Z]               # 不带参数查版本；带参数同步 Cargo.toml / iOS / Android
@@ -138,7 +139,8 @@ cargo pkg ios     [-o DIR]
 | Linux | `cargo pkg-linux` | `ander-<arch>.deb` | Linux 主机 |
 | Android | `cargo pkg-android` | `ander-<abi>.apk` | SDK/NDK/JDK，任意主机 |
 | iOS | `cargo pkg-ios` | `ios/Ander.xcframework`（或 `lib/`）、`Ander-ios.zip` | macOS + Xcode |
-| macOS + Windows + Android + iOS | `cargo pkg-all` | 上述四项 | 上述条件的并集（Linux 需单独跑） |
+| Web | `cargo pkg-wasm` | `web/index.html`、`web/ander.js`、`web/ander_bg.wasm`、`web/*.ttf` | 任意主机 + rustup 的 wasm32 目标 + 同版本的 wasm-bindgen-cli |
+| macOS + Windows + Android + iOS | `cargo pkg-all` | 上述四项 | 上述条件的并集（Linux / Web 需单独跑） |
 
 配置在 `rune.toml`：`[bundle]`（macOS / Windows 的名称、id、图标、类别、版权、输出目录）与
 `[android]`（清单、资源、ABI、输出目录）。命令行只覆盖本次需要的项。
@@ -301,10 +303,24 @@ cargo pkg linux --format appimage   # AppImage（需要 appimagetool 在 PATH）
 
 ### Web（wasm32）
 
-目前只有编译入口：`wasm_start`（`wasm_bindgen(start)`），
-`cargo build --target wasm32-unknown-unknown --lib` 能过。Rune 这一 rev 还没有应用级 web 挂载入口：
-实测 wasm-bindgen 产物能加载、无报错，但页面里没有 canvas，应用不启动。
-因此不提供 `cargo pkg web`——不产出「打开是空白」的包；等上游给出 web 宿主 API 再接。
+```sh
+rustup target add wasm32-unknown-unknown
+cargo install wasm-bindgen-cli --version 0.2.130 --locked   # 版本跟随 Cargo.lock
+cargo pkg-wasm                                              # → dist/web
+```
+
+产物（`dist/web/`）：`index.html`、`ander.js`、`ander_bg.wasm`、`snippets/`，以及三个 Inter 字体
+（Rune 在首帧后到 `ander.js` 同目录取；缺了中文会落到回退字体）。
+
+必须用 HTTP 打开（ES module 与 wasm 不走 `file://`）：
+
+```sh
+cd dist/web && python3 -m http.server 8000    # 打开 http://127.0.0.1:8000/
+```
+
+Chromium 实测：canvas `1706×960`，首页、工具卡片、主题切换都正常渲染，控制台无报错。
+浏览器里没有临时目录与系统分享，点「截图分享」会提示改用系统截图；托盘、窗口按钮、全局快捷键
+等桌面能力不存在。wasm 冷编译约 15 分钟，所以 `cargo pkg all` 不包含它。
 
 ### 鸿蒙（HarmonyOS NEXT）
 
