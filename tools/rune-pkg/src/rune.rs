@@ -1,5 +1,6 @@
 //! 定位/安装与 Cargo.toml 同 rev 的 `rune` CLI，并转发参数。
 
+use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
@@ -17,17 +18,36 @@ pub(crate) fn rune_cli(root: &Path) -> Result<PathBuf, String> {
 }
 
 fn resolve_rune_cli(root: &Path) -> Result<PathBuf, String> {
-    let rev = pinned_rev(root)?;
+    let pinned = pinned_rev(root).ok();
     let dir = root.join("target/rune-cli");
     let bin = dir
         .join("bin")
         .join(if cfg!(windows) { "rune.exe" } else { "rune" });
-    // 按 rev 记账：升级 Rune 后旧的 rune 会悄悄沿用旧 CLI，打包行为与依赖不一致。
-    let stamp = dir.join("REV");
-    let current = fs::read_to_string(&stamp).ok();
-    if bin.is_file() && current.as_deref().map(str::trim) == Some(rev.as_str()) {
-        return Ok(bin);
+    let cached = cached_install(&bin, &dir, pinned.as_deref());
+    let explicit = env::var_os("RUNE")
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from);
+    let explicit_given = explicit.is_some();
+    let from_path = which("rune").filter(|path| match (&pinned, command_version(path)) {
+        (Some(rev), Some(version)) if !version_has_rev(&version, rev) => {
+            eprintln!("!! PATH 里的 rune 与项目 rev 不一致（{version}，项目 {rev}），改用匹配版本");
+            false
+        }
+        _ => true,
+    });
+
+    match locate_rune(explicit, from_path, &cached) {
+        Ok(found) => return Ok(found),
+        // RUNE 指错是配置错误，不该悄悄回退到别的版本。
+        Err(why) if explicit_given => return Err(why),
+        Err(_) => {}
     }
+    let Some(rev) = pinned else {
+        return Err(
+            "找不到 rune：设置 RUNE=<rune 可执行文件>，或把 rune 放进 PATH（cargo install rune-cli）"
+                .into(),
+        );
+    };
 
     let src = rune_cli_src(root)?;
     println!(
@@ -47,8 +67,67 @@ fn resolve_rune_cli(root: &Path) -> Result<PathBuf, String> {
     if !bin.is_file() {
         return Err(format!("安装后仍找不到 {}", bin.display()));
     }
+    let stamp = dir.join("REV");
     fs::write(&stamp, format!("{rev}\n")).map_err(|e| e.to_string())?;
     Ok(bin)
+}
+
+fn cached_install(bin: &Path, dir: &Path, pinned: Option<&str>) -> PathBuf {
+    let stamp = dir.join("REV");
+    let current = fs::read_to_string(stamp).ok();
+    let matches = match pinned {
+        Some(rev) => current.as_deref().map(str::trim) == Some(rev),
+        None => bin.is_file(),
+    };
+    if bin.is_file() && matches {
+        bin.to_path_buf()
+    } else {
+        PathBuf::new()
+    }
+}
+
+/// 选择顺序：`RUNE` > PATH（rev 匹配）> 项目内按 rev 安装的缓存 > 安装。
+pub(crate) fn locate_rune(
+    explicit: Option<PathBuf>,
+    from_path: Option<PathBuf>,
+    cached: &Path,
+) -> Result<PathBuf, String> {
+    if let Some(path) = explicit {
+        if path.is_file() {
+            return Ok(path);
+        }
+        return Err(format!("RUNE 指向的文件不存在：{}", path.display()));
+    }
+    if let Some(path) = from_path {
+        return Ok(path);
+    }
+    if cached.is_file() {
+        return Ok(cached.to_path_buf());
+    }
+    Err("找不到 rune".into())
+}
+
+pub(crate) fn version_has_rev(output: &str, rev: &str) -> bool {
+    let short = &rev[..rev.len().min(12)];
+    output.contains(&format!("({short}"))
+}
+
+fn command_version(program: &Path) -> Option<String> {
+    let out = std::process::Command::new(program)
+        .arg("--version")
+        .output()
+        .ok()?;
+    out.status
+        .success()
+        .then(|| String::from_utf8_lossy(&out.stdout).trim().to_string())
+}
+
+/// PATH 里的可执行文件；不做版本判断。
+pub(crate) fn which(program: &str) -> Option<PathBuf> {
+    let path = env::var_os("PATH")?;
+    env::split_paths(&path)
+        .map(|dir| dir.join(program))
+        .find(|candidate| candidate.is_file() && executable(candidate))
 }
 
 /// `Cargo.toml` 里固定的 Rune rev。

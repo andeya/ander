@@ -66,16 +66,12 @@ pub(crate) fn ios(root: &Path, args: &[String]) -> Result<(), String> {
             ));
         }
     }
-    let templates = [
-        "packaging/ios/Info.plist",
-        "packaging/ios/AnderView.swift",
-        "packaging/ios/AppIcon.appiconset/Contents.json",
-        "packaging/ios/AppIcon.appiconset/icon-1024.png",
-    ];
-    for file in templates {
-        if !root.join(file).is_file() {
-            return Err(format!("缺少模板 {file}"));
-        }
+    let template = root.join(&cfg.paths.ios_template);
+    if !template.is_dir() {
+        return Err(format!(
+            "缺少 iOS 模板目录 {}（在 rune.toml 的 [rune-pkg] ios_template 指定）",
+            template.display()
+        ));
     }
 
     for (target, _) in targets {
@@ -95,7 +91,7 @@ pub(crate) fn ios(root: &Path, args: &[String]) -> Result<(), String> {
             &argv,
             root,
             &[
-                ("IPHONEOS_DEPLOYMENT_TARGET", "16.0".to_string()),
+                ("IPHONEOS_DEPLOYMENT_TARGET", cfg.paths.ios_min.clone()),
                 (
                     "CARGO_TARGET_AARCH64_APPLE_IOS_SIM_SDKROOT",
                     "iphonesimulator".to_string(),
@@ -121,14 +117,7 @@ pub(crate) fn ios(root: &Path, args: &[String]) -> Result<(), String> {
 
     let stage = out.join("ios");
     let _ = fs::remove_dir_all(&stage);
-    fs::create_dir_all(stage.join("Template/AppIcon.appiconset")).map_err(|e| e.to_string())?;
-    for file in templates {
-        let name = Path::new(file)
-            .strip_prefix("packaging/ios")
-            .unwrap_or_else(|_| Path::new(file));
-        fs::copy(root.join(file), stage.join("Template").join(name))
-            .map_err(|e| format!("{file}: {e}"))?;
-    }
+    copy_tree(&template, &stage.join("Template"))?;
     fs::write(
         stage.join("VERSION.txt"),
         format!("版本：{version}（{code}）\n"),

@@ -29,19 +29,20 @@ pub(crate) fn linux(root: &Path, args: &[String]) -> Result<(), String> {
         argv.push(target.clone().unwrap_or_default());
     }
     // rune.toml 的图标/分类是 macOS 的 .icns 与 UTI；Linux 桌面要 png/svg 与 FreeDesktop 分类。
+    let cfg = bundle_config(root)?;
     if !args
         .iter()
         .any(|a| a == "--icon" || a.starts_with("--icon="))
     {
         argv.push("--icon".into());
-        argv.push("assets/icon.svg".into());
+        argv.push(cfg.paths.linux_icon.clone());
     }
     if !args
         .iter()
         .any(|a| a == "--category" || a.starts_with("--category="))
     {
         argv.push("--category".into());
-        argv.push("Utility".into());
+        argv.push(cfg.paths.linux_category.clone());
     }
     let arch = target
         .as_deref()

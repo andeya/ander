@@ -1,4 +1,4 @@
-//! 多平台编排：按顺序跑各平台，汇总失败而不中断。
+//! 多平台编排：按配置顺序跑各平台，汇总失败而不中断。
 
 use std::path::Path;
 
@@ -6,45 +6,98 @@ use crate::prelude::*;
 
 /// 全平台打包：一个平台失败不影响其余平台，最后统一报告。
 ///
-/// 每个平台仍然是原来那个子命令（`mac`/`windows`/`android`/`ios`），这里只负责顺序与汇总；
-/// macOS 一律产出 dmg，因为 `all` 的目标就是「一次拿到所有交付物」。
-/// 打包产物就是交付物，所以默认 release；要 debug 得显式 `--debug`。
+/// 平台列表与顺序来自 `rune.toml` 的 `[rune-pkg] all`；`all` 的目标是「一次拿到所有
+/// 交付物」，所以 macOS 这一步默认带 `--dmg`。打包产物即交付物，默认 release。
 pub(crate) fn all(root: &Path, rest: &[String]) -> Result<(), String> {
     let flags = all_flags(rest)?;
+    let cfg = bundle_config(root)?;
+    let platforms = all_platforms(&cfg.paths.all)?;
     let started = std::time::Instant::now();
-    let mac_args = with_dmg(&flags);
     let mut failed = Vec::new();
-    let mut step =
-        |label: &'static str, args: &[String], run: fn(&Path, &[String]) -> Result<(), String>| {
-            println!("\n==> {label}");
-            let started = std::time::Instant::now();
-            match run(root, args) {
-                Ok(()) => println!(
-                    "<== {label} 完成（{:.0}s）",
-                    started.elapsed().as_secs_f64()
-                ),
-                Err(why) => {
-                    let took = started.elapsed().as_secs_f64();
-                    eprintln!("!! {label} 失败（{took:.0}s）：{why}");
-                    failed.push((label, why));
-                }
-            }
+    for platform in platforms {
+        let label = platform.label();
+        println!("\n==> {label}");
+        let step_started = std::time::Instant::now();
+        let args = if platform == Platform::Mac {
+            with_dmg(&flags)
+        } else {
+            flags.clone()
         };
-    step("macOS", &mac_args, mac);
-    step("Windows", &flags, windows);
-    step("Android", &flags, android);
-    step("iOS", &flags, ios);
+        match platform.run(root, &args) {
+            Ok(()) => println!(
+                "<== {label} 完成（{:.0}s）",
+                step_started.elapsed().as_secs_f64()
+            ),
+            Err(why) => {
+                let took = step_started.elapsed().as_secs_f64();
+                eprintln!("!! {label} 失败（{took:.0}s）：{why}");
+                failed.push((label, why));
+            }
+        }
+    }
     match failure_summary(&failed) {
         Some(why) => Err(why),
         None => {
             println!(
                 "\n全部完成（{:.0}s），产物在 {}",
                 started.elapsed().as_secs_f64(),
-                root.join("dist").display()
+                root.join(&cfg.out_dir).display()
             );
             Ok(())
         }
     }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Platform {
+    Mac,
+    Windows,
+    Android,
+    Ios,
+    Linux,
+    Wasm,
+}
+
+impl Platform {
+    pub(crate) fn label(self) -> &'static str {
+        match self {
+            Platform::Mac => "macOS",
+            Platform::Windows => "Windows",
+            Platform::Android => "Android",
+            Platform::Ios => "iOS",
+            Platform::Linux => "Linux",
+            Platform::Wasm => "Web",
+        }
+    }
+
+    fn run(self, root: &Path, args: &[String]) -> Result<(), String> {
+        match self {
+            Platform::Mac => mac(root, args),
+            Platform::Windows => windows(root, args),
+            Platform::Android => android(root, args),
+            Platform::Ios => ios(root, args),
+            Platform::Linux => linux(root, args),
+            Platform::Wasm => wasm(root, args),
+        }
+    }
+}
+
+/// 配置里的平台名 → 枚举；拼错立即报错，不静默少打一个平台。
+pub(crate) fn all_platforms(names: &[String]) -> Result<Vec<Platform>, String> {
+    names
+        .iter()
+        .map(|name| match name.as_str() {
+            "mac" => Ok(Platform::Mac),
+            "windows" => Ok(Platform::Windows),
+            "android" => Ok(Platform::Android),
+            "ios" => Ok(Platform::Ios),
+            "linux" => Ok(Platform::Linux),
+            "wasm" | "web" => Ok(Platform::Wasm),
+            other => Err(format!(
+                "rune.toml 的 [rune-pkg] all 里有未知平台 `{other}`（可选 mac/windows/android/ios/linux/wasm）"
+            )),
+        })
+        .collect()
 }
 
 /// `all` 只接受每个平台都认的开关：`--dmg`/`--abi`/`--out` 这类参数混进来，别的平台

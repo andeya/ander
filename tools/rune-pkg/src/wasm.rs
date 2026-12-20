@@ -37,7 +37,6 @@ pub(crate) fn wasm(root: &Path, args: &[String]) -> Result<(), String> {
         .join(profile)
         .join(format!("{}.wasm", cfg.lib));
     let out = out_root.join("web");
-    let version = wasm_bindgen_version(root)?;
     let release = if profile == "release" {
         vec!["--release"]
     } else {
@@ -56,6 +55,7 @@ pub(crate) fn wasm(root: &Path, args: &[String]) -> Result<(), String> {
         println!("产物：{}", out.join("index.html").display());
         return Ok(());
     }
+    let version = wasm_bindgen_version(root)?;
     if !installed_rustup_targets()?.iter().any(|t| t == triple) {
         return Err(format!(
             "缺少 Rust 目标 {triple}：rustup target add {triple}"
@@ -66,9 +66,12 @@ pub(crate) fn wasm(root: &Path, args: &[String]) -> Result<(), String> {
             "缺少 wasm-bindgen（版本须与依赖一致）：cargo install wasm-bindgen-cli --version {version} --locked"
         ));
     }
-    let template = root.join("packaging/web/index.html");
+    let template = root.join(&cfg.paths.web_template);
     if !template.is_file() {
-        return Err("缺少模板 packaging/web/index.html".into());
+        return Err(format!(
+            "缺少 Web 模板 {}（在 rune.toml 的 [rune-pkg] web_template 指定）",
+            template.display()
+        ));
     }
     let mut build = vec![
         "build".to_string(),
@@ -97,19 +100,13 @@ pub(crate) fn wasm(root: &Path, args: &[String]) -> Result<(), String> {
         ],
         root,
     )?;
-    let html =
-        fs::read_to_string(&template).map_err(|e| format!("packaging/web/index.html: {e}"))?;
-    let html = html.replace("./ander.js", &format!("./{}.js", cfg.lib));
-    fs::write(out.join("index.html"), html).map_err(|e| e.to_string())?;
-    // Rune 在首帧后到 app.js 旁边取整份 Inter（缺了就只能用回退字体）。
-    let fonts = root.join("packaging/web/fonts");
-    for name in [
-        "Inter-Regular.ttf",
-        "Inter-Medium.ttf",
-        "Inter-SemiBold.ttf",
-    ] {
-        let from = fonts.join(name);
-        fs::copy(&from, out.join(name)).map_err(|e| format!("{}: {e}", from.display()))?;
+    let html = fs::read_to_string(&template).map_err(|e| format!("{}: {e}", template.display()))?;
+    fs::write(out.join("index.html"), rewrite_web_entry(&html, &cfg.lib))
+        .map_err(|e| e.to_string())?;
+    // 字体目录可选：有就整份拷到 index.html 旁边，没有就交给浏览器回退。
+    let fonts = root.join(&cfg.paths.web_fonts);
+    if fonts.is_dir() {
+        copy_tree(&fonts, &out)?;
     }
     println!("==> {}", out.join("index.html").display());
     println!("==> {}", out.join(format!("{}_bg.wasm", cfg.lib)).display());
@@ -139,4 +136,11 @@ pub(crate) fn wasm_bindgen_version_in(lock: &str) -> Option<String> {
         }
     }
     None
+}
+
+/// 模板里的入口脚本名：兼容旧模板的 `./ander.js`，新模板用 `./%LIB%.js`。
+pub(crate) fn rewrite_web_entry(html: &str, lib: &str) -> String {
+    let target = format!("./{lib}.js");
+    html.replace("./ander.js", &target)
+        .replace("./%LIB%.js", &target)
 }

@@ -12,9 +12,12 @@ pub(crate) const ICON_SIZES: [u32; 6] = [16, 32, 64, 128, 256, 512];
 /// 从 `assets/icon-1024.png` 派生所有平台图标。只依赖 macOS 自带的 sips / iconutil。
 pub(crate) fn icons(root: &Path) -> Result<(), String> {
     let cfg = bundle_config(root)?;
-    let src = root.join("assets/icon-1024.png");
+    let src = root.join(&cfg.paths.icon_source);
     if !src.is_file() {
-        return Err("缺少 assets/icon-1024.png（先用 SVG 工具从 assets/icon.svg 导出）".into());
+        return Err(format!(
+            "缺少图标源 {}（在 rune.toml 的 [rune-pkg] icon_source 指定）",
+            src.display()
+        ));
     }
     if !in_path("sips") || !in_path("iconutil") {
         return Err("重生成图标需要 macOS 自带的 sips 与 iconutil".into());
@@ -56,13 +59,13 @@ pub(crate) fn icons(root: &Path) -> Result<(), String> {
             "icns",
             &iconset.to_string_lossy(),
             "-o",
-            &root.join("packaging/macos/AppIcon.icns").to_string_lossy(),
+            &root.join(&cfg.paths.mac_icon).to_string_lossy(),
         ],
         root,
     )?;
 
     // 运行时 / 文档用 256。
-    resize(256, &root.join("assets/icon-256.png"))?;
+    resize(256, &root.join(&cfg.paths.runtime_icon))?;
 
     // Android mipmap（mdpi..xxxhdpi）。
     for (density, size) in [
@@ -73,18 +76,18 @@ pub(crate) fn icons(root: &Path) -> Result<(), String> {
         ("xxxhdpi", 192),
     ] {
         let dir = root
-            .join("packaging/android/res")
+            .join(&cfg.paths.android_res)
             .join(format!("mipmap-{density}"));
         fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
         resize(size, &dir.join("ic_launcher.png"))?;
     }
 
     // iOS：单张 1024。
-    fs::copy(
-        &src,
-        root.join("packaging/ios/AppIcon.appiconset/icon-1024.png"),
-    )
-    .map_err(|e| e.to_string())?;
+    let ios_icon = root.join(&cfg.paths.ios_iconset).join("icon-1024.png");
+    if let Some(parent) = ios_icon.parent() {
+        fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    }
+    fs::copy(&src, ios_icon).map_err(|e| e.to_string())?;
 
     // Windows .ico：PNG 内嵌的多尺寸图标。
     let mut images = Vec::new();
@@ -94,7 +97,7 @@ pub(crate) fn icons(root: &Path) -> Result<(), String> {
         images.push((size, fs::read(&png).map_err(|e| e.to_string())?));
     }
     fs::write(
-        root.join(format!("packaging/windows/{}.ico", cfg.bin)),
+        win_asset(root, &cfg.paths.win_icon, &cfg.bin, "ico"),
         ico(&images),
     )
     .map_err(|e| e.to_string())?;

@@ -476,3 +476,234 @@ fn table_key_ignores_other_tables_and_unquoted_values() {
     assert_eq!(table_key(text, "android", "bin").as_deref(), Some("x"));
     assert_eq!(table_key(text, "bundle", "missing"), None);
 }
+
+#[test]
+fn project_paths_come_from_rune_pkg_table_with_sane_defaults() {
+    let root = std::env::temp_dir().join(format!("ander-rune-pkg-paths-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    fs::create_dir_all(&root).unwrap();
+    fs::write(
+        root.join("Cargo.toml"),
+        "[package]\nname = \"demo\"\nversion = \"1.0.0\"\n",
+    )
+    .unwrap();
+
+    let cfg = bundle_config(&root).expect("无 rune.toml 也能读");
+    assert_eq!(cfg.paths.ios_template, "packaging/ios");
+    assert_eq!(cfg.paths.ios_min, "16.0");
+    assert_eq!(cfg.paths.web_template, "packaging/web/index.html");
+    assert_eq!(cfg.paths.icon_source, "assets/icon.png");
+    assert_eq!(cfg.paths.linux_icon, "assets/icon.svg");
+    assert_eq!(cfg.paths.linux_category, "Utility");
+    assert!(cfg.paths.verify_scenes.is_empty(), "通用项目默认不猜场景");
+    assert_eq!(cfg.paths.all, ["mac", "windows", "android", "ios"]);
+
+    fs::write(
+        root.join("rune.toml"),
+        "[rune-pkg]\nios_template = \"ios-template\"\nios_min = \"17.0\"\n\
+         icon_source = \"art/icon.png\"\nlinux_category = \"Graphics\"\nverify_scenes = [\"main\", \"detail\"]\n\
+         all = [\"mac\", \"linux\"]\n",
+    )
+    .unwrap();
+    let cfg = bundle_config(&root).expect("覆盖");
+    assert_eq!(cfg.paths.ios_template, "ios-template");
+    assert_eq!(cfg.paths.ios_min, "17.0");
+    assert_eq!(cfg.paths.icon_source, "art/icon.png");
+    assert_eq!(cfg.paths.linux_category, "Graphics");
+    assert_eq!(cfg.paths.verify_scenes, ["main", "detail"]);
+    assert_eq!(cfg.paths.all, ["mac", "linux"]);
+
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn table_array_handles_spaces_quotes_and_missing_keys() {
+    let text = "[rune-pkg]\nverify_scenes = [ \"a\", 'b' , \"c\" ]\nempty = []\n";
+    assert_eq!(
+        table_array(text, "rune-pkg", "verify_scenes"),
+        Some(vec!["a".to_string(), "b".to_string(), "c".to_string()])
+    );
+    assert_eq!(table_array(text, "rune-pkg", "empty"), Some(Vec::new()));
+    assert_eq!(table_array(text, "rune-pkg", "missing"), None);
+}
+
+#[test]
+fn root_discovery_walks_up_and_honors_manifest_path() {
+    let base = std::env::temp_dir().join(format!("ander-rune-pkg-root-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&base);
+    let app = base.join("app");
+    let nested = app.join("src/deep");
+    fs::create_dir_all(&nested).unwrap();
+    fs::write(
+        app.join("Cargo.toml"),
+        "[package]\nname = \"demo\"\nversion = \"0.1.0\"\n",
+    )
+    .unwrap();
+
+    assert_eq!(discover_root(&nested, None).unwrap(), app);
+    assert_eq!(
+        discover_root(&base, Some(Path::new("app/Cargo.toml"))).unwrap(),
+        app
+    );
+    assert!(discover_root(&base, None).is_err());
+
+    let _ = fs::remove_dir_all(&base);
+}
+
+#[test]
+fn global_args_are_stripped_before_the_subcommand() {
+    let cwd = Path::new("/repo/app");
+    let (rest, manifest) = extract_global_args(
+        &[
+            "--manifest-path".into(),
+            "Cargo.toml".into(),
+            "mac".into(),
+            "--debug".into(),
+        ],
+        cwd,
+    )
+    .unwrap();
+    assert_eq!(rest, ["mac", "--debug"]);
+    assert_eq!(manifest.as_deref(), Some(Path::new("/repo/app/Cargo.toml")));
+
+    assert!(extract_global_args(&["mac".into(), "--manifest-path".into()], cwd).is_err());
+}
+
+#[test]
+fn rune_version_must_match_the_pinned_rev() {
+    let rev = "12d3a1cf84400808fc11e4a1e84951d82df16f8c";
+    assert!(version_has_rev("rune 0.0.1 (12d3a1cf8440)", rev));
+    assert!(!version_has_rev("rune 0.0.1 (deadbeef0000)", rev));
+    assert!(!version_has_rev("rune 0.0.1", rev));
+}
+
+#[test]
+fn rune_lookup_prefers_explicit_path_then_path_then_cached_install() {
+    let base = std::env::temp_dir().join(format!("ander-rune-pkg-locate-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&base);
+    fs::create_dir_all(base.join("bin")).unwrap();
+    fs::create_dir_all(base.join("target/rune-cli/bin")).unwrap();
+    fs::write(base.join("bin/custom-rune"), "").unwrap();
+    fs::write(base.join("target/rune-cli/bin/rune"), "").unwrap();
+
+    let explicit = base.join("bin/custom-rune");
+    assert_eq!(
+        locate_rune(
+            Some(explicit.clone()),
+            None,
+            &base.join("target/rune-cli/bin/rune")
+        )
+        .unwrap(),
+        explicit
+    );
+    assert_eq!(
+        locate_rune(
+            None,
+            Some(PathBuf::from("/usr/bin/rune")),
+            &base.join("target/rune-cli/bin/rune")
+        )
+        .unwrap(),
+        PathBuf::from("/usr/bin/rune")
+    );
+    assert_eq!(
+        locate_rune(None, None, &base.join("target/rune-cli/bin/rune")).unwrap(),
+        base.join("target/rune-cli/bin/rune")
+    );
+    assert!(locate_rune(Some(base.join("missing")), None, &base.join("nope")).is_err());
+
+    let _ = fs::remove_dir_all(&base);
+}
+
+#[test]
+fn copy_tree_keeps_nested_layout() {
+    let base = std::env::temp_dir().join(format!("ander-rune-pkg-copy-{}", std::process::id()));
+    let src = base.join("template");
+    let dst = base.join("stage/Template");
+    let _ = fs::remove_dir_all(&base);
+    fs::create_dir_all(src.join("AppIcon.appiconset")).unwrap();
+    fs::write(src.join("Info.plist"), "plist").unwrap();
+    fs::write(src.join("AppIcon.appiconset/Contents.json"), "{}").unwrap();
+    copy_tree(&src, &dst).unwrap();
+    assert_eq!(fs::read_to_string(dst.join("Info.plist")).unwrap(), "plist");
+    assert_eq!(
+        fs::read_to_string(dst.join("AppIcon.appiconset/Contents.json")).unwrap(),
+        "{}"
+    );
+    assert!(copy_tree(&base.join("missing"), &dst).is_err());
+    let _ = fs::remove_dir_all(&base);
+}
+
+#[test]
+fn web_entry_is_rewritten_to_the_crate_lib_name() {
+    let html = "<script type=\"module\">import init from \"./ander.js\";</script>";
+    assert_eq!(
+        rewrite_web_entry(html, "demo"),
+        "<script type=\"module\">import init from \"./demo.js\";</script>"
+    );
+    assert_eq!(
+        rewrite_web_entry("import init from \"./%LIB%.js\";", "demo"),
+        "import init from \"./demo.js\";"
+    );
+}
+
+#[test]
+fn windows_assets_use_configured_paths_or_bin_convention() {
+    let root = Path::new("/app");
+    assert_eq!(
+        win_asset(root, "", "demo", "ico"),
+        PathBuf::from("/app/packaging/windows/demo.ico")
+    );
+    assert_eq!(
+        win_asset(root, "art/app.ico", "demo", "ico"),
+        PathBuf::from("/app/art/app.ico")
+    );
+}
+
+#[test]
+fn all_platforms_follow_config_order_and_reject_typos() {
+    let names = ["linux".to_string(), "mac".to_string(), "web".to_string()];
+    let platforms = all_platforms(&names).unwrap();
+    assert_eq!(platforms, [Platform::Linux, Platform::Mac, Platform::Wasm]);
+    assert!(all_platforms(&["window".into()]).is_err());
+}
+
+#[test]
+fn android_release_and_debug_map_to_upstream_flags() {
+    assert_eq!(
+        android_args(&["--release".into(), "--dry-run".into()]).unwrap(),
+        ["android", "build", "--release", "--dry-run"]
+    );
+    assert_eq!(
+        android_args(&["--debug".into(), "--dry-run".into()]).unwrap(),
+        ["android", "build", "--dry-run"]
+    );
+}
+
+#[test]
+fn size_report_reads_profile_and_artifacts() {
+    let cargo =
+        "[profile.release]\nlto = \"thin\"\nstrip = \"symbols\"\n\n[profile.dev]\nopt-level = 1\n";
+    assert_eq!(
+        release_profile_keys(cargo),
+        ["lto=\"thin\"", "strip=\"symbols\""]
+    );
+    // 表头之前的顶层键不属于 [profile.release]。
+    assert_eq!(
+        release_profile_keys("strip = \"none\"\n[profile.release]\nlto = true\n"),
+        ["lto=true"]
+    );
+    assert_eq!(human_size(512), "512 B");
+    assert_eq!(human_size(2048), "2 KB");
+    assert_eq!(human_size(3 * 1024 * 1024), "3.0 MB");
+
+    let dir = std::env::temp_dir().join(format!("ander-rune-pkg-size-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(dir.join("App.app/Contents")).unwrap();
+    fs::write(dir.join("a.zip"), vec![0u8; 100]).unwrap();
+    fs::write(dir.join("App.app/Contents/bin"), vec![0u8; 50]).unwrap();
+    let sizes = artifact_sizes(&dir).unwrap();
+    assert_eq!(sizes[0], ("a.zip".to_string(), 100));
+    assert_eq!(sizes[1], ("App.app".to_string(), 50));
+    assert!(artifact_sizes(&dir.join("missing")).unwrap().is_empty());
+    let _ = fs::remove_dir_all(&dir);
+}

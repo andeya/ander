@@ -7,6 +7,15 @@ use crate::prelude::*;
 
 pub(crate) const WINDOWS_TRIPLE: &str = "x86_64-pc-windows-msvc";
 
+/// `[rune-pkg]` 显式路径优先，否则按 bin 名落到约定目录。
+pub(crate) fn win_asset(root: &Path, configured: &str, bin: &str, ext: &str) -> PathBuf {
+    if configured.is_empty() {
+        root.join(format!("packaging/windows/{bin}.{ext}"))
+    } else {
+        root.join(configured)
+    }
+}
+
 /// Windows：交叉编译产物存在时直接打包，否则交给 rune 在当前主机上构建。
 pub(crate) fn windows(root: &Path, args: &[String]) -> Result<(), String> {
     let cfg = bundle_config(root)?;
@@ -72,7 +81,7 @@ pub(crate) fn windows(root: &Path, args: &[String]) -> Result<(), String> {
         .iter()
         .any(|a| a == "--icon" || a.starts_with("--icon="))
     {
-        let icon = root.join(format!("packaging/windows/{}.ico", cfg.bin));
+        let icon = win_asset(root, &cfg.paths.win_icon, &cfg.bin, "ico");
         if icon.is_file() {
             argv.push("--icon".to_string());
             argv.push(icon.to_string_lossy().into_owned());

@@ -1,5 +1,7 @@
 //! 命令行解析：profile、flag 取值、目标三连与 shell 引号。
 
+use std::path::Path;
+
 /// 打包命令默认 release：产物就是交付物。`--debug` 是显式选择，两个都给就是矛盾。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Profile {
@@ -67,4 +69,48 @@ pub(crate) fn quote(arg: &str) -> String {
 
 pub(crate) fn is_plain_arg_char(c: char) -> bool {
     c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | '/' | '=' | ':' | ',' | '@' | '+')
+}
+
+/// 提取工具自己的全局参数；返回剩余 argv 与显式 `--manifest-path`。
+pub(crate) fn extract_global_args(
+    args: &[String],
+    cwd: &Path,
+) -> Result<(Vec<String>, Option<std::path::PathBuf>), String> {
+    let mut rest = Vec::new();
+    let mut manifest = None;
+    let mut i = 0;
+    while i < args.len() {
+        let arg = &args[i];
+        let value = if let Some(value) = arg.strip_prefix("--manifest-path=") {
+            Some(value.to_string())
+        } else if arg == "--manifest-path" {
+            i += 1;
+            let Some(value) = args.get(i) else {
+                return Err("--manifest-path 需要一个值".into());
+            };
+            Some(value.clone())
+        } else {
+            None
+        };
+        match value {
+            Some(raw) => manifest = Some(normalize_path(&cwd.join(raw))),
+            None => rest.push(arg.clone()),
+        }
+        i += 1;
+    }
+    Ok((rest, manifest))
+}
+
+fn normalize_path(path: &Path) -> std::path::PathBuf {
+    let mut out = std::path::PathBuf::new();
+    for component in path.components() {
+        match component {
+            std::path::Component::CurDir => {}
+            std::path::Component::ParentDir => {
+                out.pop();
+            }
+            other => out.push(other.as_os_str()),
+        }
+    }
+    out
 }
