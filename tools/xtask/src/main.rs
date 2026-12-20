@@ -761,13 +761,16 @@ fn windows(root: &Path, args: &[String]) -> Result<(), String> {
 /// Linux：Rune 不支持 Linux 交叉，只有 Linux 主机能出包。
 fn linux(root: &Path, args: &[String]) -> Result<(), String> {
     let profile = profile_of(args)?;
-    let target = required_value(args, "--target")?.map(str::to_owned);
+    let target_given = args
+        .iter()
+        .any(|a| a == "--target" || a.starts_with("--target="));
+    let mut target = required_value(args, "--target")?.map(str::to_owned);
     let cross = !cfg!(target_os = "linux");
     if cross {
-        let triple = target.as_deref().ok_or_else(|| {
-            "Linux 打包要在 Linux 主机上运行；跨平台请加 --target x86_64-unknown-linux-gnu（需 zig + cargo-zigbuild）"
-                .to_string()
-        })?;
+        if target.is_none() {
+            target = Some(linux_triple_for(std::env::consts::ARCH).to_string());
+        }
+        let triple = target.as_deref().unwrap_or_default();
         if !triple.contains("-linux-") {
             return Err(format!("--target {triple} 不是 Linux 目标"));
         }
@@ -775,6 +778,10 @@ fn linux(root: &Path, args: &[String]) -> Result<(), String> {
     let mut argv = vec!["bundle".to_string()];
     argv.extend(linux_formats(args));
     argv.extend(args.iter().filter(|a| *a != "--release").cloned());
+    if cross && !target_given {
+        argv.push("--target".into());
+        argv.push(target.clone().unwrap_or_default());
+    }
     // rune.toml 的图标/分类是 macOS 的 .icns 与 UTI；Linux 桌面要 png/svg 与 FreeDesktop 分类。
     if !args
         .iter()
@@ -796,7 +803,7 @@ fn linux(root: &Path, args: &[String]) -> Result<(), String> {
         .or_else(|| Some(std::env::consts::ARCH).filter(|a| deb_arch(a).is_some()))
         .ok_or_else(|| "Rune 的 deb 只支持 x86_64 / aarch64".to_string())?;
     if args.iter().any(|a| a == "--dry-run") {
-        println!("需要 Linux 主机：rune {}", argv.join(" "));
+        println!("命令：rune {}", argv.join(" "));
         if cross {
             println!(
                 "跨平台：cargo zigbuild {}--target {}",
@@ -1035,6 +1042,14 @@ fn deb_artifact_name(root: &Path, arch: &str) -> Result<String, String> {
     let version =
         package_key(&text, "version").ok_or("Cargo.toml 的 [package] 段里没有 version")?;
     deb_file_name(&package, &version, arch).ok_or_else(|| format!("Rune 的 deb 不支持 {arch} 架构"))
+}
+
+/// 非 Linux 主机默认交叉到与宿主机同架构的 Linux 目标。
+fn linux_triple_for(arch: &str) -> &'static str {
+    match arch {
+        "aarch64" => "aarch64-unknown-linux-gnu",
+        _ => "x86_64-unknown-linux-gnu",
+    }
 }
 
 /// 目标 triple 的 CPU 部分（只认 Rune 能出 deb 的两个）。
@@ -1875,6 +1890,14 @@ mod tests {
         assert_eq!(wasm_bindgen_version_in("[[package]]\nname = \"x\"\n"), None);
         // 没有 `[[package]]` 头的 `version` 不属于任何包，不能当 wasm-bindgen。
         assert_eq!(wasm_bindgen_version_in("version = \"9.9.9\"\n"), None);
+    }
+
+    #[test]
+    fn linux_default_triple_matches_host_arch() {
+        assert_eq!(linux_triple_for("x86_64"), "x86_64-unknown-linux-gnu");
+        assert_eq!(linux_triple_for("aarch64"), "aarch64-unknown-linux-gnu");
+        assert_eq!(linux_triple_for("i686"), "x86_64-unknown-linux-gnu");
+        assert_eq!(target_arch(linux_triple_for("aarch64")), Some("aarch64"));
     }
 
     #[test]
