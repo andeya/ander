@@ -14,8 +14,8 @@
 <p align="center">
   <img alt="platforms" src="https://img.shields.io/badge/macOS%20%7C%20Windows%20%7C%20Linux%20%7C%20iOS%20%7C%20Android-6D5DFC">
   <img alt="rust" src="https://img.shields.io/badge/Rust-1.99.1-DEA584?logo=rust&logoColor=black">
-  <img alt="rune rev" src="https://img.shields.io/badge/Rune-rev%209fefff1-4B5563">
-  <img alt="tests" src="https://img.shields.io/badge/tests-17%20passed-2EA043">
+  <img alt="rune rev" src="https://img.shields.io/badge/Rune-rev%2012d3a1c-4B5563">
+  <img alt="tests" src="https://img.shields.io/badge/tests-57%20passed-2EA043">
   <img alt="license" src="https://img.shields.io/badge/license-MIT-2EA043">
 </p>
 
@@ -48,12 +48,14 @@
 - **可无头验证**：`--snap` / `--tree` 走真实布局与渲染管线但不出窗口，`cargo pkg verify` 对三个场景的出图做空白体检（像素基线比对见 `AGENTS.md` 的升级流程）。
 - **打包只补缺口**：`.app`/Windows 包/Android APK 交给 Rune 官方 CLI；dmg 的拖拽安装盘与 iOS 的 zip 由 `cargo pkg` 补齐。
 - **一键整页截图分享**：工具栏的分享按钮把当前页面**整页**渲染成 PNG（页面再长也完整，与滚动位置、
-  窗口大小无关）。出口按平台走：macOS/iOS 交给系统分享面板（微信、隔空投送、QQ）；Windows/Linux/Android/Web
-  没有 Rune 能调起的分享面板，改成把位图放进剪贴板，粘贴到聊天窗口即可发送。分享的内容只有那张图，
+  窗口大小无关）。出口按平台走：macOS/iOS 交给系统分享面板；Windows/Linux/Android/Web
+  把位图放进剪贴板，到需要的地方粘贴即可发送。分享的内容只有那张图，
   不带文字——微信的分享扩展只收图片，附一段摘要会让它从面板里消失，QQ 则会只发文字。结果不再挤进
-  页面：右下角浮出一条小提示（复制成功是绿色对勾，截图或分享失败是红色圆叉），3 秒后自动消失；
+  页面：右下角浮出一条小提示（复制成功是绿色对勾，截图或分享失败是红色圆叉）。选中分享服务后会把
+  截图复制一份并提示“截图已复制”，服务没发出去也能直接粘贴；分享失败则提示“分享失败，截图已复制”。
+  3 秒后自动消失；
   鼠标停在上面或键盘焦点留在提示里时暂停倒计时。设置里可以把停留时间改成 10 秒 / 30 秒，或选“手动”
-  一直留到点 ×；手动档下悬停不再计时复制成功、分享完成是绿色对勾。
+  一直留到点 ×；手动档下悬停不再计时。
 - **交付物只有代码**：release 二进制 `strip` 掉符号、`panic = "abort"`，`.app` 从 43 MB 降到 32 MB；
   比 Tauri 同款大是正常的——Tauri 复用系统 WebView，Rune 自带渲染器与排版栈，不依赖系统控件。
 - **没有前端工具链**：不需要 `npm`、`make`、Gradle；`cargo run` 即跑，`cargo pkg` 即出包。
@@ -91,7 +93,7 @@ cargo run
 ```sh
 # 日常
 cargo run                                  # 桌面运行
-cargo test                                 # 单元测试 + 无窗口 UI 测试（32 个）
+cargo test                                 # 单元测试 + 无窗口 UI 测试（57 个）
 cargo run --release                        # 日常使用建议这个，渲染更顺
 
 # 无头工具（无窗口 / 无显卡）
@@ -105,9 +107,9 @@ cargo pkg all     [--dry-run]           # 依次打 macOS(dmg)/Windows/Android/i
 cargo pkg mac     [--dmg] [--out-dir DIR]  # macOS .app；--dmg 另出可拖拽安装的 dmg
 cargo pkg android [--abi arm64-v8a]     # APK（清单/资源/ABI 来自 rune.toml）
 cargo pkg ios     [--out DIR]           # iOS 静态库 + Xcode 模板 + zip
-cargo pkg windows [--target TRIPLE]      [--target TRIPLE]     # exe + zip + setup.exe（默认默认 x86_64-pc-windows-msvcx86_64-pc-windows-msvc）
-cargo pkg icons                         # 从 assets/icon-1024.png 重生成各平台图标（需 macOS）重生成各平台图标（需 macOS）
-cargo pkg version [X[X.YY.Z]               Z]               # 不带参数打印当前版本；带参数同步不带参数打印当前版本；带参数同步 Cargo.toml / iOS / AndroidAndroid
+cargo pkg windows [--target TRIPLE]      # exe + zip + setup.exe（默认 x86_64-pc-windows-msvc）
+cargo pkg icons                         # 从 assets/icon-1024.png 重生成各平台图标（需 macOS）
+cargo pkg version [X.Y.Z]                # 不带参数打印当前版本；带参数同步 Cargo.toml / iOS / Android
 cargo pkg verify                        # cargo test + 三个场景的快照体检
 ```
 
