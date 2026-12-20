@@ -166,7 +166,7 @@ pub(crate) fn doctor_args(args: &[String], cfg: &Config) -> Result<(Vec<Platform
         i += 1;
     }
     if names.is_empty() {
-        names = cfg.all.clone();
+        names.clone_from(&cfg.all);
     }
     Ok((parse_platforms(&names)?, strict))
 }

@@ -1,7 +1,7 @@
 //! 应用状态：当前页面、搜索框、主题偏好与持久化。
 //!
 //! 这里是唯一的可变状态（[`AppState`]）：视图从它派生，事件只改它并调用
-//! [`AppState::touch`]，偏好写入去抖到 [`poll`] 里，空闲时零开销。
+//! [`AppState::touch`]，偏好写入去抖到 `poll` 里，空闲时零开销。
 
 use std::time::Duration;
 
@@ -31,6 +31,7 @@ pub enum Screen {
 
 impl Screen {
     /// 持久化用的键：首页为空串。
+    #[must_use]
     pub fn key(self) -> &'static str {
         match self {
             Screen::Home => "",

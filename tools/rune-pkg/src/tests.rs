@@ -123,6 +123,14 @@ fn pe_layout_reads_each_section_entry() {
 }
 
 #[test]
+fn rva_mapping_rejects_overflowing_sections() {
+    // `va + size` overflows u32; a malformed PE must not panic in debug builds.
+    let sections = [(0xffff_fff0, 0x20, 0, 0x20)];
+    assert_eq!(rva_to_offset(&sections, 0xffff_fff8), Some(8));
+    assert_eq!(rva_to_offset(&sections, 0xffff_ffef), None);
+}
+
+#[test]
 fn windows_manifest_is_read_through_the_language_level() {
     let manifest = br#"<assembly xmlns="urn:schemas-microsoft-com:asm.v1">
         <assemblyIdentity name="Microsoft.Windows.Common-Controls"/>
@@ -315,6 +323,13 @@ fn version_bump_skips_version_outside_package() {
 }
 
 #[test]
+fn version_bump_accepts_a_comment_after_the_table_header() {
+    let text = "[package] # app metadata\nname = \"ander\"\nversion = \"0.1.0\"\n";
+    let next = set_cargo_version(text, "2.0.0").expect("header comment is valid TOML");
+    assert!(next.contains("version = \"2.0.0\""));
+}
+
+#[test]
 fn version_bump_is_idempotent() {
     let once = set_cargo_version(MANIFEST, "0.1.0").expect("the package section has a version");
     assert_eq!(once, MANIFEST);
@@ -437,9 +452,19 @@ fn mac_flag_parsing_keeps_defaults_and_passthrough() {
 fn version_codes_match_the_store_formula() {
     assert_eq!(version_code("0.1.0"), Ok(100));
     assert_eq!(version_code("1.2.3"), Ok(10203));
-    assert_eq!(version_code("12.34.56"), Ok(123456));
+    assert_eq!(version_code("12.34.56"), Ok(123_456));
     assert!(version_code("1.2").is_err());
     assert!(version_code("1.2.x").is_err());
+    assert!(
+        version_code("1.2.3.4").is_err(),
+        "extra components are ambiguous"
+    );
+}
+
+#[test]
+fn version_code_rejects_overflow_instead_of_panicking() {
+    assert!(version_code("429497.0.0").is_err());
+    assert_eq!(version_code("0.0.0"), Ok(0), "zero is a valid version code");
 }
 
 #[test]
@@ -527,6 +552,31 @@ fn table_key_ignores_other_tables_and_unquoted_values() {
     assert_eq!(table_key(text, "bundle", "bin"), None);
     assert_eq!(table_key(text, "android", "bin").as_deref(), Some("x"));
     assert_eq!(table_key(text, "bundle", "missing"), None);
+}
+
+#[test]
+fn table_key_recovers_from_malformed_and_escaped_values() {
+    let text = "[bundle]\nname = \"unterminated\nbin = \"a\\\"b\"\n";
+    // The malformed `name` must not hide the later valid `bin`, and an escaped quote
+    // belongs to the value instead of ending it.
+    assert_eq!(table_key(text, "bundle", "bin").as_deref(), Some("a\"b"));
+    assert_eq!(table_key(text, "bundle", "name"), None);
+}
+
+#[test]
+fn table_array_keeps_commas_and_hashes_inside_strings() {
+    let text = "[rune-pkg.verify]\nscenes = [\"a,b\", 'c#d', \"e\\u0041\",] # tail\n";
+    assert_eq!(
+        table_array(text, "rune-pkg.verify", "scenes"),
+        Some(vec!["a,b".into(), "c#d".into(), "eA".into()])
+    );
+    // A multi-line array item may contain `=` without looking like a config key.
+    let text = "[rune-pkg.verify]\nscenes = [\n    \"a=b\", # note\n]\n";
+    assert_eq!(
+        table_array(text, "rune-pkg.verify", "scenes"),
+        Some(vec!["a=b".into()])
+    );
+    assert!(validate_rune_pkg(text).is_ok());
 }
 
 #[test]
@@ -765,6 +815,7 @@ fn size_report_reads_profile_and_artifacts() {
     assert_eq!(human_size(512), "512 B");
     assert_eq!(human_size(2048), "2 KB");
     assert_eq!(human_size(3 * 1024 * 1024), "3.0 MB");
+    assert_eq!(human_size(3 * 1024 * 1024 + 1007 * 1024), "4.0 MB");
 
     let dir = std::env::temp_dir().join(format!("ander-rune-pkg-size-{}", std::process::id()));
     let _ = fs::remove_dir_all(&dir);
@@ -1276,6 +1327,12 @@ fn default_icons_are_embedded_and_valid() {
         first_bin_name("name = \"wrong\"\n[package]\nname = \"pkg\"\n"),
         None
     );
+    assert_eq!(
+        first_bin_name("[[bin]] # main\nname = \"right\"\n"),
+        Some("right".into())
+    );
+    // Replacement values are inserted verbatim, never expanded as later placeholders.
+    assert_eq!(render("{0}{1}", &["{1}", "x"]), "{1}x");
     assert_eq!(display_name("demo_app"), "Demo App");
     assert_eq!(display_name(""), "");
     assert_eq!(derived_id("My App"), "dev.myapp.app");

@@ -179,7 +179,7 @@ own subdirectory and never overwrites another:
     ├── index.html
     ├── <lib>.js
     ├── <lib>_bg.wasm
-    ├── <fonts>                 # optional
+    ├── fonts/                  # optional, copied from [rune-pkg.web].fonts
     └── manifest.json
 ```
 

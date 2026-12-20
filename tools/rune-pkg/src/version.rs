@@ -1,4 +1,4 @@
-//! Sync the single source of truth for the version number: Cargo.toml → plist / AndroidManifest.
+//! Sync the single source of truth for the version number: `Cargo.toml` → `plist` / `AndroidManifest`.
 
 use std::fs;
 use std::path::Path;
@@ -117,7 +117,7 @@ pub(crate) fn set_cargo_version(text: &str, next: &str) -> Result<String, String
     for line in text.split_inclusive('\n') {
         let trimmed = line.trim_start();
         if trimmed.starts_with('[') {
-            section = trimmed.trim_end().trim_matches(['[', ']']);
+            section = section_of(trimmed);
         }
         if section == "package"
             && !replaced
@@ -125,8 +125,13 @@ pub(crate) fn set_cargo_version(text: &str, next: &str) -> Result<String, String
             && name.trim() == "version"
         {
             let indent = &line[..line.len() - trimmed.len()];
-            let newline = if line.ends_with('\n') { "\n" } else { "" };
-            out.push_str(&format!("{indent}version = \"{next}\"{newline}"));
+            out.push_str(indent);
+            out.push_str("version = \"");
+            out.push_str(next);
+            out.push('"');
+            if line.ends_with('\n') {
+                out.push('\n');
+            }
             replaced = true;
             continue;
         }
@@ -141,13 +146,24 @@ pub(crate) fn set_cargo_version(text: &str, next: &str) -> Result<String, String
 
 /// 0.1.0 → 100, matching `ander_version_code` in scripts/lib.sh.
 pub(crate) fn version_code(v: &str) -> Result<u32, String> {
-    let mut it = v.split('.');
+    let mut parts = v.split('.');
     let mut num = || -> Result<u32, String> {
-        it.next()
+        parts
+            .next()
             .and_then(|s| s.parse().ok())
             .ok_or_else(|| format!("version must be in the form X.Y.Z: {v}"))
     };
-    Ok(num()? * 10_000 + num()? * 100 + num()?)
+    let major = num()?;
+    let minor = num()?;
+    let patch = num()?;
+    if parts.next().is_some() {
+        return Err(format!("version must be in the form X.Y.Z: {v}"));
+    }
+    major
+        .checked_mul(10_000)
+        .and_then(|v| minor.checked_mul(100).and_then(|m| v.checked_add(m)))
+        .and_then(|v| v.checked_add(patch))
+        .ok_or_else(|| format!("version {v} is too large for an Android versionCode"))
 }
 
 pub(crate) fn set_plist_string(text: &str, key: &str, value: &str) -> String {
@@ -160,7 +176,10 @@ pub(crate) fn set_plist_string(text: &str, key: &str, value: &str) -> String {
             && let Some(old) = lines.next()
         {
             let indent: String = old.chars().take_while(|c| c.is_whitespace()).collect();
-            out.push_str(&format!("{indent}<string>{value}</string>\n"));
+            out.push_str(&indent);
+            out.push_str("<string>");
+            out.push_str(value);
+            out.push_str("</string>\n");
         }
     }
     out

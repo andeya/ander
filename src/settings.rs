@@ -50,11 +50,11 @@ fn appearance(s: &AppState, k: &Kit) -> El {
 
 /// 提示停留时间：默认 3 秒；错误原因需要细读时选更长，或手动关闭。
 fn toast_timeout(s: &AppState, k: &Kit) -> El {
-    let labels = ToastTimeout::ALL.map(|t| t.label());
+    let labels = ToastTimeout::ALL.map(ToastTimeout::label);
     let mut control = SegmentedControl::new(&labels, Some(s.toasts.timeout().index()))
         .width(None)
         .on_pick(|s: &mut AppState, i, tx: &mut Tx| {
-            s.set_toast_timeout(ToastTimeout::from_index(i), tx)
+            s.set_toast_timeout(ToastTimeout::from_index(i), tx);
         });
     for (i, _) in ToastTimeout::ALL.iter().enumerate() {
         control = control.segment_key(i, format!("toast-timeout-{i}"));

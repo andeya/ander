@@ -4,6 +4,7 @@
 //! keep Rune upstream/OS conventions (changing `.app`, `.deb`, `.apk` etc. would break
 //! installers), and the manifest provides the unified index.
 
+use std::fmt::Write as _;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -73,7 +74,7 @@ pub(crate) fn write_root_manifest(
         if !entries.is_empty() {
             entries.push_str(",\n");
         }
-        entries.push_str(&platform_entry_json(platform, profile, &artifacts, 4));
+        entries.push_str(&platform_entry_json(*platform, profile, &artifacts, 4));
     }
     let json = format!(
         "{{\n  \"schema\": {},\n  \"package\": \"{}\",\n  \"version\": \"{}\",\n  \
@@ -106,7 +107,7 @@ fn platform_manifest(
 }
 
 fn platform_entry_json(
-    platform: &Platform,
+    platform: Platform,
     profile: &str,
     artifacts: &[(String, u64)],
     spaces: usize,
@@ -114,7 +115,7 @@ fn platform_entry_json(
     format!(
         "{}{{\n{}\n{}}}",
         " ".repeat(spaces),
-        entry_fields(*platform, profile, artifacts, spaces + 2),
+        entry_fields(platform, profile, artifacts, spaces + 2),
         " ".repeat(spaces)
     )
 }
@@ -162,7 +163,7 @@ pub(crate) fn scan(dir: &Path) -> Result<Vec<(String, u64)>, String> {
             continue;
         }
         let path = entry.path();
-        let bytes = if path.is_dir() {
+        let bytes = if entry.file_type().map_err(|e| e.to_string())?.is_dir() {
             tree_size(&path)?
         } else {
             entry.metadata().map_err(|e| e.to_string())?.len()
@@ -178,7 +179,7 @@ fn tree_size(dir: &Path) -> Result<u64, String> {
     for entry in fs::read_dir(dir).map_err(|e| format!("{}: {e}", dir.display()))? {
         let entry = entry.map_err(|e| e.to_string())?;
         let path = entry.path();
-        total += if path.is_dir() {
+        total += if entry.file_type().map_err(|e| e.to_string())?.is_dir() {
             tree_size(&path)?
         } else {
             entry.metadata().map_err(|e| e.to_string())?.len()
@@ -196,7 +197,10 @@ fn json_escape(text: &str) -> String {
             '\n' => out.push_str("\\n"),
             '\r' => out.push_str("\\r"),
             '\t' => out.push_str("\\t"),
-            c if c.is_control() => out.push_str(&format!("\\u{:04x}", c as u32)),
+            c if c.is_control() => {
+                write!(&mut out, "\\u{:04x}", c as u32)
+                    .expect("writing a JSON escape to a String cannot fail");
+            }
             c => out.push(c),
         }
     }

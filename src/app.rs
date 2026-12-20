@@ -3,7 +3,7 @@
 //! 设计原则：
 //! - 视图是状态的纯函数；派生数据（金额结果、搜索结果）在渲染时现算，不做二次缓存；
 //! - 状态与持久化在 [`crate::state`]，主题在 [`crate::theme`]，本模块只负责界面；
-//! - 窄窗口（< [`crate::state::MOBILE_WIDTH`]）切换为单栏 + 顶栏返回，桌面端为侧边栏 + 工具栏分栏。
+//! - 窄窗口（< `MOBILE_WIDTH`）切换为单栏 + 顶栏返回，桌面端为侧边栏 + 工具栏分栏。
 
 use std::cell::Cell;
 
@@ -30,7 +30,7 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
             height: cx.window_height(),
             env: cx.env(),
             safe: cx.safe_area(),
-        })
+        });
     });
     // 搜索只在每帧过滤一次：侧边栏与首页网格共用同一份结果。
     let tools = plugins::visible(s.search.text.trim());
@@ -68,7 +68,7 @@ fn desktop(
         .variant(IconButtonVariant::GhostMuted)
         .label("切换外观")
         .help(format!("切换外观：{}", theme_name(s.theme)))
-        .on_press(|s: &mut AppState, tx: &mut Tx| s.cycle_theme(tx))
+        .on_press(AppState::cycle_theme)
         .build(k)
         .key("theme-toggle");
 
@@ -280,7 +280,7 @@ fn share_shot(s: &mut AppState, tx: &mut Tx) {
         Ok(Delivery::Share(path)) => tx.share(
             share_payload(path.clone()),
             "share-shot",
-            move |s, result, tx| finish_share(path, result, s, tx),
+            move |s, result, tx| finish_share(&path, result, s, tx),
         ),
         Ok(Delivery::Clipboard(offer)) => {
             tx.copy_formats_then(offer, |s: &mut AppState, result, tx| match result {
@@ -296,7 +296,7 @@ fn share_shot(s: &mut AppState, tx: &mut Tx) {
                     s.toasts
                         .show_with(ToastLevel::Error, "复制到剪贴板失败", err.to_string(), tx);
                 }
-            })
+            });
         }
         Err(why) => {
             let title = if share_sheet {
@@ -311,7 +311,7 @@ fn share_shot(s: &mut AppState, tx: &mut Tx) {
 
 /// 在离屏运行时里重画当前页并截成 PNG（见 [`share_shot`] 的说明）。
 fn capture_page(s: &AppState) -> Result<Vec<u8>, String> {
-    let frame = FRAME.with(|f| f.get());
+    let frame = FRAME.with(std::cell::Cell::get);
     if frame.width <= 0.0 || frame.height <= 0.0 {
         return Err("窗口还没有量出尺寸".to_owned());
     }
@@ -332,23 +332,18 @@ fn capture_page(s: &AppState) -> Result<Vec<u8>, String> {
 
 /// 分享面板回调只代表“用户选了服务”，服务随后才读文件，因此成功分支不能删 PNG，
 /// 也不能宣称已经发出去。真正出错时把截图放进剪贴板兜底，用户仍能粘贴发送。
-fn finish_share(
-    path: std::path::PathBuf,
-    result: rune::ShareResult,
-    s: &mut AppState,
-    tx: &mut Tx,
-) {
+fn finish_share(path: &std::path::Path, result: rune::ShareResult, s: &mut AppState, tx: &mut Tx) {
     match result {
         // 选中服务 ≠ 已经送达：文件留给微信/隔空投送读，并复制一份到剪贴板，
         // 服务之后读文件失败时，用户仍能直接粘贴。
-        Ok(Some(_)) => copy_after_share(&path, None, s, tx),
+        Ok(Some(_)) => copy_after_share(path, None, s, tx),
         // 用户主动关掉面板：没有动作，文件可以删，也不报成功。
         Ok(None) => {
-            let _ = std::fs::remove_file(&path);
+            let _ = std::fs::remove_file(path);
         }
         Err(err) => {
-            copy_after_share(&path, Some(share_error_text(err)), s, tx);
-            let _ = std::fs::remove_file(&path);
+            copy_after_share(path, Some(share_error_text(err)), s, tx);
+            let _ = std::fs::remove_file(path);
         }
     }
 }
@@ -509,7 +504,7 @@ fn mobile_header(s: &AppState, k: &Kit, left: f32, right: f32) -> El {
                 .variant(IconButtonVariant::GhostMuted)
                 .label("切换外观")
                 .help(theme_name(s.theme))
-                .on_press(|s: &mut AppState, tx: &mut Tx| s.cycle_theme(tx))
+                .on_press(AppState::cycle_theme)
                 .build(k)
                 .key("theme-toggle-mobile"),
         )
@@ -558,7 +553,7 @@ fn page(s: &AppState, k: &Kit, cols: usize, tools: &[&'static Tool], compact: bo
                     ui::page_caption(k, "这个工具可能已经被移除。")
                 } else {
                     ui::empty(k, &icons::GEAR, "工具不存在", "它可能已经被移除。")
-                })
+                });
             }
         },
         Screen::Settings => body = body.child(crate::settings::page(s, k, compact)),

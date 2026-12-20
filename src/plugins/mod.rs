@@ -25,6 +25,7 @@ pub enum Group {
 impl Group {
     pub const ALL: [Group; 3] = [Group::Life, Group::Money, Group::Dev];
 
+    #[must_use]
     pub const fn title(self) -> &'static str {
         match self {
             Group::Life => "生活",
@@ -50,6 +51,7 @@ pub struct Tool {
 impl Tool {
     /// 搜索命中：标题、说明或关键词包含查询串（查询串由 [`visible`] 预先转小写）。
     /// 中文无需分词，子串匹配即可；比较按 ASCII 忽略大小写，不分配临时字符串。
+    #[must_use]
     pub fn matches(&self, query: &str) -> bool {
         query.is_empty()
             || contains_ci(self.title, query)
@@ -77,10 +79,12 @@ fn contains_ci(hay: &str, needle: &str) -> bool {
 /// 全部已注册工具。顺序决定侧边栏与首页的顺序。
 pub static TOOLS: &[&Tool] = &[&rent::TOOL];
 
+#[must_use]
 pub fn find(id: &str) -> Option<&'static Tool> {
     TOOLS.iter().copied().find(|t| t.id == id)
 }
 
+#[must_use]
 pub fn visible(query: &str) -> Vec<&'static Tool> {
     let q = query.trim().to_lowercase();
     TOOLS.iter().copied().filter(|t| t.matches(&q)).collect()
@@ -93,6 +97,7 @@ pub struct Tools {
 }
 
 impl Tools {
+    #[must_use]
     pub fn load(prefs: &rune::prefs::Prefs) -> Self {
         Tools {
             rent: rent::State::load(prefs),
@@ -118,7 +123,7 @@ mod tests {
         assert_eq!(ids("  Rent "), ids("rent"));
         assert_eq!(ids("房租"), vec!["rent"]);
         assert_eq!(ids("珠海"), vec!["rent"]);
-        assert!(ids("zzz").is_empty());
+        assert_eq!(ids("zzz"), Vec::<&'static str>::new());
         assert_eq!(ids(""), TOOLS.iter().map(|t| t.id).collect::<Vec<_>>());
     }
 

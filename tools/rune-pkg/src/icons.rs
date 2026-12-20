@@ -111,22 +111,31 @@ pub(crate) fn icons(root: &Path) -> Result<(), String> {
 
 /// Minimal ICO writer: ICONDIR + one 16-byte ICONDIRENTRY per image, with PNG payloads.
 pub(crate) fn ico(images: &[(u32, Vec<u8>)]) -> Vec<u8> {
+    let count = u16::try_from(images.len()).expect("an ICO holds at most 65535 images");
     let mut out = Vec::new();
     out.extend_from_slice(&0u16.to_le_bytes());
     out.extend_from_slice(&1u16.to_le_bytes());
-    out.extend_from_slice(&(images.len() as u16).to_le_bytes());
-    let mut offset = 6 + 16 * images.len() as u32;
+    out.extend_from_slice(&count.to_le_bytes());
+    let mut offset =
+        6 + 16 * u32::try_from(images.len()).expect("an ICO holds at most 65535 images");
     for (size, png) in images {
-        let dim = if *size >= 256 { 0 } else { *size as u8 };
+        let dim = if *size >= 256 {
+            0
+        } else {
+            u8::try_from(*size).expect("ICO dimensions are at most 256")
+        };
+        let len = u32::try_from(png.len()).expect("an ICO image fits in 4 GiB");
         out.push(dim);
         out.push(dim);
         out.push(0);
         out.push(0);
         out.extend_from_slice(&1u16.to_le_bytes());
         out.extend_from_slice(&32u16.to_le_bytes());
-        out.extend_from_slice(&(png.len() as u32).to_le_bytes());
+        out.extend_from_slice(&len.to_le_bytes());
         out.extend_from_slice(&offset.to_le_bytes());
-        offset += png.len() as u32;
+        offset = offset
+            .checked_add(len)
+            .expect("ICO image offsets fit in u32");
     }
     for (_, png) in images {
         out.extend_from_slice(png);

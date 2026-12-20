@@ -55,17 +55,15 @@ pub(crate) fn all(root: &Path, rest: &[String]) -> Result<(), String> {
     if !dry_run && !done.is_empty() {
         write_root_manifest(&base, &cfg, &done)?;
     }
-    match failure_summary(&failed) {
-        Some(why) => Err(why),
-        None => {
-            println!(
-                "\nAll done ({:.0}s), artifacts in {}",
-                started.elapsed().as_secs_f64(),
-                base.display()
-            );
-            Ok(())
-        }
+    if let Some(why) = failure_summary(&failed) {
+        return Err(why);
     }
+    println!(
+        "\nAll done ({:.0}s), artifacts in {}",
+        started.elapsed().as_secs_f64(),
+        base.display()
+    );
+    Ok(())
 }
 
 /// `all` only accepts flags every platform recognizes; mixing in `--dmg`/`--abi`/

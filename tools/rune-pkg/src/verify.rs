@@ -47,7 +47,7 @@ pub(crate) fn verify(root: &Path) -> Result<(), String> {
         if !status.success() {
             return Err(format!("scene {scene} snapshot failed"));
         }
-        let bytes = fs::metadata(&png).map(|m| m.len()).unwrap_or(0);
+        let bytes = fs::metadata(&png).map_or(0, |m| m.len());
         if bytes < 5_000 {
             return Err(format!(
                 "scene {scene} snapshot is only {bytes} bytes, likely blank: {}",

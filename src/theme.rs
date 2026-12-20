@@ -14,6 +14,7 @@ pub enum ThemeMode {
 impl ThemeMode {
     pub const ALL: [ThemeMode; 3] = [ThemeMode::System, ThemeMode::Light, ThemeMode::Dark];
 
+    #[must_use]
     pub const fn index(self) -> usize {
         match self {
             ThemeMode::System => 0,
@@ -22,10 +23,12 @@ impl ThemeMode {
         }
     }
 
+    #[must_use]
     pub fn from_index(i: usize) -> Self {
         Self::ALL.get(i).copied().unwrap_or_default()
     }
 
+    #[must_use]
     pub const fn key(self) -> &'static str {
         match self {
             ThemeMode::System => "system",
@@ -34,6 +37,7 @@ impl ThemeMode {
         }
     }
 
+    #[must_use]
     pub fn from_key(key: Option<&str>) -> Self {
         match key {
             Some("light") => ThemeMode::Light,
@@ -42,6 +46,7 @@ impl ThemeMode {
         }
     }
 
+    #[must_use]
     pub fn resolve(self, system_dark: bool) -> bool {
         match self {
             ThemeMode::System => system_dark,
@@ -50,12 +55,14 @@ impl ThemeMode {
         }
     }
 
+    #[must_use]
     pub fn next(self) -> Self {
         Self::from_index((self.index() + 1) % Self::ALL.len())
     }
 }
 
 /// 深浅两套调色板，`increased` 对应系统的「提高对比度」开关。
+#[must_use]
 pub fn kit(dark: bool, increased: bool) -> Kit {
     let seed = if dark {
         PaletteSeed {

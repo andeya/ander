@@ -37,6 +37,7 @@ impl ToastTimeout {
     ];
 
     /// `None` 表示不自动消失，必须点关闭按钮。
+    #[must_use]
     pub const fn secs(self) -> Option<f64> {
         match self {
             ToastTimeout::Secs3 => Some(AUTO_DISMISS_SECS),
@@ -46,6 +47,7 @@ impl ToastTimeout {
         }
     }
 
+    #[must_use]
     pub const fn key(self) -> &'static str {
         match self {
             ToastTimeout::Secs3 => "3s",
@@ -55,6 +57,7 @@ impl ToastTimeout {
         }
     }
 
+    #[must_use]
     pub fn from_key(key: Option<&str>) -> Self {
         match key {
             Some("10s") => ToastTimeout::Secs10,
@@ -64,6 +67,7 @@ impl ToastTimeout {
         }
     }
 
+    #[must_use]
     pub const fn index(self) -> usize {
         match self {
             ToastTimeout::Secs3 => 0,
@@ -73,10 +77,12 @@ impl ToastTimeout {
         }
     }
 
+    #[must_use]
     pub fn from_index(index: usize) -> Self {
         Self::ALL.get(index).copied().unwrap_or_default()
     }
 
+    #[must_use]
     pub const fn label(self) -> &'static str {
         match self {
             ToastTimeout::Secs3 => "3 秒",
@@ -196,10 +202,10 @@ impl Notice {
         Toast::custom(format!("toast-{id}"), body)
             .role(self.level.role())
             .on_hover_change(move |s: &mut AppState, over, tx| {
-                s.toasts.set_paused(id, HOVER, over, tx)
+                s.toasts.set_paused(id, HOVER, over, tx);
             })
             .on_focus_within_change(move |s: &mut AppState, inside, tx| {
-                s.toasts.set_paused(id, FOCUS, inside, tx)
+                s.toasts.set_paused(id, FOCUS, inside, tx);
             })
             .on_close(move |s: &mut AppState| s.toasts.dismiss(id))
             .width(width)
@@ -244,6 +250,7 @@ pub struct Toasts {
 }
 
 impl Toasts {
+    #[must_use]
     pub fn with_timeout(timeout: ToastTimeout) -> Self {
         Toasts {
             timeout,
@@ -251,6 +258,7 @@ impl Toasts {
         }
     }
 
+    #[must_use]
     pub fn timeout(&self) -> ToastTimeout {
         self.timeout
     }
@@ -267,16 +275,13 @@ impl Toasts {
         }
         for notice in &mut self.notices {
             notice.paused = 0;
-            match timeout.secs() {
-                Some(secs) => {
-                    notice.left = secs;
-                    notice.due = now + secs;
-                    tx.wake_at_key(WakeKey::new(notice.id), notice.due);
-                }
-                None => {
-                    notice.left = 0.0;
-                    notice.due = f64::INFINITY;
-                }
+            if let Some(secs) = timeout.secs() {
+                notice.left = secs;
+                notice.due = now + secs;
+                tx.wake_at_key(WakeKey::new(notice.id), notice.due);
+            } else {
+                notice.left = 0.0;
+                notice.due = f64::INFINITY;
             }
         }
     }
@@ -377,10 +382,12 @@ impl Toasts {
         before != self.notices.len()
     }
 
+    #[must_use]
     pub fn is_empty(&self) -> bool {
         self.notices.is_empty()
     }
 
+    #[must_use]
     pub fn notices(&self) -> &[Notice] {
         &self.notices
     }

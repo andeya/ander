@@ -227,8 +227,7 @@ fn section_range(lines: &[String], wanted: &str) -> Option<(usize, usize)> {
     let start = headers[index].1;
     let end = headers
         .get(index + 1)
-        .map(|(_, line)| *line)
-        .unwrap_or(lines.len());
+        .map_or(lines.len(), |(_, line)| *line);
     Some((start, end))
 }
 

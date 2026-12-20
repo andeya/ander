@@ -39,7 +39,11 @@ pub(crate) fn wasm(root: &Path, args: &[String]) -> Result<(), String> {
     if dry_run {
         println!(
             "build: cargo build --target {triple} --lib{}",
-            release.iter().map(|a| format!(" {a}")).collect::<String>()
+            if release.is_empty() {
+                String::new()
+            } else {
+                format!(" {}", release.join(" "))
+            }
         );
         println!(
             "bind: wasm-bindgen --target web --no-typescript --out-dir {} {}",
@@ -73,7 +77,7 @@ pub(crate) fn wasm(root: &Path, args: &[String]) -> Result<(), String> {
         triple.to_string(),
     ];
     build.push("--lib".to_string());
-    build.extend(release.iter().map(|s| s.to_string()));
+    build.extend(release.iter().map(ToString::to_string));
     run_env("cargo", &build, root, &[])?;
     if !wasm.is_file() {
         return Err(format!("{} was not generated", wasm.display()));
@@ -97,10 +101,11 @@ pub(crate) fn wasm(root: &Path, args: &[String]) -> Result<(), String> {
     let html = fs::read_to_string(&template).map_err(|e| format!("{}: {e}", template.display()))?;
     fs::write(out.join("index.html"), rewrite_web_entry(&html, &cfg.lib))
         .map_err(|e| e.to_string())?;
-    // The font directory is optional: if present, copy it next to index.html; otherwise let the browser fall back.
+    // The font directory is optional: if present, copy it next to index.html as a
+    // `fonts/` directory; otherwise let the browser fall back.
     let fonts = root.join(&cfg.web.fonts);
     if fonts.is_dir() {
-        copy_tree(&fonts, &out)?;
+        copy_tree(&fonts, &out.join("fonts"))?;
     }
     println!("==> {}", out.join("index.html").display());
     println!("==> {}", out.join(format!("{}_bg.wasm", cfg.lib)).display());

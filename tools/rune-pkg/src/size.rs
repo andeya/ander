@@ -58,14 +58,19 @@ pub(crate) fn release_profile_keys(cargo: &str) -> Vec<String> {
 }
 
 pub(crate) fn human_size(bytes: u64) -> String {
-    const MB: f64 = 1024.0 * 1024.0;
-    const KB: f64 = 1024.0;
-    let bytes = bytes as f64;
+    const MB: u64 = 1024 * 1024;
+    const KB: u64 = 1024;
     if bytes >= MB {
-        format!("{:.1} MB", bytes / MB)
+        let whole = bytes / MB;
+        let tenth = ((bytes % MB) * 10 + MB / 2) / MB;
+        if tenth == 10 {
+            format!("{}.0 MB", whole + 1)
+        } else {
+            format!("{whole}.{tenth} MB")
+        }
     } else if bytes >= KB {
-        format!("{:.0} KB", bytes / KB)
+        format!("{} KB", (bytes + KB / 2) / KB)
     } else {
-        format!("{bytes:.0} B")
+        format!("{bytes} B")
     }
 }

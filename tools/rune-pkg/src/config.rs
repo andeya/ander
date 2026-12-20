@@ -181,8 +181,15 @@ const SCHEMA: &[(&str, &[&str])] = &[
 
 pub(crate) fn validate_rune_pkg(text: &str) -> Result<(), String> {
     let mut section = "";
+    let mut in_array = false;
     for (line_no, line) in text.lines().enumerate() {
         let trimmed = line.trim();
+        // Continuation lines of a multi-line array are values, not keys: a scene name
+        // containing `=` must not be mistaken for an unknown configuration key.
+        if in_array {
+            in_array = !array_is_closed(trimmed);
+            continue;
+        }
         if trimmed.starts_with('[') {
             section = section_of(trimmed);
             if section.starts_with("rune-pkg") && !SCHEMA.iter().any(|(name, _)| *name == section) {
@@ -198,15 +205,17 @@ pub(crate) fn validate_rune_pkg(text: &str) -> Result<(), String> {
         if !section.starts_with("rune-pkg") || trimmed.is_empty() || trimmed.starts_with('#') {
             continue;
         }
-        let Some((key, _)) = trimmed.split_once('=') else {
+        let Some((key, value)) = trimmed.split_once('=') else {
             continue;
         };
         let key = key.trim();
+        if value.trim_start().starts_with('[') && !array_is_closed(value) {
+            in_array = true;
+        }
         let allowed = SCHEMA
             .iter()
             .find(|(name, _)| *name == section)
-            .map(|(_, keys)| *keys)
-            .unwrap_or(&[]);
+            .map_or(&[][..], |(_, keys)| *keys);
         if !allowed.contains(&key) {
             let hint = match (section, key) {
                 ("rune-pkg", "ios_template" | "ios_min" | "web_template" | "web_fonts") => {
@@ -251,10 +260,14 @@ pub(crate) fn validate_rune_pkg(text: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// `[table] # comment` -> `table`; take only the first `]`, leaving the rest to
-/// TOML comments.
+/// `[table]` / `[[array-of-tables]]`, with an optional trailing comment, -> `table`.
+/// Take only the first `]`, leaving the rest to TOML comments.
 pub(crate) fn section_of(line: &str) -> &str {
-    let rest = line.trim().strip_prefix('[').unwrap_or(line.trim());
+    let rest = line.trim();
+    let rest = rest
+        .strip_prefix("[[")
+        .or_else(|| rest.strip_prefix('['))
+        .unwrap_or(rest);
     rest.split(']').next().unwrap_or(rest)
 }
 
@@ -262,8 +275,12 @@ fn text_or(rune: &str, table: &str, key: &str, default: &str) -> String {
     table_key(rune, table, key).unwrap_or_else(|| default.to_string())
 }
 
-/// The string value in a `[table]` section; only `key = "value"` is recognized,
-/// comments and other types are not guessed at.
+/// The string value in a `[table]` section; only `key = "value"` (or a literal
+/// `'value'`) is recognized, comments and other types are not guessed at.
+///
+/// A malformed first occurrence of `key` is skipped rather than aborting the scan:
+/// a later valid duplicate still resolves, and the caller keeps its default when
+/// no valid value exists.
 pub(crate) fn table_key(text: &str, table: &str, key: &str) -> Option<String> {
     let mut section = "";
     for line in text.lines() {
@@ -275,18 +292,15 @@ pub(crate) fn table_key(text: &str, table: &str, key: &str) -> Option<String> {
         if section != table {
             continue;
         }
-        let Some((name, value)) = line.split_once('=') else {
+        let Some((name, value)) = trimmed.split_once('=') else {
             continue;
         };
         if name.trim() != key {
             continue;
         }
-        return value
-            .trim()
-            .strip_prefix('"')?
-            .split('"')
-            .next()
-            .map(str::to_owned);
+        if let Some(value) = parse_toml_string(value) {
+            return Some(value);
+        }
     }
     None
 }
@@ -311,28 +325,162 @@ pub(crate) fn table_array(text: &str, table: &str, key: &str) -> Option<Vec<Stri
         if name.trim() != key {
             // Skip the body of another multi-line array instead of treating its closing
             // `]` line as a new table header.
-            if value.trim().starts_with('[') && !value.contains(']') {
-                while !lines.next()?.contains(']') {}
+            if value.trim_start().starts_with('[') && !array_is_closed(value) {
+                let mut raw = value.trim().to_string();
+                while !array_is_closed(&raw) {
+                    raw.push('\n');
+                    raw.push_str(lines.next()?.trim());
+                }
             }
             continue;
         }
         let mut raw = value.trim().to_string();
-        while !raw.contains(']') {
+        while !array_is_closed(&raw) {
             raw.push('\n');
             raw.push_str(lines.next()?.trim());
         }
-        let body = raw.strip_prefix('[')?;
-        let body = &body[..body.find(']')?];
-        let mut out = Vec::new();
-        for item in body.split(',') {
-            let item = item.split('#').next()?.trim().trim_matches(['"', '\'']);
-            if !item.is_empty() {
-                out.push(item.to_string());
-            }
-        }
-        return Some(out);
+        return array_body(&raw).map(parse_array_items);
     }
     None
+}
+
+/// Whether the first `[` of `text` has a matching `]`, ignoring brackets inside
+/// quoted strings and text after an unquoted `#`.
+fn array_is_closed(text: &str) -> bool {
+    array_end(text).is_some()
+}
+
+/// Byte index of the `]` that closes the first `[`, ignoring quoted strings and
+/// comments.
+fn array_end(text: &str) -> Option<usize> {
+    let mut depth = 0usize;
+    let mut quote = None;
+    let mut escaped = false;
+    let mut comment = false;
+    for (at, ch) in text.char_indices() {
+        if comment {
+            comment = ch != '\n';
+            continue;
+        }
+        if let Some(end) = quote {
+            if escaped {
+                escaped = false;
+            } else if ch == '\\' {
+                escaped = true;
+            } else if ch == end {
+                quote = None;
+            }
+            continue;
+        }
+        match ch {
+            '#' => comment = true,
+            '"' | '\'' => quote = Some(ch),
+            '[' => depth = depth.saturating_add(1),
+            ']' => {
+                depth = depth.saturating_sub(1);
+                if depth == 0 {
+                    return Some(at);
+                }
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+fn array_body(text: &str) -> Option<&str> {
+    let open = text.find('[')?;
+    let close = open + array_end(&text[open..])?;
+    Some(&text[open + 1..close])
+}
+
+/// Parse the elements of a TOML array body. Strings may be basic (`"..."`) or
+/// literal (`'...'`), may contain commas and `#`, and may use the usual TOML
+/// escapes; bare tokens are accepted for compatibility with older configs.
+fn parse_array_items(body: &str) -> Vec<String> {
+    let chars: Vec<char> = body.chars().collect();
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < chars.len() {
+        match chars[i] {
+            ch if ch.is_whitespace() || ch == ',' => i += 1,
+            '#' => {
+                while i < chars.len() && chars[i] != '\n' {
+                    i += 1;
+                }
+            }
+            '"' | '\'' => {
+                if let Some((value, next)) = parse_quoted(&chars, i) {
+                    out.push(value);
+                    i = next;
+                } else {
+                    break;
+                }
+            }
+            _ => {
+                let start = i;
+                while i < chars.len() && chars[i] != ',' && chars[i] != '#' {
+                    i += 1;
+                }
+                let value: String = chars[start..i].iter().collect();
+                let value = value.trim();
+                if !value.is_empty() {
+                    out.push(value.to_string());
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Parse a TOML string starting at `start`; return its decoded value and the index
+/// just after the closing quote. An unterminated string yields `None`.
+fn parse_quoted(chars: &[char], start: usize) -> Option<(String, usize)> {
+    let quote = *chars.get(start)?;
+    if quote != '"' && quote != '\'' {
+        return None;
+    }
+    let mut value = String::new();
+    let mut i = start + 1;
+    while i < chars.len() {
+        let ch = chars[i];
+        if ch == quote {
+            return Some((value, i + 1));
+        }
+        if quote == '"' && ch == '\\' {
+            i += 1;
+            let escaped = *chars.get(i)?;
+            match escaped {
+                '"' => value.push('"'),
+                '\\' => value.push('\\'),
+                'b' => value.push('\u{0008}'),
+                'f' => value.push('\u{000c}'),
+                'n' => value.push('\n'),
+                'r' => value.push('\r'),
+                't' => value.push('\t'),
+                'u' | 'U' => {
+                    let width = if escaped == 'u' { 4 } else { 8 };
+                    let hex: String = chars.get(i + 1..i + 1 + width)?.iter().collect();
+                    let code = u32::from_str_radix(&hex, 16).ok()?;
+                    value.push(char::from_u32(code)?);
+                    i += width;
+                }
+                other => value.push(other),
+            }
+        } else {
+            value.push(ch);
+        }
+        i += 1;
+    }
+    None
+}
+
+/// Decode one TOML string value; leading whitespace is allowed, trailing text is
+/// ignored so `key = "value" # comment` works.
+pub(crate) fn parse_toml_string(text: &str) -> Option<String> {
+    let chars: Vec<char> = text.chars().collect();
+    let start = chars.iter().take_while(|ch| ch.is_whitespace()).count();
+    parse_quoted(&chars, start).map(|(value, _)| value)
 }
 
 /// Project root: the parent of an explicit manifest, or the first Cargo.toml found

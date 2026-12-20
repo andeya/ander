@@ -77,7 +77,7 @@ dist/
   linux/    ander_0.1.0_amd64.deb, manifest.json
   android/  ander-arm64-v8a.apk, manifest.json
   ios/      Ander.xcframework, Template, Ander-ios.zip, manifest.json
-  web/      index.html, ander.js, ander_bg.wasm, fonts, manifest.json
+  web/      index.html, ander.js, ander_bg.wasm, fonts/, manifest.json
 ```
 
 Artifacts written directly under `dist/` by older versions are not moved or deleted;

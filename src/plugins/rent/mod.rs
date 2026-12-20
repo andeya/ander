@@ -38,6 +38,7 @@ impl Default for State {
 }
 
 impl State {
+    #[must_use]
     pub fn load(prefs: &Prefs) -> Self {
         let mut st = State::default();
         if let Some(v) = prefs.get::<String>("rent.base") {

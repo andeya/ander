@@ -12,6 +12,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
 /// 这个平台有 Rune 能调起的系统分享面板（且接得住文件）。
+#[must_use]
 pub const fn share_sheet() -> bool {
     cfg!(any(target_os = "macos", target_os = "ios"))
 }
@@ -19,6 +20,7 @@ pub const fn share_sheet() -> bool {
 /// 整页 PNG 的剪贴板载荷：一个 `image/png` 位图。
 ///
 /// 图片按 PNG 存，粘贴时由接收方解码；超过剪贴板位图上限的截图返回 `None`。
+#[must_use]
 pub fn clipboard_offer(png: Vec<u8>) -> Option<rune::ClipboardOffer> {
     let image = rune::ClipboardImage::from_png(png)?;
     Some(rune::ClipboardOffer::new().image(&image))
@@ -27,11 +29,18 @@ pub fn clipboard_offer(png: Vec<u8>) -> Option<rune::ClipboardOffer> {
 /// 把 PNG 字节写进临时文件，返回它的路径。
 ///
 /// `label` 进文件名：分享出去后，接收方先看到的是这个文件名。
+///
+/// # Errors
+///
+/// 临时目录不可写，或 100 个候选文件名都被占用时返回错误。
 #[cfg(target_arch = "wasm32")]
 pub fn save(_label: &str, _png: &[u8]) -> Result<PathBuf, String> {
     Err("浏览器里没有临时目录，请用系统截图".to_owned())
 }
 
+/// # Errors
+///
+/// 临时目录不可写，或 100 个候选文件名都被占用时返回错误。
 #[cfg(not(target_arch = "wasm32"))]
 pub fn save(label: &str, png: &[u8]) -> Result<PathBuf, String> {
     let stamp = std::time::SystemTime::now()
@@ -42,7 +51,7 @@ pub fn save(label: &str, png: &[u8]) -> Result<PathBuf, String> {
         let path = std::env::temp_dir().join(file_name(label, stamp + offset));
         match write_private(&path, png) {
             Ok(()) => return Ok(path),
-            Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => {}
             Err(err) => return Err(format!("写不进 {}：{err}", path.display())),
         }
     }
@@ -54,7 +63,7 @@ pub fn sweep_old() {
     sweep_dir(
         &std::env::temp_dir(),
         SystemTime::now(),
-        Duration::from_secs(24 * 60 * 60),
+        Duration::from_hours(24),
     );
 }
 
@@ -90,30 +99,24 @@ fn sweep_dir(dir: &Path, now: SystemTime, max_age: Duration) {
 /// 截图里有房租和收入：文件只给当前用户读写，同机的其他账号不该看得到。
 #[cfg(not(target_arch = "wasm32"))]
 fn write_private(path: &std::path::Path, png: &[u8]) -> std::io::Result<()> {
+    use std::io::Write;
+
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
     #[cfg(unix)]
     {
-        use std::io::Write;
         use std::os::unix::fs::OpenOptionsExt;
-        let mut file = std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .mode(0o600)
-            .open(path)?;
-        if let Err(err) = file.write_all(png) {
-            drop(file);
-            let _ = std::fs::remove_file(path);
-            return Err(err);
-        }
-        Ok(())
+        options.mode(0o600);
     }
-    #[cfg(not(unix))]
-    {
-        if let Err(err) = std::fs::write(path, png) {
-            let _ = std::fs::remove_file(path);
-            return Err(err);
-        }
-        Ok(())
+    // `create_new` everywhere, not just Unix: in a shared temp directory an existing
+    // symlink must fail instead of redirecting the write to another file.
+    let mut file = options.open(path)?;
+    if let Err(err) = file.write_all(png) {
+        drop(file);
+        let _ = std::fs::remove_file(path);
+        return Err(err);
     }
+    Ok(())
 }
 
 /// 临时文件名：`Ander-<label>-<stamp>.png`；标签里的路径分隔符与冒号换成 `-`，
@@ -139,7 +142,7 @@ fn file_name(label: &str, stamp: u128) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{clipboard_offer, file_name, save, sweep_dir};
+    use super::{clipboard_offer, file_name, save, sweep_dir, write_private};
     use std::time::{Duration, SystemTime};
 
     #[test]
@@ -176,16 +179,33 @@ mod tests {
             .write(true)
             .open(&old)
             .unwrap()
-            .set_times(
-                std::fs::FileTimes::new().set_modified(now - Duration::from_secs(25 * 60 * 60)),
-            )
+            .set_times(std::fs::FileTimes::new().set_modified(now - Duration::from_hours(25)))
             .unwrap();
 
-        sweep_dir(&dir, now, Duration::from_secs(24 * 60 * 60));
+        sweep_dir(&dir, now, Duration::from_hours(24));
 
         assert!(!old.exists(), "一天前的分享文件要清掉");
         assert!(recent.exists(), "刚分享的文件还要留给系统服务");
         assert!(other.exists(), "不是本应用生成的文件不能动");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// 共享临时目录里如果有人先把目标名做成符号链接，`create_new` 必须失败，
+    /// 不能顺着链接改写别的文件。
+    #[cfg(unix)]
+    #[test]
+    fn a_preexisting_symlink_is_not_followed() {
+        let dir = std::env::temp_dir().join(format!("ander-symlink-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir(&dir).unwrap();
+        let target = dir.join("target.txt");
+        let link = dir.join("Ander-page-1.png");
+        std::fs::write(&target, b"keep").unwrap();
+        std::os::unix::fs::symlink(&target, &link).unwrap();
+
+        let err = write_private(&link, b"png").expect_err("symlink target must not be opened");
+        assert_eq!(err.kind(), std::io::ErrorKind::AlreadyExists);
+        assert_eq!(std::fs::read(&target).unwrap(), b"keep");
         let _ = std::fs::remove_dir_all(dir);
     }
 

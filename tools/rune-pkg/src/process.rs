@@ -87,10 +87,8 @@ pub(crate) fn in_path_at(paths: &std::ffi::OsStr, program: &str) -> bool {
 /// Resolve a program in one PATH entry. Windows tools usually live behind
 /// `PATHEXT` (`.exe`, `.cmd`, ...); a bare `dir.join(program)` misses all of them.
 pub(crate) fn find_in_dir(dir: &Path, program: &str) -> Option<PathBuf> {
-    #[allow(unused_mut)]
     let mut candidates = vec![dir.join(program)];
-    #[cfg(windows)]
-    if Path::new(program).extension().is_none() {
+    if cfg!(windows) && Path::new(program).extension().is_none() {
         for ext in ["exe", "cmd", "bat", "com"] {
             candidates.push(dir.join(format!("{program}.{ext}")));
         }
@@ -103,7 +101,7 @@ pub(crate) fn find_in_dir(dir: &Path, program: &str) -> Option<PathBuf> {
 pub(crate) fn run(program: &str, args: &[&str], cwd: &Path) -> Result<(), String> {
     run_env(
         program,
-        &args.iter().map(|s| s.to_string()).collect::<Vec<_>>(),
+        &args.iter().map(ToString::to_string).collect::<Vec<_>>(),
         cwd,
         &[],
     )
@@ -180,9 +178,7 @@ pub(crate) fn kotlin_env(root: &Path) -> Result<Vec<(&'static str, String)>, Str
 #[cfg(unix)]
 pub(crate) fn executable(path: &Path) -> bool {
     use std::os::unix::fs::PermissionsExt;
-    fs::metadata(path)
-        .map(|m| m.permissions().mode() & 0o111 != 0)
-        .unwrap_or(false)
+    fs::metadata(path).is_ok_and(|m| m.permissions().mode() & 0o111 != 0)
 }
 
 #[cfg(not(unix))]

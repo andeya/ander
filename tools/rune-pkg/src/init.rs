@@ -257,11 +257,27 @@ fn icon_svg() -> String {
     ICON_SVG.to_string()
 }
 
-fn render(template: &str, values: &[&str]) -> String {
-    let mut out = template.to_string();
-    for (index, value) in values.iter().enumerate() {
-        out = out.replace(&format!("{{{index}}}"), value);
+pub(crate) fn render(template: &str, values: &[&str]) -> String {
+    // One pass over the template: a replacement value containing `{1}` must not be
+    // expanded again by a later step.
+    let mut out = String::with_capacity(template.len());
+    let mut rest = template;
+    while let Some(open) = rest.find('{') {
+        out.push_str(&rest[..open]);
+        let after = &rest[open + 1..];
+        let digits = after.bytes().take_while(u8::is_ascii_digit).count();
+        let index = (digits > 0 && after[digits..].starts_with('}'))
+            .then(|| after[..digits].parse::<usize>().ok())
+            .flatten();
+        if let Some(value) = index.and_then(|i| values.get(i)) {
+            out.push_str(value);
+            rest = &after[digits + 1..];
+        } else {
+            out.push('{');
+            rest = after;
+        }
     }
+    out.push_str(rest);
     out
 }
 
@@ -309,7 +325,7 @@ pub(crate) fn first_bin_name(cargo: &str) -> Option<String> {
     for line in cargo.lines() {
         let trimmed = line.trim();
         if trimmed.starts_with('[') {
-            in_bin = trimmed == "[[bin]]";
+            in_bin = section_of(trimmed) == "bin";
             continue;
         }
         if in_bin
@@ -333,7 +349,7 @@ pub(crate) fn derived_id(package: &str) -> String {
     // must not leak into either store's identifier.
     let mut segment: String = package
         .chars()
-        .filter(|c| c.is_ascii_alphanumeric())
+        .filter(char::is_ascii_alphanumeric)
         .map(|c| c.to_ascii_lowercase())
         .collect();
     if segment.is_empty() {
@@ -444,12 +460,14 @@ fn icns(sizes: &[(u32, &str)]) -> Vec<u8> {
     let mut body = Vec::new();
     for (size, kind) in sizes {
         let data = default_icon(*size);
+        let len = u32::try_from(8 + data.len()).expect("an ICNS entry fits in u32");
         body.extend_from_slice(kind.as_bytes());
-        body.extend_from_slice(&((8 + data.len()) as u32).to_be_bytes());
+        body.extend_from_slice(&len.to_be_bytes());
         body.extend_from_slice(data);
     }
+    let total = u32::try_from(8 + body.len()).expect("an ICNS file fits in u32");
     let mut out = b"icns".to_vec();
-    out.extend_from_slice(&((8 + body.len()) as u32).to_be_bytes());
+    out.extend_from_slice(&total.to_be_bytes());
     out.extend_from_slice(&body);
     out
 }

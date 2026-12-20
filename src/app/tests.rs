@@ -74,8 +74,9 @@ fn rect(node: &Value) -> Option<(f32, f32, f32, f32)> {
 /// 系统自带的菜单文案跟着界面走中文，不能一半中文一半英文。
 #[test]
 fn system_labels_speak_chinese() {
-    localize_labels();
     use rune::labels::label;
+
+    localize_labels();
     assert_eq!(label(rune::Label::Cut), "剪切");
     assert_eq!(label(rune::Label::Copy), "复制");
     assert_eq!(label(rune::Label::Close), "关闭");
@@ -555,7 +556,7 @@ fn share_failure_shows_a_toast() {
             height: 0.0,
             env: Env::new(true, 1.0),
             safe: [0.0; 4],
-        })
+        });
     });
     let mut rt = Runtime::new(
         init_with(Prefs::memory()),
@@ -595,7 +596,7 @@ fn sharing_keeps_the_file_the_chosen_service_still_needs() {
     rt.frame(0.0);
 
     let shared = path.clone();
-    rt.update(|s, tx| finish_share(shared, Ok(None), s, tx));
+    rt.update(|s, tx| finish_share(&shared, Ok(None), s, tx));
     rt.frame(0.0);
     assert!(!path.exists(), "取消分享后临时文件也要删");
     assert!(!a11y_says(&rt, "分享失败"), "取消不是失败");
@@ -603,7 +604,7 @@ fn sharing_keeps_the_file_the_chosen_service_still_needs() {
     // 选中服务不等于已经读走文件：这里删掉，微信/隔空投送随后就会失败。
     std::fs::write(&path, &png).unwrap();
     let shared = path.clone();
-    rt.update(|s, tx| finish_share(shared, Ok(Some("AirDrop".into())), s, tx));
+    rt.update(|s, tx| finish_share(&shared, Ok(Some("AirDrop".into())), s, tx));
     rt.frame(0.0);
     rt.frame(0.0);
     assert!(path.exists(), "选中服务后文件必须留给它读");
@@ -614,7 +615,7 @@ fn sharing_keeps_the_file_the_chosen_service_still_needs() {
     // 失败时转存剪贴板：文案只能承诺“已复制”，不能承诺发送成功。
     std::fs::write(&path, png).unwrap();
     let shared = path.clone();
-    rt.update(|s, tx| finish_share(shared, Err(rune::ShareError::Busy), s, tx));
+    rt.update(|s, tx| finish_share(&shared, Err(rune::ShareError::Busy), s, tx));
     rt.frame(0.0);
     rt.frame(0.0);
     assert!(!path.exists(), "出错也要删临时文件");

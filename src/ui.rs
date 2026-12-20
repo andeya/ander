@@ -14,17 +14,20 @@ pub const GAP_GRID: f32 = 16.0;
 pub const CARD_PAD: f32 = 18.0;
 
 /// 展示型标题字重更重、字距略紧，接近原生应用的页面标题。
+#[must_use]
 pub fn display(k: &Kit, points: f32) -> TextStyle {
     let size = k.text_size(points);
     TextStyle::new(size, 620.0).lh(size * 1.22).tracking(-0.01)
 }
 
 /// 等宽数字，避免金额变化时左右抖动。
+#[must_use]
 pub fn numeric(style: TextStyle) -> TextStyle {
     style.features("'tnum' 1")
 }
 
 /// `1234.5` → `1,234.50`。始终两位小数，负数带 `-`。
+#[must_use]
 pub fn decimal(v: f64) -> String {
     if !v.is_finite() {
         return "0.00".to_owned();
@@ -53,6 +56,7 @@ pub fn decimal(v: f64) -> String {
 }
 
 /// `1234.5` → `¥1,234.50`，`-42.4` → `-¥42.40`（负号在货币符号前）。
+#[must_use]
 pub fn money(v: f64) -> String {
     let amount = decimal(v);
     match amount.strip_prefix('-') {
@@ -62,6 +66,7 @@ pub fn money(v: f64) -> String {
 }
 
 /// 图标徽标本：强调色低透明度底 + 强调色图标。
+#[must_use]
 pub fn icon_badge(k: &Kit, icon: &'static Icon, size: f32) -> El {
     el().size(size, size)
         .radius(k.radius.md * size / 36.0)
@@ -71,6 +76,7 @@ pub fn icon_badge(k: &Kit, icon: &'static Icon, size: f32) -> El {
 }
 
 /// 页面大标题：图标、标题、一句话说明。所有页面共用同一套尺寸与间距。
+#[must_use]
 pub fn page_header(k: &Kit, icon: &'static Icon, title: &str, subtitle: &str) -> El {
     row()
         .w_full()
@@ -88,6 +94,7 @@ pub fn page_header(k: &Kit, icon: &'static Icon, title: &str, subtitle: &str) ->
 }
 
 /// 移动端页面说明：页面名已经在顶栏里，内容区不再重复标题，只留一句话说明。
+#[must_use]
 pub fn page_caption(k: &Kit, subtitle: &str) -> El {
     text(subtitle)
         .font(k.ty.ui)
@@ -97,6 +104,7 @@ pub fn page_caption(k: &Kit, subtitle: &str) -> El {
 }
 
 /// 内容卡片：一层底色 + 弱边框，内容纵向堆叠。
+#[must_use]
 pub fn card(k: &Kit) -> El {
     col()
         .w_full()
@@ -108,6 +116,7 @@ pub fn card(k: &Kit) -> El {
 }
 
 /// 小节标签，例如「分摊结果」。
+#[must_use]
 pub fn label(k: &Kit, s: &str) -> El {
     let style = TextStyle {
         tracking: 0.02,
@@ -117,11 +126,13 @@ pub fn label(k: &Kit, s: &str) -> El {
 }
 
 /// 1 pt 分隔线。
+#[must_use]
 pub fn divider(k: &Kit) -> El {
     el().w_full().h(1.0).fill(k.c.border_weak)
 }
 
 /// 「标签 — 数值」一行，用于明细列表。
+#[must_use]
 pub fn fact(k: &Kit, name: &str, value: String, strong: bool) -> El {
     let style = numeric(if strong { k.ty.ui_medium } else { k.ty.ui });
     row()
@@ -138,6 +149,7 @@ pub fn fact(k: &Kit, name: &str, value: String, strong: bool) -> El {
 }
 
 /// 竖向可滚动页面容器：占满剩余高度，内边距由调用方给。
+#[must_use]
 pub fn page_scroll(inner: El) -> El {
     col()
         .key("page-scroll")
@@ -151,6 +163,7 @@ pub fn page_scroll(inner: El) -> El {
 }
 
 /// 空状态提示：图标 + 标题 + 一句解释，占住内容区高度，不留一块悬空的文字。
+#[must_use]
 pub fn empty(k: &Kit, icon: &'static Icon, title: &str, body: &str) -> El {
     col()
         .w_full()
@@ -184,7 +197,7 @@ mod tests {
         assert_eq!(decimal(1.5), "1.50");
         assert_eq!(decimal(999.999), "1,000.00");
         assert_eq!(decimal(1234.5), "1,234.50");
-        assert_eq!(decimal(1234567.891), "1,234,567.89");
+        assert_eq!(decimal(1_234_567.891), "1,234,567.89");
         assert_eq!(decimal(-42.4), "-42.40");
         assert_eq!(decimal(-0.001), "0.00", "舍入到零后不该保留负号");
         assert_eq!(decimal(f64::NAN), "0.00");
