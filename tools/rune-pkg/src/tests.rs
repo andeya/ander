@@ -1115,6 +1115,8 @@ fn default_icons_are_embedded_and_valid() {
             size,
             "{size}px height"
         );
+        assert_eq!(image[24], 8, "{size}px bit depth");
+        assert_eq!(image[25], 6, "{size}px RGBA color type");
         assert!(image.windows(4).any(|w| w == b"IEND"), "{size}px trailer");
     }
 
