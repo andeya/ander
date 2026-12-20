@@ -75,7 +75,8 @@ source.
 comments, and values are preserved. `init` only adds the missing
 `-C target-feature=+crt-static` pair and missing alias keys; an existing alias always
 wins, and `--force` does not rewrite this file. A `rustflags` string is rejected rather
-than guessed at, because splitting it safely is impossible. The generated aliases omit
+than guessed at, because splitting it safely is impossible; a `rustflags` array that
+contains a comment is likewise rejected rather than reflowed. The generated aliases omit
 `pkg-init` (init is one-time; use `cargo pkg init` or `cargo rune-pkg init`) and the
 app-specific `snap`/`layout`/`scenes` shortcuts.
 

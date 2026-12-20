@@ -14,9 +14,9 @@ pub(crate) fn size(root: &Path) -> Result<(), String> {
         );
     } else {
         println!("[profile.release] {}", keys.join(" "));
-        if !keys.iter().any(|k| k.starts_with("strip")) {
-            println!("! no strip: release keeps the symbol table (stripping commonly saves 30%+)");
-        }
+    }
+    if !keys.iter().any(|k| k.starts_with("strip")) {
+        println!("! no strip: release keeps the symbol table (stripping commonly saves 30%+)");
     }
     let out = root.join(&cfg.out_dir);
     if !out.is_dir() {
@@ -44,7 +44,7 @@ pub(crate) fn release_profile_keys(cargo: &str) -> Vec<String> {
     for line in cargo.lines() {
         let trimmed = line.trim();
         if trimmed.starts_with('[') {
-            inside = trimmed == "[profile.release]";
+            inside = section_of(trimmed) == "profile.release";
             continue;
         }
         if !inside || trimmed.is_empty() || trimmed.starts_with('#') {

@@ -171,19 +171,19 @@ fn merge_target(lines: &mut Vec<String>) -> Result<(), String> {
 }
 
 fn append_target(lines: &mut Vec<String>) {
-    separate(lines);
+    ensure_blank_line(lines);
     lines.push("# Windows static CRT: a clean Windows 11 has no VCRUNTIME140.dll. Without".into());
     lines.push("# +crt-static the installer must carry the runtime, or double-clicking".into());
     lines.push("# fails with 0xC0000135.".into());
     lines.push(format!("[{TARGET}]"));
     lines.push(format!("rustflags = [{TARGET_FLAGS}]"));
-    end_newline(lines);
+    ensure_blank_line(lines);
 }
 
 fn merge_aliases(lines: &mut Vec<String>, pkg: &str) {
     let entries = alias_entries(pkg);
     let Some((header, end)) = section_range(lines, "alias") else {
-        separate(lines);
+        ensure_blank_line(lines);
         lines.push("[alias]".into());
         lines.push(
             "# Optional shortcuts; `cargo rune-pkg <command>` works after installation.".into(),
@@ -191,7 +191,7 @@ fn merge_aliases(lines: &mut Vec<String>, pkg: &str) {
         for (name, value) in entries {
             lines.push(alias_line(name, &value));
         }
-        end_newline(lines);
+        ensure_blank_line(lines);
         return;
     };
 
@@ -235,12 +235,17 @@ fn section_range(lines: &[String], wanted: &str) -> Option<(usize, usize)> {
 /// `rustflags`, so a line such as `[` inside one is not a new table.
 fn section_headers(lines: &[String]) -> Vec<(String, usize)> {
     let mut headers = Vec::new();
-    let mut in_array = false;
+    // Keep the whole array text: `array_bounds` already ignores `]` inside
+    // comments and quoted strings, so a flag value cannot be mistaken for a
+    // table header.
+    let mut in_array: Option<String> = None;
     for (line, text) in lines.iter().enumerate() {
         let trimmed = text.trim();
-        if in_array {
-            if trimmed.contains(']') {
-                in_array = false;
+        if let Some(mut raw) = in_array.take() {
+            raw.push('\n');
+            raw.push_str(trimmed);
+            if array_bounds(&raw).is_err() {
+                in_array = Some(raw);
             }
             continue;
         }
@@ -250,9 +255,11 @@ fn section_headers(lines: &[String]) -> Vec<(String, usize)> {
         }
         if let Some((_, value)) = trimmed.split_once('=')
             && value.trim_start().starts_with('[')
-            && !value.contains(']')
         {
-            in_array = true;
+            let raw = value.trim_start().to_string();
+            if array_bounds(&raw).is_err() {
+                in_array = Some(raw);
+            }
         }
     }
     headers
@@ -386,6 +393,31 @@ fn array_values(raw: &str) -> Result<Vec<String>, String> {
     Ok(values)
 }
 
+/// `#` starts a comment only outside a quoted value; a flag may legitimately
+/// contain one (for example a linker `--defsym` value).
+fn has_comment(raw: &str) -> bool {
+    let mut quote = None;
+    let mut escaped = false;
+    for ch in raw.chars() {
+        if let Some(active) = quote {
+            if escaped {
+                escaped = false;
+            } else if ch == '\\' && active == '"' {
+                escaped = true;
+            } else if ch == active {
+                quote = None;
+            }
+        } else {
+            match ch {
+                '"' | '\'' => quote = Some(ch),
+                '#' => return true,
+                _ => {}
+            }
+        }
+    }
+    false
+}
+
 fn has_crt_static(values: &[String]) -> bool {
     values.iter().enumerate().any(|(index, value)| {
         (value.contains("target-feature") && value.contains("+crt-static"))
@@ -400,7 +432,7 @@ fn has_crt_static(values: &[String]) -> bool {
 fn add_flags(raw: &str) -> Result<String, String> {
     let (_, close) = array_bounds(raw)?;
     let body = &raw[..close];
-    if body.contains('#') {
+    if has_comment(body) {
         return Err(
             "cannot add the static CRT flag to a rustflags array containing comments".into(),
         );
@@ -463,13 +495,8 @@ fn before_trailing_blanks(lines: &[String], start: usize, end: usize) -> usize {
     at
 }
 
-fn separate(lines: &mut Vec<String>) {
-    if lines.last().is_some_and(|line| !line.trim().is_empty()) {
-        lines.push(String::new());
-    }
-}
-
-fn end_newline(lines: &mut Vec<String>) {
+/// Keep one blank line between the new table and whatever follows it.
+fn ensure_blank_line(lines: &mut Vec<String>) {
     if lines.last().is_some_and(|line| !line.trim().is_empty()) {
         lines.push(String::new());
     }

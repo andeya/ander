@@ -206,14 +206,17 @@ pub(crate) fn embedded_manifest(bytes: &[u8]) -> Option<&[u8]> {
     bytes.get(offset..offset.checked_add(size)?)
 }
 
+fn read_le<const N: usize>(bytes: &[u8], at: usize) -> Option<[u8; N]> {
+    let end = at.checked_add(N)?;
+    bytes.get(at..end)?.try_into().ok()
+}
+
 fn read_u16(bytes: &[u8], at: usize) -> Option<u16> {
-    let end = at.checked_add(2)?;
-    Some(u16::from_le_bytes(bytes.get(at..end)?.try_into().ok()?))
+    Some(u16::from_le_bytes(read_le(bytes, at)?))
 }
 
 fn read_u32(bytes: &[u8], at: usize) -> Option<u32> {
-    let end = at.checked_add(4)?;
-    Some(u32::from_le_bytes(bytes.get(at..end)?.try_into().ok()?))
+    Some(u32::from_le_bytes(read_le(bytes, at)?))
 }
 
 /// The two things needed to validate the manifest in a PE: the section table and the resource

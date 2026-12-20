@@ -812,6 +812,11 @@ fn size_report_reads_profile_and_artifacts() {
         release_profile_keys("strip = \"none\"\n[profile.release]\nlto = true\n"),
         ["lto=true"]
     );
+    // A trailing comment on the header must not hide the section.
+    assert_eq!(
+        release_profile_keys("[profile.release] # optimized\nstrip = \"symbols\"\n"),
+        ["strip=\"symbols\""]
+    );
     assert_eq!(human_size(512), "512 B");
     assert_eq!(human_size(2048), "2 KB");
     assert_eq!(human_size(3 * 1024 * 1024), "3.0 MB");
@@ -1176,6 +1181,8 @@ custom = "echo hi"
 rustflags = [
     "-C",
     "target-feature=+sse2",
+    "link-arg=-Wl,--defsym=[foo]]",
+    "link-arg=-Wl,--defsym=hash#value",
 ]
 
 [net]
@@ -1191,6 +1198,8 @@ offline = true
         "pkg = \"my-pkg\"",
         "custom = \"echo hi\"",
         "\"target-feature=+sse2\"",
+        "link-arg=-Wl,--defsym=[foo]]",
+        "link-arg=-Wl,--defsym=hash#value",
         "target-feature=+crt-static",
         "# keep this comment",
         "offline = true",
@@ -1233,17 +1242,33 @@ fn init_dry_run_leaves_existing_cargo_config_untouched() {
     let _ = fs::remove_dir_all(&root);
 }
 
-#[test]
-fn init_refuses_to_rewrite_a_string_rustflags_value() {
-    let root = rune_project("init-cargo-config-string");
+fn assert_init_refuses_config(name: &str, original: &str, expected: &str) {
+    let root = rune_project(name);
     fs::create_dir_all(root.join(".cargo")).unwrap();
     let path = root.join(".cargo/config.toml");
-    let original = "[target.x86_64-pc-windows-msvc]\nrustflags = \"-C target-feature=+sse2\"\n";
     fs::write(&path, original).unwrap();
     let err = init_report(&root, &[]).unwrap_err();
-    assert!(err.contains("must be an array of strings"), "{err}");
+    assert!(err.contains(expected), "{err}");
     assert_eq!(fs::read_to_string(&path).unwrap(), original);
     let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn init_refuses_to_rewrite_a_string_rustflags_value() {
+    assert_init_refuses_config(
+        "init-cargo-config-string",
+        "[target.x86_64-pc-windows-msvc]\nrustflags = \"-C target-feature=+sse2\"\n",
+        "must be an array of strings",
+    );
+}
+
+#[test]
+fn init_refuses_a_commented_rustflags_array_instead_of_reflowing_it() {
+    assert_init_refuses_config(
+        "init-cargo-config-comments",
+        "[target.x86_64-pc-windows-msvc]\nrustflags = [\n    \"-C\", # keep\n]\n",
+        "containing comments",
+    );
 }
 
 fn collect_files(dir: &Path, base: &Path, out: &mut Vec<String>) {
