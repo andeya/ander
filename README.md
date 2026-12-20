@@ -136,7 +136,7 @@ cargo pkg ios     [-o DIR]
 |---|---|---|---|
 | macOS | `cargo pkg-mac` | `Ander.app`、`ander-macos-<arch>.dmg` | macOS |
 | Windows | `cargo pkg-win` | `ander-windows-<arch>.zip`、`-setup.exe` | Windows，或任意主机（自动 cargo-xwin） |
-| Linux | `cargo pkg-linux` | `ander-<arch>.deb` | Linux 主机 |
+| Linux | `cargo pkg-linux` | `ander_<version>_amd64.deb`（或 `arm64`） | Linux 主机 |
 | Android | `cargo pkg-android` | `ander-<abi>.apk` | SDK/NDK/JDK，任意主机 |
 | iOS | `cargo pkg-ios` | `ios/Ander.xcframework`（或 `lib/`）、`Ander-ios.zip` | macOS + Xcode |
 | Web | `cargo pkg-wasm` | `web/index.html`、`web/ander.js`、`web/ander_bg.wasm`、`web/*.ttf` | 任意主机 + rustup 的 wasm32 目标 + 同版本的 wasm-bindgen-cli |
@@ -295,11 +295,14 @@ Xcode 里新建 iOS App，链接上面的静态库与系统框架 `UIKit`、`Qua
 ### Linux
 
 ```sh
-cargo pkg-linux                     # → dist/*.deb（默认只出 deb，不依赖 appimagetool）
+cargo pkg-linux                     # → dist/ander_0.1.0_amd64.deb（默认只出 deb）
 cargo pkg linux --format appimage   # AppImage（需要 appimagetool 在 PATH）
+cargo pkg-linux --dry-run           # 任何主机都能看到计划与预计产物路径
 ```
 
-只能在 Linux 主机上运行：Rune 没有 Linux 交叉目标。`--dry-run` 在 macOS 上也能看到计划。
+产物目录取 `rune.toml` 的 `[bundle] out_dir = "dist"`，`-o/--out-dir` 可单次覆盖；
+deb 名是 `<包名>_<版本>_<deb 架构>.deb`（x86_64 → `amd64`，aarch64 → `arm64`）。
+只能在 Linux 主机上运行：Rune 没有 Linux 交叉目标。
 
 ### Web（wasm32）
 
