@@ -591,6 +591,15 @@ fn table_key_handles_tables_and_escaped_values() {
 }
 
 #[test]
+fn table_array_ignores_keys_inside_another_multiline_array() {
+    let text = "[rune-pkg.verify]\nother = [\nscenes = [\"wrong\"]\n]\nscenes = [\"right\"]\n";
+    assert_eq!(
+        table_array(text, "rune-pkg.verify", "scenes"),
+        Some(vec!["right".to_string()])
+    );
+}
+
+#[test]
 fn table_array_keeps_commas_and_hashes_inside_strings() {
     let text = "[rune-pkg.verify]\nscenes = [\"a,b\", 'c#d', \"e\\u0041\",] # tail\n";
     assert_eq!(
@@ -652,6 +661,11 @@ fn project_paths_come_from_rune_pkg_table_with_sane_defaults() {
 
 #[test]
 fn table_array_handles_spaces_quotes_and_missing_keys() {
+    let bare = "[rune-pkg.verify]\nscenes = [one]\n";
+    assert_eq!(
+        table_array(bare, "rune-pkg.verify", "scenes"),
+        Some(vec!["one".to_string()])
+    );
     let text = "[rune-pkg.verify]\nscenes = [ \"a\", 'b' , \"c\" ]\nempty = []\n";
     assert_eq!(
         table_array(text, "rune-pkg.verify", "scenes"),
@@ -1210,6 +1224,7 @@ rustflags = [
     "target-feature=+sse2",
     "link-arg=-Wl,--defsym=[foo]]",
     "link-arg=-Wl,--defsym=hash#value",
+    "link-arg=-Wl,--defsym=\"quoted\"",
 ]
 
 [net]
@@ -1227,6 +1242,7 @@ offline = true
         "\"target-feature=+sse2\"",
         "link-arg=-Wl,--defsym=[foo]]",
         "link-arg=-Wl,--defsym=hash#value",
+        "link-arg=-Wl,--defsym=\\\"quoted\\\"",
         "target-feature=+crt-static",
         "# keep this comment",
         "offline = true",
