@@ -94,7 +94,7 @@ fn confirm(root: &Path) -> Option<bool> {
     let buttons = [(BTN_INSTALL, "安装"), (BTN_CANCEL, "取消")];
     let config = TASKDIALOGCONFIG {
         flags: TDF::VERIFICATION_FLAG_CHECKED | TDF::ALLOW_DIALOG_CANCELLATION,
-        window_title: Some("安装 Ander"),
+        window_title: Some("Ander 安装程序"),
         main_instruction: Some(&instruction),
         content: Some(&content),
         buttons: &buttons,
@@ -138,7 +138,7 @@ fn install(exe: &Path, root: &Path, create_shortcut: bool) -> Result<(), String>
     let finished = Arc::clone(&done);
     let _ = TaskDialogIndirect(&TASKDIALOGCONFIG {
         flags: TDF::SHOW_MARQUEE_PROGRESS_BAR | TDF::CALLBACK_TIMER,
-        window_title: Some("安装 Ander"),
+        window_title: Some("Ander 安装程序"),
         main_instruction: Some(instruction),
         content: Some(&content),
         common_buttons: TDCBF::CANCEL,
@@ -204,7 +204,7 @@ fn finish(root: &Path, spec: &ProductSpec, create_shortcut: bool) -> i32 {
     );
     let buttons = [(BTN_LAUNCH, "启动 Ander"), (BTN_FINISH, "完成")];
     let config = TASKDIALOGCONFIG {
-        window_title: Some("安装完成"),
+        window_title: Some("Ander 安装程序"),
         main_instruction: Some(instruction),
         content: Some(&content),
         buttons: &buttons,
@@ -232,11 +232,11 @@ fn finish(root: &Path, spec: &ProductSpec, create_shortcut: bool) -> i32 {
 fn dialog_error(title: &str, message: &str) {
     let _ = TaskDialogIndirect(&TASKDIALOGCONFIG {
         flags: TDF::ALLOW_DIALOG_CANCELLATION,
-        window_title: Some(title),
+        window_title: Some("Ander 安装程序"),
         main_instruction: Some(title),
         content: Some(message),
         common_buttons: TDCBF::OK,
-        main_icon: winsafe::IconIdTd::Td(co::TD_ICON::WARNING),
+        main_icon: winsafe::IconIdTd::Td(co::TD_ICON::ERROR),
         ..Default::default()
     });
 }
