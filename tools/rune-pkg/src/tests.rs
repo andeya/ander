@@ -716,6 +716,20 @@ fn size_report_reads_profile_and_artifacts() {
     let _ = fs::remove_dir_all(&dir);
 }
 
+#[test]
+#[cfg(unix)]
+fn executable_rejects_missing_and_non_executable_paths() {
+    let root = test_project("executable");
+    let file = root.join("plain");
+    fs::write(&file, "").unwrap();
+    assert!(!executable(&file));
+    assert!(!executable(&root.join("missing")));
+    use std::os::unix::fs::PermissionsExt;
+    fs::set_permissions(&file, fs::Permissions::from_mode(0o755)).unwrap();
+    assert!(executable(&file));
+    let _ = fs::remove_dir_all(&root);
+}
+
 fn test_project(tag: &str) -> PathBuf {
     let root = std::env::temp_dir().join(format!("ander-rune-pkg-{tag}-{}", std::process::id()));
     let _ = fs::remove_dir_all(&root);
@@ -739,6 +753,7 @@ fn rune_pkg_schema_rejects_unknown_and_legacy_keys() {
     assert!(legacy.contains("[rune-pkg.ios]"), "{legacy}");
     let unknown = validate_rune_pkg("[rune-pkg.ios]\ntemplat = \"x\"\n").unwrap_err();
     assert!(unknown.contains("templat"), "{unknown}");
+    assert!(unknown.contains(":2:"), "错误要带真实行号：{unknown}");
     assert!(validate_rune_pkg("[rune-pkg.nope]\nx = 1\n").is_err());
     assert!(validate_rune_pkg("[rune-pkg]\nall = [\"mac\", \"web\"]\n").is_ok());
     assert!(validate_rune_pkg("[rune-pkg]\nall = [\"window\"]\n").is_err());
@@ -830,4 +845,183 @@ fn root_manifest_aggregates_successful_platforms() {
     assert!(json.contains("\"profile\": \"debug\""), "{json}");
     assert!(json.contains("\"path\": \"web\""), "{json}");
     let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn init_scaffolds_a_rune_app_and_keeps_existing_files() {
+    let root = rune_project("init-scaffold");
+    init(&root, &[]).unwrap();
+
+    let cfg = load_config(&root).expect("生成的配置可读");
+    assert_eq!(cfg.bin, "demo-app");
+    assert_eq!(cfg.name, "Demo App");
+    assert_eq!(cfg.lib, "demo_core");
+    assert_eq!(cfg.version, "1.2.3");
+    assert_eq!(cfg.icons.source, "assets/icon-1024.png");
+
+    let toml = fs::read_to_string(root.join("rune.toml")).unwrap();
+    assert!(toml.contains("id = \"dev.demo_app.app\""), "{toml}");
+    assert!(toml.contains("[rune-pkg.icons]"), "{toml}");
+
+    for path in [
+        "assets/icon-1024.png",
+        "assets/icon-256.png",
+        "assets/icon.svg",
+        "packaging/macos/AppIcon.icns",
+        "packaging/windows/demo-app.ico",
+        "packaging/windows/demo-app.manifest",
+        "packaging/windows/demo-app.rc",
+        "packaging/android/AndroidManifest.xml",
+        "packaging/android/res/mipmap-xxxhdpi/ic_launcher.png",
+        "packaging/ios/Info.plist",
+        "packaging/ios/AnderView.swift",
+        "packaging/ios/AppIcon.appiconset/icon-1024.png",
+        "packaging/web/index.html",
+    ] {
+        assert!(root.join(path).is_file(), "缺少 {path}");
+    }
+    let png = fs::read(root.join("assets/icon-1024.png")).unwrap();
+    assert_eq!(&png[..8], b"\x89PNG\r\n\x1a\n");
+    let icns = fs::read(root.join("packaging/macos/AppIcon.icns")).unwrap();
+    assert_eq!(&icns[..4], b"icns");
+    let android = fs::read_to_string(root.join("packaging/android/AndroidManifest.xml")).unwrap();
+    assert!(
+        android.contains("package=\"dev.demo_app.app\""),
+        "{android}"
+    );
+    assert!(
+        android.contains("android:versionCode=\"10203\""),
+        "{android}"
+    );
+    assert!(android.contains("android:label=\"Demo App\""), "{android}");
+    assert!(android.contains("android:value=\"demo_core\""), "{android}");
+    assert!(
+        android.contains("dev.demo_app.app.rune.clipboard"),
+        "{android}"
+    );
+    let plist = fs::read_to_string(root.join("packaging/ios/Info.plist")).unwrap();
+    assert!(
+        plist.contains("<string>dev.demo_app.app</string>"),
+        "{plist}"
+    );
+    assert!(plist.contains("<string>10203</string>"), "{plist}");
+    assert!(plist.contains("<string>16.0</string>"), "{plist}");
+    assert_eq!(
+        u32::from_be_bytes(icns[4..8].try_into().unwrap()) as usize,
+        icns.len()
+    );
+    // 已有的用户文件是资产：不加 --force 不覆盖，只补缺失项。
+    fs::write(root.join("assets/icon.svg"), "custom").unwrap();
+    init(&root, &[]).unwrap();
+    assert_eq!(
+        fs::read_to_string(root.join("assets/icon.svg")).unwrap(),
+        "custom"
+    );
+
+    init(&root, &["--force".into()]).unwrap();
+    assert!(
+        fs::read_to_string(root.join("assets/icon.svg"))
+            .unwrap()
+            .contains("<svg")
+    );
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn init_reuses_existing_config_metadata_for_missing_templates() {
+    let root = rune_project("init-meta");
+    init(&root, &[]).unwrap();
+    let toml = fs::read_to_string(root.join("rune.toml")).unwrap();
+    fs::write(
+        root.join("rune.toml"),
+        toml.replace("name = \"Demo App\"", "name = \"Custom App\""),
+    )
+    .unwrap();
+    fs::remove_file(root.join("packaging/web/index.html")).unwrap();
+    init(&root, &[]).unwrap();
+    let web = fs::read_to_string(root.join("packaging/web/index.html")).unwrap();
+    assert!(web.contains("Custom App"), "{web}");
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn init_dry_run_writes_nothing_and_rejects_non_rune_crates() {
+    let root = rune_project("init-dry");
+    init(&root, &["--dry-run".into()]).unwrap();
+    assert!(!root.join("rune.toml").exists());
+    assert!(!root.join("packaging").exists());
+
+    let plain = test_project("init-plain");
+    let err = init(&plain, &[]).unwrap_err();
+    assert!(err.contains("Rune"), "{err}");
+    assert!(init(&plain, &["--nope".into()]).is_err());
+    let _ = fs::remove_dir_all(&root);
+    let _ = fs::remove_dir_all(&plain);
+}
+
+#[test]
+fn default_icons_are_valid_png_icns_and_ico() {
+    assert_eq!(crc32(b"123456789"), 0xcbf43926);
+    assert_eq!(adler32(b"Wikipedia"), 0x11e6_0398);
+    assert!(in_circle(50, 50, 100));
+    assert!(in_circle(50, 79, 100));
+    assert!(!in_circle(50, 81, 100));
+    assert!(in_circle(0, 0, 100));
+    assert!(!in_circle(20, 20, 100));
+    let scan = png_scanlines(8);
+    assert_eq!(
+        scan,
+        vec![
+            0, 0xff, 0, 0x81, 0, 0x89, 0, 0x9d, 0, 0xbf, 0, 0x9d, 0, 0x89, 0, 0xff
+        ]
+    );
+
+    let image = png(16);
+    assert_eq!(&image[..8], b"\x89PNG\r\n\x1a\n");
+    assert_eq!(&image[12..16], b"IHDR");
+    assert_eq!(&image[16..24], &[0, 0, 0, 16, 0, 0, 0, 16]);
+    assert_eq!(&image[24..29], &[1, 3, 0, 0, 0]);
+    assert!(image.windows(4).any(|w| w == b"IEND"));
+    let zlib = zlib_store(b"hello");
+    assert_eq!(&zlib[..2], &[0x78, 0x01]);
+    assert_eq!(&zlib[2..7], &[1, 5, 0, 0xfa, 0xff]);
+    assert_eq!(
+        u32::from_be_bytes(zlib[zlib.len() - 4..].try_into().unwrap()),
+        adler32(b"hello")
+    );
+    let long = zlib_store(&vec![7u8; 70_000]);
+    assert_eq!(long[2], 0, "第一个块不是最终块");
+    let second = 2 + 5 + 65_535;
+    assert_eq!(long[second], 1, "最后一个块必须是最终块");
+    assert_eq!(
+        u32::from_be_bytes(long[long.len() - 4..].try_into().unwrap()),
+        adler32(&vec![7u8; 70_000])
+    );
+    assert_eq!(png(13).len(), 125);
+
+    assert!(is_rune_app(
+        "dependencies = 1\n[dependencies]\nrune = { workspace = true }\n"
+    ));
+    assert!(!is_rune_app("[package]\nname = \"x\"\n"));
+    assert_eq!(display_name("demo_app"), "Demo App");
+    assert_eq!(display_name(""), "");
+    assert_eq!(derived_id("My App"), "dev.my_app.app");
+    assert_eq!(slug("a/b c"), "a_b_c");
+    assert_eq!(swift_ident("9-lives"), "_9_lives");
+    assert_eq!(toml_escape("a\"b\\c"), "a\\\"b\\\\c");
+    assert_eq!(xml_escape("a&<>\""), "a&amp;&lt;&gt;&quot;");
+    assert_eq!(json_escape("a\"b\n"), "a\\\"b\\n");
+}
+
+fn rune_project(tag: &str) -> PathBuf {
+    let root = test_project(tag);
+    fs::write(
+        root.join("Cargo.toml"),
+        "[package]\nname = \"demo_app\"\nversion = \"1.2.3\"\n\n\
+         [lib]\nname = \"demo_core\"\n\n\
+         [[bin]]\nname = \"demo-app\"\n\n\
+         [dependencies]\nrune = { path = \"../rune\" }\n",
+    )
+    .unwrap();
+    root
 }

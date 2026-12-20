@@ -10,10 +10,14 @@
 cargo install --path tools/rune-pkg     # 之后任意项目直接 cargo rune-pkg ...
 cargo pkg                               # 本仓库别名：cargo run --manifest-path tools/rune-pkg/Cargo.toml --
 cargo pkg mac --dmg
+cargo pkg init              # 新应用：生成 rune.toml + packaging/ + 默认图标
 ```
 
 `cargo rune-pkg` 由 Cargo 在 PATH 中查找 `cargo-rune-pkg` 并传入 `rune-pkg` 参数，
 工具会剥掉它；仓库里的 `cargo pkg*` 别名只是开发期快捷方式，不参与安装后的调用。
+
+`cargo rune-pkg init` 是脚手架，不是打包步骤：在 Rune 应用 crate 根生成最小
+`rune.toml`、`packaging/` 和一套可替换的默认图标；已有文件默认不覆盖，`--force` 才重写。
 
 ## 本仓库配置
 

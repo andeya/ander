@@ -32,6 +32,26 @@ Cargo 的子命令规则：`cargo rune-pkg ...` 会执行 PATH 里的 `cargo-run
 
 没有 pin 的项目只走 1/2/3，不会安装。
 
+## 初始化项目
+
+在 Rune 应用 crate 根（`Cargo.toml` 的 `[dependencies]` 含 `rune` 或 `rune-kit`）运行：
+
+```sh
+cargo rune-pkg init
+cargo rune-pkg init --dry-run     # 只列出将写入的文件
+cargo rune-pkg init --force       # 覆盖已有模板（会丢用户修改）
+```
+
+`init` 从 `Cargo.toml` 取 `package.name/version`、`[lib] name`、`[[bin]] name`，生成：
+
+- `rune.toml`：`[bundle]` / `[android]` 与 `[rune-pkg.*]` 的最小可用配置；
+- `packaging/{macos,windows,android,ios,web}/`：平台清单、模板、Windows `.rc`；
+- `assets/icon-1024.png` + `icon-256.png` + `icon.svg`，以及由它们派生的 `.icns`、`.ico`、Android mipmap、iOS appiconset。
+
+默认图标是同源的蓝底白圆，不依赖 `sips`/`iconutil`；替换 `assets/icon-1024.png` 后运行
+`cargo rune-pkg icons`（macOS）即可重生成整套。未加 `--force` 时只补缺失文件，不覆盖
+`rune.toml`、图标或平台清单；已有 `rune.toml` 会作为元数据来源继续使用。
+
 ## 配置标准
 
 唯一配置源是项目根的 `rune.toml`。三层职责固定：
@@ -211,6 +231,7 @@ release 的优化仍归应用 `Cargo.toml`（推荐 `strip = "symbols"`、`lto =
 | `ios` | 静态库、xcframework、Xcode 模板、zip |
 | `wasm` | wasm-bindgen 包 |
 | `all` | 按 `[rune-pkg] all` 依次执行，单个失败不阻断其余 |
+| `init [--force] [--dry-run]` | 在应用 crate 根生成 `rune.toml`、`packaging/` 与默认图标；已存在文件默认跳过 |
 | `icons` | 从 `[rune-pkg.icons] source` 生成各平台图标（需 macOS 工具） |
 | `version [X.Y.Z]` | 查版本 / 同步 Cargo.toml、iOS、Android 清单 |
 | `verify` | `cargo test` + 配置的无头场景 |
@@ -240,6 +261,6 @@ cargo install --path tools/rune-pkg --root /tmp/rune-pkg
 ## 非目标
 
 - 不复制 `rune bundle` 的签名/公证/MSIX/AppImage 逻辑，未知参数原样透传。
-- 不猜项目模板；缺目录/图标只在对应平台报错。
+- `init` 只生成默认模板并提供替换点；打包阶段不猜项目模板，缺目录/图标在对应平台报错。
 - 不并行打包：cargo 的全局锁会让并行构建互相等待。
 - 不生成 SBOM、校验和或时间戳；清单只描述本次文件与字节数。

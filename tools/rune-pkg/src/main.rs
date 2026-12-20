@@ -10,6 +10,7 @@ mod android;
 mod cli;
 mod config;
 mod icons;
+mod init;
 mod ios;
 mod layout;
 mod linux;
@@ -29,6 +30,7 @@ pub(crate) mod prelude {
     pub(crate) use crate::cli::*;
     pub(crate) use crate::config::*;
     pub(crate) use crate::icons::*;
+    pub(crate) use crate::init::*;
     pub(crate) use crate::ios::*;
     pub(crate) use crate::layout::*;
     pub(crate) use crate::linux::*;
@@ -89,6 +91,7 @@ fn run() -> Result<(), String> {
         "windows" => windows(root, rest),
         "linux" => linux(root, rest),
         "wasm" => wasm(root, rest),
+        "init" => init(root, rest),
         "icons" => icons(root),
         "version" => version(root, rest),
         "verify" => verify(root),
@@ -130,6 +133,7 @@ cargo rune-pkg — Rune 应用多平台打包入口（转发给 Rune 官方 CLI�
   cargo rune-pkg ios     [-o DIR]                  静态库 + Xcode 模板 + zip
   cargo rune-pkg wasm    [-o DIR]                  wasm-bindgen 包
   cargo rune-pkg all     [-o DIR]                 按 [rune-pkg] all 依次打
+  cargo rune-pkg init    [--force] [--dry-run]     生成 rune.toml 与 packaging/ 模板
   cargo rune-pkg version [X.Y.Z]                   查版本 / 同步各平台清单
   cargo rune-pkg icons                            重生成各平台图标（需 macOS）
   cargo rune-pkg verify                           测试 + [rune-pkg.verify] 场景

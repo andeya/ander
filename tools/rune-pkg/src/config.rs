@@ -241,7 +241,7 @@ pub(crate) fn validate_rune_pkg(text: &str) -> Result<(), String> {
 }
 
 /// `[table] # 注释` → `table`；只取第一个 `]`，其余交给 TOML 注释。
-fn section_of(line: &str) -> &str {
+pub(crate) fn section_of(line: &str) -> &str {
     let rest = line.trim().strip_prefix('[').unwrap_or(line.trim());
     rest.split(']').next().unwrap_or(rest)
 }

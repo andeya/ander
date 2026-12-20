@@ -5,7 +5,7 @@
 rustflags = ["-C", "target-feature=+crt-static"]
 
 [alias]
-# 开发期别名：安装后可直接 `cargo rune-pkg <mac|windows|linux|android|ios|all|icons|version|verify|size> [args]`，
+# 开发期别名：安装后可直接 `cargo rune-pkg <init|mac|windows|linux|android|ios|all|icons|version|verify|size> [args]`，
 # 不需要这段配置。入口是 tools/rune-pkg（零第三方依赖）。
 pkg = "run --quiet --manifest-path tools/rune-pkg/Cargo.toml --"
 # 平台快捷命令：把日常参数组合固定下来，不用记开关。
@@ -17,6 +17,7 @@ pkg-ios = "pkg ios"
 pkg-wasm = "pkg wasm"
 pkg-all = "pkg all"
 pkg-version = "pkg version"
+pkg-init = "pkg init"
 pkg-icons = "pkg icons"
 pkg-verify = "pkg verify"
 pkg-size = "pkg size"
