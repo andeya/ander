@@ -1,3 +1,4 @@
+use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -10,6 +11,16 @@ const MANIFEST: &str = "[package]\nname = \"ander\"\nversion = \"0.1.0\"\neditio
 fn in_path_finds_programs_without_running_them() {
     assert!(in_path("sh"));
     assert!(!in_path("ander-no-such-program-xyz"));
+
+    // 同名目录或不可执行文件都不是可执行程序：目录的 executable 位为真，不能只看它。
+    let dir = std::env::temp_dir().join(format!("ander-rune-pkg-path-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(dir.join("tool")).unwrap();
+    fs::write(dir.join("plain"), "").unwrap();
+    let only = env::join_paths([&dir]).unwrap();
+    assert!(!in_path_at(&only, "tool"));
+    assert!(!in_path_at(&only, "plain"));
+    let _ = fs::remove_dir_all(&dir);
 }
 
 /// 造一个只有 `.rsrc` 段的最小 PE32+。资源树是标准的三张目录表
@@ -21,26 +32,38 @@ fn resource_entry_kind_follows_high_bit() {
 }
 
 fn pe_with_manifest(manifest: &[u8], with_language: bool) -> Vec<u8> {
+    pe_with_manifest_entries(manifest, with_language, 0)
+}
+
+/// `prefix` 个不匹配的根条目：让「按 8 字节步进」的错误实现读不到正确的条目。
+fn pe_with_manifest_entries(manifest: &[u8], with_language: bool, prefix: usize) -> Vec<u8> {
     fn put(bytes: &mut [u8], at: usize, value: u32) {
         bytes[at..at + 4].copy_from_slice(&value.to_le_bytes());
     }
-    let (leaf, blob) = if with_language { (72, 88) } else { (48, 64) };
-    let mut rsrc = vec![0u8; 0x100];
-    // 根表：类型 24（RT_MANIFEST）→ 名字表。
-    rsrc[14..16].copy_from_slice(&1u16.to_le_bytes());
-    put(&mut rsrc, 16, 24);
-    put(&mut rsrc, 20, 0x8000_0018);
+    let count = 1 + prefix;
+    let names = 16 + 8 * count;
+    let lang = names + 24;
+    let leaf = if with_language { lang + 24 } else { names + 24 };
+    let blob = leaf + 16;
+    let mut rsrc = vec![0u8; 0x200];
+    // 根表：最后一个类型 24（RT_MANIFEST）→ 名字表。
+    rsrc[14..16].copy_from_slice(&(count as u16).to_le_bytes());
+    for i in 0..count {
+        let kind = if i + 1 == count { 24 } else { 1 };
+        put(&mut rsrc, 16 + 8 * i, kind);
+        put(&mut rsrc, 20 + 8 * i, 0x8000_0000 | names as u32);
+    }
     // 名字表：名字 1 → 语言表（或直接指向数据条目）。
-    rsrc[38..40].copy_from_slice(&1u16.to_le_bytes());
-    put(&mut rsrc, 40, 1);
+    rsrc[names + 14..names + 16].copy_from_slice(&1u16.to_le_bytes());
+    put(&mut rsrc, names + 16, 1);
     if with_language {
-        put(&mut rsrc, 44, 0x8000_0030);
+        put(&mut rsrc, names + 20, 0x8000_0000 | lang as u32);
         // 语言表：1033 → 数据条目。
-        rsrc[62..64].copy_from_slice(&1u16.to_le_bytes());
-        put(&mut rsrc, 64, 1033);
-        put(&mut rsrc, 68, leaf as u32);
+        rsrc[lang + 14..lang + 16].copy_from_slice(&1u16.to_le_bytes());
+        put(&mut rsrc, lang + 16, 1033);
+        put(&mut rsrc, lang + 20, leaf as u32);
     } else {
-        put(&mut rsrc, 44, leaf as u32);
+        put(&mut rsrc, names + 20, leaf as u32);
     }
     put(&mut rsrc, leaf, 0x1000 + blob as u32);
     put(&mut rsrc, leaf + 4, manifest.len() as u32);
@@ -76,6 +99,11 @@ fn windows_manifest_is_read_through_the_language_level() {
     </assembly>"#;
     let good = pe_with_manifest(manifest, true);
     assert_eq!(embedded_manifest(&good), Some(manifest.as_slice()));
+    // 根表有两个条目时，必须按 8 字节步进找到最后一个。
+    assert_eq!(
+        embedded_manifest(&pe_with_manifest_entries(manifest, true, 1)),
+        Some(manifest.as_slice())
+    );
     // 类型→名字→数据 的两层树 Windows 查不到：必须判失败。
     assert_eq!(embedded_manifest(&pe_with_manifest(manifest, false)), None);
     // 非 PE、lfanew 越界、截断的段表都不能读出去。
@@ -189,6 +217,17 @@ fn deb_artifact_name_follows_rune_naming() {
         String::from("appimage")
     ]));
     assert!(linux_wants_deb(&[String::from("--format=deb,appimage")]));
+    assert!(linux_wants_deb(&[
+        String::from("--format"),
+        String::from("deb")
+    ]));
+    // 只认紧跟在 `--format` 后面的值，别把更靠后的 `deb` 当格式。
+    assert!(!linux_wants_deb(&[
+        String::from("--format"),
+        String::from("appimage"),
+        String::from("--release"),
+        String::from("deb")
+    ]));
     assert_eq!(deb_name(" a "), "rune-a");
     assert_eq!(deb_name("???"), "rune-app");
 }
@@ -229,6 +268,12 @@ fn version_bump_skips_version_outside_package() {
     let next = set_cargo_version(text, "2.0.0").expect("包段里有 version");
     assert!(next.contains("version = \"9.9.9\""));
     assert!(next.contains("version = \"2.0.0\""));
+
+    // 任何表头之前也可能有 version，它不属于 [package]。
+    let text = "version = \"9.9.9\"\n[package]\nname = \"ander\"\nversion = \"0.1.0\"\n";
+    let next = set_cargo_version(text, "2.0.0").expect("包段里有 version");
+    assert!(next.starts_with("version = \"9.9.9\"\n"));
+    assert!(next.contains("[package]\nname = \"ander\"\nversion = \"2.0.0\""));
 }
 
 #[test]
@@ -389,4 +434,45 @@ fn version_sync_touches_only_files_whose_text_changed() {
     assert!(sync_version(&root, "0.2.0").expect("清单齐全").is_empty());
 
     let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn bundle_config_defaults_to_cargo_and_reads_rune_toml() {
+    let root = std::env::temp_dir().join(format!("ander-rune-pkg-config-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    fs::create_dir_all(&root).unwrap();
+    fs::write(
+        root.join("Cargo.toml"),
+        "[package]\nname = \"demo\"\nversion = \"1.2.3\"\n",
+    )
+    .unwrap();
+
+    let cfg = bundle_config(&root).expect("只有 Cargo.toml 时也能读");
+    assert_eq!(cfg.package, "demo");
+    assert_eq!(cfg.name, "demo");
+    assert_eq!(cfg.bin, "demo");
+    assert_eq!(cfg.lib, "demo");
+    assert_eq!(cfg.out_dir, "dist");
+    assert_eq!(cfg.version, "1.2.3");
+
+    fs::write(
+        root.join("rune.toml"),
+        "[bundle]\nname = \"Demo App\"\nbin = \"demo-bin\"\nout_dir = \"out\"\n",
+    )
+    .unwrap();
+    let cfg = bundle_config(&root).expect("rune.toml 覆盖");
+    assert_eq!(cfg.name, "Demo App");
+    assert_eq!(cfg.bin, "demo-bin");
+    assert_eq!(cfg.out_dir, "out");
+
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn table_key_ignores_other_tables_and_unquoted_values() {
+    let text = "name = \"top\"\n[bundle]\nname = \"App\"\nbin = demo\n[android]\nbin = \"x\"\n";
+    assert_eq!(table_key(text, "bundle", "name").as_deref(), Some("App"));
+    assert_eq!(table_key(text, "bundle", "bin"), None);
+    assert_eq!(table_key(text, "android", "bin").as_deref(), Some("x"));
+    assert_eq!(table_key(text, "bundle", "missing"), None);
 }

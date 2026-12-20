@@ -1,6 +1,5 @@
 //! Linux：zigbuild 交叉、deb 命名与产物路径。
 
-use std::fs;
 use std::path::Path;
 
 use crate::prelude::*;
@@ -63,7 +62,7 @@ pub(crate) fn linux(root: &Path, args: &[String]) -> Result<(), String> {
             );
         }
         if linux_wants_deb(args) {
-            let out_dir = linux_out_dir(args).unwrap_or_else(|| "dist".to_string());
+            let out_dir = linux_out_dir(args).unwrap_or_else(|| default_out_dir(root));
             println!(
                 "预计产物：{out_dir}/{}（目录取 rune.toml 的 [bundle] out_dir，-o 可覆盖）",
                 deb_artifact_name(root, arch)?
@@ -82,7 +81,7 @@ pub(crate) fn linux(root: &Path, args: &[String]) -> Result<(), String> {
         argv.push(bin);
     }
     rune(root, &argv, &[])?;
-    let out_dir = linux_out_dir(args).unwrap_or_else(|| "dist".to_string());
+    let out_dir = linux_out_dir(args).unwrap_or_else(|| default_out_dir(root));
     let dir = root.join(&out_dir);
     if linux_wants_deb(args) {
         let deb = dir.join(deb_artifact_name(root, arch)?);
@@ -143,22 +142,21 @@ pub(crate) fn build_linux_cross(
     if !in_path("cargo-zigbuild") {
         return Err("缺少 cargo-zigbuild：cargo install cargo-zigbuild --locked".into());
     }
-    let mut args = vec!["zigbuild".to_string(), "--bin".into(), "ander".into()];
+    let cfg = bundle_config(root)?;
+    let mut args = vec!["zigbuild".to_string(), "--bin".into(), cfg.bin.clone()];
     args.extend(["--target".to_string(), triple.to_string()]);
     if profile == "release" {
         args.push("--release".into());
     }
     run_env("cargo", &args, root, &[])?;
-    Ok(format!("target/{triple}/{profile}/ander"))
+    Ok(format!("target/{triple}/{profile}/{}", cfg.bin))
 }
 
 /// `rune bundle --format deb` 的产物名：`<包名>_<版本>_<deb 架构>.deb`。
 pub(crate) fn deb_artifact_name(root: &Path, arch: &str) -> Result<String, String> {
-    let text = fs::read_to_string(root.join("Cargo.toml")).map_err(|e| e.to_string())?;
-    let package = package_key(&text, "name").ok_or("Cargo.toml 的 [package] 段里没有 name")?;
-    let version =
-        package_key(&text, "version").ok_or("Cargo.toml 的 [package] 段里没有 version")?;
-    deb_file_name(&package, &version, arch).ok_or_else(|| format!("Rune 的 deb 不支持 {arch} 架构"))
+    let cfg = bundle_config(root)?;
+    deb_file_name(&cfg.package, &cfg.version, arch)
+        .ok_or_else(|| format!("Rune 的 deb 不支持 {arch} 架构"))
 }
 
 /// 非 Linux 主机默认交叉到与宿主机同架构的 Linux 目标。

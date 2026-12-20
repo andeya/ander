@@ -92,7 +92,7 @@ pub(crate) fn main() {
 pub(crate) fn usage() {
     print!(
         "\
-cargo pkg — Ander 的打包入口（转发给 Rune 官方 CLI）
+cargo pkg — Rune 多平台打包入口（转发给 Rune 官方 CLI）
 
 所有平台同一套开关：默认 release，--debug 打调试版，--dry-run 只打印计划
 （不构建、不读产物、不查工具链），-o/--out-dir 改输出目录（默认 dist/）。

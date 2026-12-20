@@ -119,14 +119,14 @@ pub(crate) fn write_if_changed(
 /// 只改 `[package]` 段里的 `version` 行，依赖表里的版本号不动；其余字节原样保留。
 pub(crate) fn set_cargo_version(text: &str, next: &str) -> Result<String, String> {
     let mut out = String::with_capacity(text.len());
-    let mut in_package = false;
+    let mut section = "";
     let mut replaced = false;
     for line in text.split_inclusive('\n') {
         let trimmed = line.trim_start();
         if trimmed.starts_with('[') {
-            in_package = trimmed.trim_end() == "[package]";
+            section = trimmed.trim_end().trim_matches(['[', ']']);
         }
-        if in_package
+        if section == "package"
             && !replaced
             && let Some((name, _)) = line.split_once('=')
             && name.trim() == "version"

@@ -1,6 +1,6 @@
 # Rune 打包层：现状、边界与演进
 
-`tools/xtask`（`cargo pkg`）要不要做成通用的 Rune 多平台打包器？结论先行：
+`tools/rune-pkg`（`cargo pkg`）要不要做成通用的 Rune 多平台打包器？结论先行：
 
 * **可以，但不应长在 Ander 仓库里。** 通用格式与配置语义属于 Rune 上游；本仓库只该留项目 glue。
   否则会与 `AGENTS.md` 的两条不变量冲突：打包委托给 `rune`、`rune.toml` 是唯一配置源。
@@ -12,9 +12,9 @@
 
 | 项 | 事实 |
 |---|---|
-| 规模 | `tools/xtask/src/main.rs` 2130 行、70 个函数 |
-| crate 依赖 | `tools/xtask/Cargo.toml` 的 `[dependencies]` 为空 |
-| 项目字面量 | 38 处 `Ander` / `ander`（显示名、bin 名、iOS/Windows 模板与清单、图标源） |
+| 规模 | `tools/rune-pkg` 16 个源文件、非测试 1,933 行；最大文件 221 行 |
+| crate 依赖 | `tools/rune-pkg/Cargo.toml` 的 `[dependencies]` 为空 |
+| 项目字面量 | 身份/产物名读 `Cargo.toml` + `rune.toml [bundle]`；剩余字面量集中在 iOS/Web 模板、图标源与测试夹具 |
 | 委托 | `rune bundle`：app、app-zip、dmg、win-dir、win-zip、win-setup、msix、linux-dir、tar-gz、deb、appimage；`rune android build`：APK |
 | 本地补齐 | iOS xcframework + zip、Web（wasm-bindgen + 模板）、Linux 交叉（zigbuild）、Windows 交叉（xwin）、按 rev 安装 `rune-cli`、图标/版本同步、`verify` |
 | 外部工具 | cargo/rustup、`hdiutil`、`sips`/`iconutil`/`xcodebuild`、`zig`+`cargo-zigbuild`、`cargo-xwin`、`wasm-bindgen`、Android SDK/NDK/JDK |

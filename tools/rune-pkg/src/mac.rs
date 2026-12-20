@@ -28,11 +28,14 @@ pub(crate) fn mac(root: &Path, args: &[String]) -> Result<(), String> {
 /// `--dmg` 由本文件组装，所以 `--out-dir` 也得自己认：否则 app 落在别处，
 /// dmg 组装还在 `dist` 里找工作副本。
 pub(crate) fn parse_mac(root: &Path, args: &[String]) -> Result<MacArgs, String> {
+    let out_dir = bundle_config(root)
+        .map(|cfg| cfg.out_dir)
+        .unwrap_or_else(|_| "dist".to_string());
     let mut parsed = MacArgs {
         dmg: false,
         debug: profile_of(args)? == Profile::Debug,
         dry_run: false,
-        out: root.join("dist"),
+        out: root.join(out_dir),
         passthrough: Vec::new(),
     };
     let mut i = 0;
@@ -80,11 +83,11 @@ pub(crate) fn run_mac(root: &Path, parsed: MacArgs) -> Result<(), String> {
     Ok(())
 }
 
-/// 组装可直接拖拽安装的 dmg：`Ander.app` + `/Applications` 符号链接。
+/// 组装可直接拖拽安装的 dmg：`<name>.app` + `/Applications` 符号链接。
 #[cfg(target_os = "macos")]
 pub(crate) fn write_dmg(root: &Path, out: &Path) -> Result<(), String> {
-    const APP: &str = "Ander";
-    let app = out.join(format!("{APP}.app"));
+    let cfg = bundle_config(root)?;
+    let app = out.join(format!("{}.app", cfg.name));
     if !app.is_dir() {
         return Err(format!(
             "缺少 {}：先让 `rune bundle --format app` 产出 .app",
@@ -98,7 +101,7 @@ pub(crate) fn write_dmg(root: &Path, out: &Path) -> Result<(), String> {
     let (from, to) = (
         app.to_string_lossy().into_owned(),
         stage
-            .join(format!("{APP}.app"))
+            .join(format!("{}.app", cfg.name))
             .to_string_lossy()
             .into_owned(),
     );
@@ -106,7 +109,7 @@ pub(crate) fn write_dmg(root: &Path, out: &Path) -> Result<(), String> {
     std::os::unix::fs::symlink("/Applications", stage.join("Applications"))
         .map_err(|e| format!("Applications 符号链接: {e}"))?;
 
-    let dmg = out.join(format!("ander-macos-{}.dmg", env::consts::ARCH));
+    let dmg = out.join(format!("{}-macos-{}.dmg", cfg.bin, env::consts::ARCH));
     let (src, out) = (
         stage.to_string_lossy().into_owned(),
         dmg.to_string_lossy().into_owned(),
@@ -116,7 +119,7 @@ pub(crate) fn write_dmg(root: &Path, out: &Path) -> Result<(), String> {
         &[
             "create",
             "-volname",
-            APP,
+            &cfg.name,
             "-srcfolder",
             &src,
             "-ov",

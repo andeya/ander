@@ -56,11 +56,13 @@ fn read_installed_rustup_targets() -> Result<Vec<String>, String> {
 /// 只在 PATH 里找可执行文件，不执行它：sips/iconutil 都不认 `-version`（退出码 1），
 /// 用「试着跑一下」判断会误报缺失。
 pub(crate) fn in_path(program: &str) -> bool {
-    env::var_os("PATH").is_some_and(|paths| {
-        env::split_paths(&paths).any(|dir| {
-            let candidate = dir.join(program);
-            candidate.is_file() && executable(&candidate)
-        })
+    env::var_os("PATH").is_some_and(|paths| in_path_at(&paths, program))
+}
+
+pub(crate) fn in_path_at(paths: &std::ffi::OsStr, program: &str) -> bool {
+    env::split_paths(paths).any(|dir| {
+        let candidate = dir.join(program);
+        candidate.is_file() && executable(&candidate)
     })
 }
 

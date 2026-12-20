@@ -8,9 +8,10 @@ use crate::prelude::*;
 /// Web：Rune 这一 rev 没有应用级 web 宿主，这里只产出可加载的 wasm-bindgen 包，
 /// 统一落在 `dist/web` 供后续接宿主；页面目前不会渲染内容（见 README「Web」）。
 pub(crate) fn wasm(root: &Path, args: &[String]) -> Result<(), String> {
+    let cfg = bundle_config(root)?;
     let profile = profile_of(args)?.dir();
     let mut dry_run = false;
-    let mut out_root = root.join("dist");
+    let mut out_root = root.join(&cfg.out_dir);
     let mut i = 0;
     while i < args.len() {
         match args[i].as_str() {
@@ -34,7 +35,7 @@ pub(crate) fn wasm(root: &Path, args: &[String]) -> Result<(), String> {
         .join("target")
         .join(triple)
         .join(profile)
-        .join("ander.wasm");
+        .join(format!("{}.wasm", cfg.lib));
     let out = out_root.join("web");
     let version = wasm_bindgen_version(root)?;
     let release = if profile == "release" {
@@ -96,8 +97,10 @@ pub(crate) fn wasm(root: &Path, args: &[String]) -> Result<(), String> {
         ],
         root,
     )?;
-    fs::copy(&template, out.join("index.html"))
-        .map_err(|e| format!("packaging/web/index.html: {e}"))?;
+    let html =
+        fs::read_to_string(&template).map_err(|e| format!("packaging/web/index.html: {e}"))?;
+    let html = html.replace("./ander.js", &format!("./{}.js", cfg.lib));
+    fs::write(out.join("index.html"), html).map_err(|e| e.to_string())?;
     // Rune 在首帧后到 app.js 旁边取整份 Inter（缺了就只能用回退字体）。
     let fonts = root.join("packaging/web/fonts");
     for name in [
@@ -109,13 +112,13 @@ pub(crate) fn wasm(root: &Path, args: &[String]) -> Result<(), String> {
         fs::copy(&from, out.join(name)).map_err(|e| format!("{}: {e}", from.display()))?;
     }
     println!("==> {}", out.join("index.html").display());
-    println!("==> {}", out.join("ander_bg.wasm").display());
+    println!("==> {}", out.join(format!("{}_bg.wasm", cfg.lib)).display());
     Ok(())
 }
 
 /// `wasm-bindgen` CLI 必须与依赖同版本；版本从 Cargo.lock 取，不写死。
 pub(crate) fn wasm_bindgen_version(root: &Path) -> Result<String, String> {
-    let lock = fs::read_to_string(root.join("Cargo.lock")).map_err(|e| e.to_string())?;
+    let lock = read_text(root, "Cargo.lock")?;
     wasm_bindgen_version_in(&lock).ok_or_else(|| "Cargo.lock 里没有 wasm-bindgen".to_string())
 }
 

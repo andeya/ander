@@ -11,6 +11,7 @@ pub(crate) const ICON_SIZES: [u32; 6] = [16, 32, 64, 128, 256, 512];
 
 /// 从 `assets/icon-1024.png` 派生所有平台图标。只依赖 macOS 自带的 sips / iconutil。
 pub(crate) fn icons(root: &Path) -> Result<(), String> {
+    let cfg = bundle_config(root)?;
     let src = root.join("assets/icon-1024.png");
     if !src.is_file() {
         return Err("缺少 assets/icon-1024.png（先用 SVG 工具从 assets/icon.svg 导出）".into());
@@ -19,7 +20,7 @@ pub(crate) fn icons(root: &Path) -> Result<(), String> {
         return Err("重生成图标需要 macOS 自带的 sips 与 iconutil".into());
     }
     // 带 pid：两个终端同时跑 `cargo pkg icons` 不会互删对方的中间产物。
-    let tmp = std::env::temp_dir().join(format!("ander-iconset-{}", std::process::id()));
+    let tmp = std::env::temp_dir().join(format!("{}-iconset-{}", cfg.bin, std::process::id()));
     let _ = fs::remove_dir_all(&tmp);
     fs::create_dir_all(&tmp).map_err(|e| e.to_string())?;
 
@@ -92,7 +93,11 @@ pub(crate) fn icons(root: &Path) -> Result<(), String> {
         resize(size, &png)?;
         images.push((size, fs::read(&png).map_err(|e| e.to_string())?));
     }
-    fs::write(root.join("packaging/windows/ander.ico"), ico(&images)).map_err(|e| e.to_string())?;
+    fs::write(
+        root.join(format!("packaging/windows/{}.ico", cfg.bin)),
+        ico(&images),
+    )
+    .map_err(|e| e.to_string())?;
 
     let _ = fs::remove_dir_all(&tmp);
     println!("图标已重生成：icns / 256 png / android mipmap / ios appiconset / windows ico");

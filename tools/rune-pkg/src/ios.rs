@@ -7,9 +7,10 @@ use crate::prelude::*;
 
 /// iOS：上游没有对应命令，直接用 rustup 目标 + `xcodebuild -create-xcframework` 出模板。
 pub(crate) fn ios(root: &Path, args: &[String]) -> Result<(), String> {
+    let cfg = bundle_config(root)?;
     let debug = profile_of(args)? == Profile::Debug;
     let mut dry_run = false;
-    let mut out = root.join("dist");
+    let mut out = root.join(&cfg.out_dir);
     let mut i = 0;
     while i < args.len() {
         match args[i].as_str() {
@@ -44,8 +45,9 @@ pub(crate) fn ios(root: &Path, args: &[String]) -> Result<(), String> {
             );
         }
         println!(
-            "产物：{}/ios/Ander.xcframework（无 xcodebuild 时为 {}/ios/lib/<sdk>/）",
+            "产物：{}/ios/{}.xcframework（无 xcodebuild 时为 {}/ios/lib/<sdk>/）",
             out.display(),
+            cfg.name,
             out.display()
         );
         return Ok(());
@@ -108,7 +110,7 @@ pub(crate) fn ios(root: &Path, args: &[String]) -> Result<(), String> {
             root.join(target_dir)
                 .join(target)
                 .join(profile)
-                .join("libander.a")
+                .join(format!("lib{}.a", cfg.lib))
         })
         .collect();
     for lib in &libs {
@@ -133,7 +135,7 @@ pub(crate) fn ios(root: &Path, args: &[String]) -> Result<(), String> {
     )
     .map_err(|e| e.to_string())?;
 
-    let xcframework = stage.join("Ander.xcframework");
+    let xcframework = stage.join(format!("{}.xcframework", cfg.name));
     if in_path("xcodebuild") {
         run(
             "xcodebuild",
@@ -152,13 +154,13 @@ pub(crate) fn ios(root: &Path, args: &[String]) -> Result<(), String> {
         for (lib, (_, sdk)) in libs.iter().zip(targets) {
             let dir = stage.join("lib").join(sdk);
             fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-            fs::copy(lib, dir.join("libander.a")).map_err(|e| e.to_string())?;
+            fs::copy(lib, dir.join(format!("lib{}.a", cfg.lib))).map_err(|e| e.to_string())?;
         }
     }
 
     // 一个目录产物在 Finder 里点不开，也传不到别人的 Xcode 工程里：
     // 顺手压一个 zip（保留符号链接与扩展属性）。
-    let zip = stage.join("Ander-ios.zip");
+    let zip = stage.join(format!("{}-ios.zip", cfg.name));
     let packed = if xcframework.is_dir() {
         xcframework.clone()
     } else {

@@ -28,6 +28,6 @@ rustc-ice-*.txt
 /tools/rune-pkg/target
 
 # crapper/dryer/mutator 的指标输出
-/tools/xtask/.metrics
+/tools/rune-pkg/.metrics
 Cargo.lock
 .DS_Store

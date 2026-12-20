@@ -9,6 +9,7 @@ pub(crate) const WINDOWS_TRIPLE: &str = "x86_64-pc-windows-msvc";
 
 /// Windows：交叉编译产物存在时直接打包，否则交给 rune 在当前主机上构建。
 pub(crate) fn windows(root: &Path, args: &[String]) -> Result<(), String> {
+    let cfg = bundle_config(root)?;
     let profile = profile_of(args)?.dir();
     let dry_run = args.iter().any(|a| a == "--dry-run");
     let triple = required_value(args, "--target")?.unwrap_or(WINDOWS_TRIPLE);
@@ -16,7 +17,7 @@ pub(crate) fn windows(root: &Path, args: &[String]) -> Result<(), String> {
         .join("target")
         .join(triple)
         .join(profile)
-        .join("ander.exe");
+        .join(format!("{}.exe", cfg.bin));
 
     let mut argv = vec!["bundle".to_string()];
     if !args
@@ -71,7 +72,7 @@ pub(crate) fn windows(root: &Path, args: &[String]) -> Result<(), String> {
         .iter()
         .any(|a| a == "--icon" || a.starts_with("--icon="))
     {
-        let icon = root.join("packaging/windows/ander.ico");
+        let icon = root.join(format!("packaging/windows/{}.ico", cfg.bin));
         if icon.is_file() {
             argv.push("--icon".to_string());
             argv.push(icon.to_string_lossy().into_owned());
@@ -110,11 +111,12 @@ pub(crate) fn check_windows_bin(root: &Path, bin: &Path) -> Result<(), String> {
             bin.display()
         )
     })?;
-    let expected = fs::read(root.join("packaging/windows/ander.manifest"))
-        .map_err(|err| format!("packaging/windows/ander.manifest: {err}"))?;
+    let manifest_path = format!("packaging/windows/{}.manifest", bundle_config(root)?.bin);
+    let expected =
+        fs::read(root.join(&manifest_path)).map_err(|err| format!("{manifest_path}: {err}"))?;
     if manifest != expected.as_slice() {
         return Err(format!(
-            "{} 里的清单与 packaging/windows/ander.manifest 不一致：comctl32 v6 不会生效，\
+            "{} 里的清单与 {manifest_path} 不一致：comctl32 v6 不会生效，\
              重新 cargo xwin build --release --target {WINDOWS_TRIPLE}",
             bin.display()
         ));

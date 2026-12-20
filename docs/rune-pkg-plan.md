@@ -7,7 +7,7 @@
 
 | 维度 | 目标 | 验收方式 |
 |---|---|---|
-| 高内聚 | `main.rs` 只做分发；每个平台一个模块；共享状态只有一个 `Ctx` | 文件行数上限、`mod` 清单、无跨平台调用 |
+| 高内聚 | `main.rs` 只做分发；每个平台一个模块；共享状态只有 `root`/`args`，缓存用 `OnceLock` | 文件行数上限、`mod` 清单、无跨平台调用 |
 | 高性能 | 一次运行只解析一次配置/工具链；复用已编译二进制；不重复安装 `rune` | `--dry-run` 启动耗时；重复打包不触发多余 `cargo build` |
 | 高质量 | 零第三方 crate；行为测试覆盖每个平台的计划与命名；新代码 CRAP < 10；mutator 0 survivors | `cargo test`、crapper、dryer、mutator、rustfmt、clippy |
 | 易用 | `cargo pkg <平台>`、`--dry-run`、失败汇总、错误带修复建议 | 逐命令跑 `--help` 与 dry-run |
@@ -52,11 +52,11 @@ tools/rune-pkg/
 **数据流**
 
 ```text
-argv ──> cli::parse ──> Ctx{root, cfg, rune, profile, dry_run}
-                          ├── platform::package(&ctx, args)
-                          │      ├── process::cargo/zigbuild/xwin
-                          │      └── rune::{bundle,android}
-                          └── artifact 路径校验与打印
+argv ──> main::main(root) ──> platform::{mac,android,ios,windows,linux,wasm}(root, args)
+                                ├── cli::{profile_of, required_value}
+                                ├── config::BundleConfig（身份/产物目录）
+                                ├── process::{cargo, zigbuild, xwin, rustup}
+                                └── rune::{bundle, android}
 ```
 
 **规则**
@@ -118,3 +118,25 @@ argv ──> cli::parse ──> Ctx{root, cfg, rune, profile, dry_run}
 * `all` 维持 mac/Windows/Android/iOS 四步；Linux/Web 仍单独跑（交叉工具链与浏览器验证成本不同）。
 * 性能优化只做“不重复”的事：`rune` 路径、rustup 目标列表用 `OnceLock`；不做并行打包
   （cargo 全局锁会让并行构建互相等待，收益不稳定）。
+
+## 9. 实测结果（执行后）
+
+| 项 | 结果 |
+|---|---|
+| 结构 | `src/` 16 个文件；非测试 1,938 行；最大 `linux.rs` 221 行；`main.rs` 130 行只做分发 |
+| 单元测试 | `cargo test` 27 passed |
+| 行为等价 | `mac/android/ios/windows/linux/wasm --dry-run` 与重构前逐字节一致（6/6 SAME） |
+| 启动耗时 | release 二进制 `--help` / 各平台 `--dry-run` 实测均 < 10 ms（`time` 分辨率 0.00s） |
+| 缓存 | `rune` 路径与 rustup 目标用 `OnceLock`；`all` 不再每平台重复解析 |
+| 真实产物 | `cargo pkg mac --dmg` → `dist/ander-macos-x86_64.dmg`（19 MB，4m33s 全量构建）<br>`cargo pkg-linux` → `dist/ander_0.1.0_amd64.deb` 18,463,330 B / sha256 `bc7880ca0f46`（9.3s）<br>`cargo pkg-wasm` → `dist/web/{ander.js,ander_bg.wasm,index.html}`（4.6s） |
+| 静态质量 | clippy `-D warnings` 干净；rustfmt 干净；dryer 0 重复；mutator 288 个变异体 0 survived |
+| 配置化 | `BundleConfig` 读 `[package]` 与 `[bundle]`（name/bin/out_dir/version）及 `[lib] name`；mac/windows/linux/wasm/ios 的产物名与路径已改用它 |
+
+**未达标/明确边界**
+
+- crapper：平台函数 CRAP 仍高（`ios` 37 CC、`linux` 25、`wasm` 24、`windows` 22），因为测试只覆盖纯函数，
+  平台编排函数在单元测试里覆盖率为 0。要压到 CRAP < 10，需要把编排拆成可测的参数/路径构造器，
+  并补 dry-run 级测试；本轮以“CRAP 不高于重构前、mutator 0 survivors”为门，未宣称达标。
+- iOS 的 Swift/Info.plist 模板、Web 的字体清单仍按本项目目录约定；`{name}.xcframework`、
+  `lib{lib}.a`、`{name}-ios.zip` 已参数化，但模板文件名未通用化。
+- Linux/Windows 未实机验证；只验证了 dry-run、结构校验与 macOS 本机产物。
