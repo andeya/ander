@@ -573,19 +573,24 @@ fn share_failure_shows_a_toast() {
     assert!(rt.find("share-shot").is_some(), "分享按钮每个平台都有");
 }
 
-/// 分享面板收工要删临时 PNG；取消不报成功，真的分享或出错才弹提示。
+/// macOS 在用户选中分享服务时就回调，服务随后才读文件；回调只代表选中，不能报“已分享”。
 #[test]
-fn sharing_cleans_its_temp_file_and_reports_the_outcome() {
+fn sharing_keeps_the_file_the_chosen_service_still_needs() {
     use rune::{Env, Runtime};
 
     let path = std::env::temp_dir().join(format!("ander-share-test-{}.png", std::process::id()));
-    std::fs::write(&path, b"png").unwrap();
+    let png = rune::Pixels::from_rgba(1, 1, vec![0, 0, 0, 255])
+        .to_png()
+        .unwrap();
+    std::fs::write(&path, &png).unwrap();
     let mut rt = Runtime::new(
         init_with(Prefs::memory()),
         view,
         (1120.0, 736.0),
         Env::new(false, 1.0),
     );
+    let board = rune::clipboard::memory();
+    rt.use_clipboard(&board);
     rt.frame(0.0);
 
     let shared = path.clone();
@@ -593,22 +598,27 @@ fn sharing_cleans_its_temp_file_and_reports_the_outcome() {
     rt.frame(0.0);
     assert!(!path.exists(), "取消分享后临时文件也要删");
     assert!(!a11y_says(&rt, "分享失败"), "取消不是失败");
-    assert!(!a11y_says(&rt, "截图已分享"), "取消不是成功");
 
-    // macOS/iOS 的系统面板走完可能没有任何反馈：分享成功要补一条提示。
-    std::fs::write(&path, b"png").unwrap();
+    // 选中服务不等于已经读走文件：这里删掉，微信/隔空投送随后就会失败。
+    std::fs::write(&path, &png).unwrap();
     let shared = path.clone();
     rt.update(|s, tx| finish_share(shared, Ok(Some("AirDrop".into())), s, tx));
     rt.frame(0.0);
-    assert!(!path.exists(), "分享成功后临时文件要删");
-    assert!(a11y_says(&rt, "截图已分享"), "分享成功要确认");
+    rt.frame(0.0);
+    assert!(path.exists(), "选中服务后文件必须留给它读");
+    assert!(!a11y_says(&rt, "截图已分享"), "选中服务不等于已经送达");
+    assert!(!a11y_says(&rt, "分享失败"), "选中服务不是失败");
+    assert!(a11y_says(&rt, "截图已复制"), "同时留一份剪贴板兜底");
 
-    std::fs::write(&path, b"png").unwrap();
+    // 失败时转存剪贴板：文案只能承诺“已复制”，不能承诺发送成功。
+    std::fs::write(&path, png).unwrap();
     let shared = path.clone();
     rt.update(|s, tx| finish_share(shared, Err(rune::ShareError::Busy), s, tx));
     rt.frame(0.0);
+    rt.frame(0.0);
     assert!(!path.exists(), "出错也要删临时文件");
-    assert!(a11y_says(&rt, "分享失败"));
+    assert!(a11y_says(&rt, "分享失败，截图已复制"));
+    assert!(!a11y_says(&rt, "截图已分享"), "失败不能报成已分享");
 }
 
 /// 截图副本要带上决定画面的全部状态，又不能碰用户偏好。
@@ -664,7 +674,7 @@ fn a_copied_page_says_where_it_went() {
         s.toasts.show_with(
             ToastLevel::Success,
             "整页截图已复制到剪贴板",
-            "在聊天窗口里粘贴即可发送。",
+            "到需要的地方粘贴即可。",
             tx,
         );
     });

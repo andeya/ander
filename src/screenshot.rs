@@ -1,14 +1,15 @@
-//! 整页截图：把页面渲染成 PNG，交给系统分享面板（微信、QQ、隔空投送）。
+//! 整页截图：把页面渲染成 PNG，交给系统分享面板或剪贴板。
 //!
 //! 截图由 `app::capture_page` 在离屏运行时里重画 `page-body` 子树后编码成 PNG：不受
 //! 窗口高度和滚动位置限制，所以拿到的是整页而不是当前可见的那一屏。PNG 按平台走两条路：
 //!
 //! - 有系统分享面板（macOS 的 `NSSharingServicePicker`、iOS 的 `UIActivityViewController`）：
-//!   落盘成文件交给面板，面板负责微信/QQ/隔空投送；
+//!   落盘成文件交给面板；
 //! - 其余平台（Windows、Linux、Android、Web）：Rune 没有分享面板，改把位图放进剪贴板，
-//!   在聊天窗口里粘贴即可发出。
+//!   到需要的地方粘贴即可发出。
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, SystemTime};
 
 /// 这个平台有 Rune 能调起的系统分享面板（且接得住文件）。
 pub const fn share_sheet() -> bool {
@@ -25,14 +26,59 @@ pub fn clipboard_offer(png: Vec<u8>) -> Option<rune::ClipboardOffer> {
 
 /// 把 PNG 字节写进临时文件，返回它的路径。
 ///
-/// `label` 进文件名：分享到聊天里，接收方先看到的是这个文件名。
+/// `label` 进文件名：分享出去后，接收方先看到的是这个文件名。
 pub fn save(label: &str, png: &[u8]) -> Result<PathBuf, String> {
     let stamp = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_millis());
-    let path = std::env::temp_dir().join(file_name(label, stamp));
-    write_private(&path, png).map_err(|e| format!("写不进 {}：{e}", path.display()))?;
-    Ok(path)
+    // 同一毫秒连点两次也不能因为文件名撞车而失败：换一个后缀继续。
+    for offset in 0..100 {
+        let path = std::env::temp_dir().join(file_name(label, stamp + offset));
+        match write_private(&path, png) {
+            Ok(()) => return Ok(path),
+            Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(err) => return Err(format!("写不进 {}：{err}", path.display())),
+        }
+    }
+    Err("临时文件名一直冲突，没能保存截图".to_owned())
+}
+
+/// 成功分享后 PNG 要留给系统服务读，不能立刻删；启动时清掉一天前的残留，避免越积越多。
+pub fn sweep_old() {
+    sweep_dir(
+        &std::env::temp_dir(),
+        SystemTime::now(),
+        Duration::from_secs(24 * 60 * 60),
+    );
+}
+
+/// 只删本应用前缀、足够旧的普通文件：用户自己的 `Ander-*.png` 或正在读的文件都不受影响。
+fn sweep_dir(dir: &Path, now: SystemTime, max_age: Duration) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let Ok(name) = entry.file_name().into_string() else {
+            continue;
+        };
+        if !name.starts_with("Ander-") || !name.ends_with(".png") {
+            continue;
+        }
+        let Ok(meta) = entry.metadata() else {
+            continue;
+        };
+        if !meta.is_file() {
+            continue;
+        }
+        let old = meta
+            .modified()
+            .ok()
+            .and_then(|modified| now.duration_since(modified).ok())
+            .is_some_and(|age| age > max_age);
+        if old {
+            let _ = std::fs::remove_file(entry.path());
+        }
+    }
 }
 
 /// 截图里有房租和收入：文件只给当前用户读写，同机的其他账号不该看得到。
@@ -85,7 +131,8 @@ fn file_name(label: &str, stamp: u128) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{clipboard_offer, file_name, save};
+    use super::{clipboard_offer, file_name, save, sweep_dir};
+    use std::time::{Duration, SystemTime};
 
     #[test]
     fn shared_file_is_named_after_the_page() {
@@ -102,6 +149,36 @@ mod tests {
         let offer = clipboard_offer(png.clone()).expect("1×1 PNG is a valid clipboard image");
         assert!(offer.formats().contains(&"image/png"));
         assert_eq!(offer.resolve("image/png").as_deref(), Some(png.as_slice()));
+    }
+
+    /// 启动清理只动本应用前缀且超过一天的普通文件，最近分享与用户自己的图片不能误删。
+    #[test]
+    fn sweeping_removes_only_old_shared_files() {
+        let dir = std::env::temp_dir().join(format!("ander-sweep-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir(&dir).unwrap();
+        let now = SystemTime::now();
+        let old = dir.join("Ander-old-1.png");
+        let recent = dir.join("Ander-recent-2.png");
+        let other = dir.join("photo.png");
+        for path in [&old, &recent, &other] {
+            std::fs::write(path, b"png").unwrap();
+        }
+        std::fs::OpenOptions::new()
+            .write(true)
+            .open(&old)
+            .unwrap()
+            .set_times(
+                std::fs::FileTimes::new().set_modified(now - Duration::from_secs(25 * 60 * 60)),
+            )
+            .unwrap();
+
+        sweep_dir(&dir, now, Duration::from_secs(24 * 60 * 60));
+
+        assert!(!old.exists(), "一天前的分享文件要清掉");
+        assert!(recent.exists(), "刚分享的文件还要留给系统服务");
+        assert!(other.exists(), "不是本应用生成的文件不能动");
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]

@@ -219,7 +219,7 @@ fn share_button(k: &Kit) -> El {
         .variant(IconButtonVariant::GhostMuted)
         .label("截图分享")
         .help(if crate::screenshot::share_sheet() {
-            "整页截图，分享到微信等应用"
+            "整页截图，交给系统分享面板"
         } else {
             "整页截图，复制到剪贴板"
         })
@@ -258,7 +258,7 @@ impl Drop for Capturing {
     }
 }
 
-/// 截整页 → 系统分享面板；没有分享面板的平台 → 位图剪贴板（粘贴进聊天窗口）。
+/// 截整页 → 系统分享面板；没有分享面板的平台 → 位图剪贴板（到需要的地方粘贴）。
 ///
 /// 截的是 `page-body` 子树：窗口只有可见的一屏，子树有页面完整高度，滚动位置不影响结果。
 /// 但**不在屏幕上那份画面上截**——屏幕那份是 GPU 保留图层与程序化滚动（软键盘把输入框
@@ -288,7 +288,7 @@ fn share_shot(s: &mut AppState, tx: &mut Tx) {
                     s.toasts.show_with(
                         ToastLevel::Success,
                         "整页截图已复制到剪贴板",
-                        "在聊天窗口里粘贴即可发送。",
+                        "到需要的地方粘贴即可。",
                         tx,
                     );
                 }
@@ -330,27 +330,69 @@ fn capture_page(s: &AppState) -> Result<Vec<u8>, String> {
         .map_err(|e| format!("编码 PNG 失败：{e}"))
 }
 
-/// 分享面板收工后删掉临时 PNG：房租/收入这类截图不该留在 `/tmp` 里被别的进程翻到。
-/// 用户主动关掉面板不算分享成功，不弹提示；真的发出去了才确认，出错则说明原因。
+/// 分享面板回调只代表“用户选了服务”，服务随后才读文件，因此成功分支不能删 PNG，
+/// 也不能宣称已经发出去。真正出错时把截图放进剪贴板兜底，用户仍能粘贴发送。
 fn finish_share(
     path: std::path::PathBuf,
     result: rune::ShareResult,
     s: &mut AppState,
     tx: &mut Tx,
 ) {
-    let _ = std::fs::remove_file(&path);
     match result {
-        // 系统分享面板可能走完也不给任何界面反馈，补一条提示让用户知道图已经发出。
-        Ok(Some(_)) => {
-            s.toasts.show(ToastLevel::Success, "截图已分享", tx);
+        // 选中服务 ≠ 已经送达：文件留给微信/隔空投送读，并复制一份到剪贴板，
+        // 服务之后读文件失败时，用户仍能直接粘贴。
+        Ok(Some(_)) => copy_after_share(&path, None, s, tx),
+        // 用户主动关掉面板：没有动作，文件可以删，也不报成功。
+        Ok(None) => {
+            let _ = std::fs::remove_file(&path);
         }
-        // 用户主动关掉面板：没有动作，不要报成功。
-        Ok(None) => {}
         Err(err) => {
-            s.toasts
-                .show_with(ToastLevel::Error, "分享失败", share_error_text(err), tx);
+            copy_after_share(&path, Some(share_error_text(err)), s, tx);
+            let _ = std::fs::remove_file(&path);
         }
     }
+}
+
+/// 把已经落盘的截图复制到剪贴板；只有剪贴板真的写成功才说“已复制”。
+fn copy_after_share(path: &std::path::Path, why: Option<String>, s: &mut AppState, tx: &mut Tx) {
+    let Some(offer) = std::fs::read(path)
+        .ok()
+        .and_then(crate::screenshot::clipboard_offer)
+    else {
+        if let Some(why) = why {
+            s.toasts.show_with(ToastLevel::Error, "分享失败", why, tx);
+        }
+        return;
+    };
+    tx.copy_formats_then(offer, move |s: &mut AppState, result, tx| {
+        match (result, why) {
+            (Ok(()), None) => {
+                s.toasts.show_with(
+                    ToastLevel::Info,
+                    "截图已复制",
+                    "分享已交给所选应用；到需要的地方粘贴也可以。",
+                    tx,
+                );
+            }
+            (Ok(()), Some(why)) => {
+                s.toasts.show_with(
+                    ToastLevel::Warning,
+                    "分享失败，截图已复制",
+                    format!("{why}。到需要的地方粘贴即可发送。"),
+                    tx,
+                );
+            }
+            (Err(err), Some(why)) => {
+                s.toasts.show_with(
+                    ToastLevel::Error,
+                    "分享失败",
+                    format!("{why}；复制到剪贴板也失败：{err}"),
+                    tx,
+                );
+            }
+            (Err(_), None) => {}
+        }
+    });
 }
 
 /// 一张整页 PNG 的去向：有分享面板就落盘交出去，没有就做成剪贴板位图。
@@ -709,6 +751,8 @@ fn localize_labels() {
 
 /// 构造应用（桌面 `run` 与 iOS `view_app` 共用同一份配置）。
 pub fn app() -> App<AppState> {
+    // 成功分享的临时 PNG 留给系统服务读，启动时再清掉过期残留。
+    crate::screenshot::sweep_old();
     localize_labels();
     // 运行时图标：Dock / 任务栏 / 窗口。打包成 .app 后以 Info.plist 的 icns 为准，无头运行不设置。
     if let Err(err) = rune::set_app_icon(include_bytes!("../assets/icon-256.png").to_vec()) {
