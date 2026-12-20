@@ -98,11 +98,12 @@ cargo tree out.json --scene rent                  # = cargo run -- --tree ...
 cargo scenes                                      # = cargo run -- --list-scenes
 
 # 打包与维护：cargo pkg <子命令>，转发给 Rune 官方 CLI
-cargo pkg all     [--release]           # 依次打 macOS(dmg)/Windows/Android/iOS，一个失败不影响其余
-cargo pkg mac     [--release] [--dmg]   # macOS .app + dmg（rune bundle）
-cargo pkg android [--abi arm64-v8a] [--release]
-cargo pkg ios     [--release] [--out DIR]
-cargo pkg windows [--release]           # exe + zip + setup.exe（rune bundle）
+# 默认 release；要调试版加 --debug，要只看计划加 --dry-run（不构建、不写文件）
+cargo pkg all     [--dry-run]           # 依次打 macOS(dmg)/Windows/Android/iOS，一个失败不影响其余
+cargo pkg mac     [--dmg] [--out-dir DIR]  # macOS .app；--dmg 另出可拖拽安装的 dmg
+cargo pkg android [--abi arm64-v8a]     # APK（清单/资源/ABI 来自 rune.toml）
+cargo pkg ios     [--out DIR]           # iOS 静态库 + Xcode 模板 + zip
+cargo pkg windows                       # exe + zip + setup.exe（rune bundle）
 cargo pkg icons                         # 从 assets/icon-1024.png 重生成所有平台图标
 cargo pkg version 0.2.0                 # 同步 Cargo.toml / iOS Info.plist / AndroidManifest
 cargo pkg verify                        # cargo test + 三个场景的快照体检
@@ -130,8 +131,8 @@ cargo pkg verify                        # cargo test + 三个场景的快照体�
 ### macOS
 
 ```sh
-cargo pkg mac --release          # → dist/Ander.app + dist/ander.bundle.json
-cargo pkg mac --release --dmg    # → 另加 dist/ander-macos-x86_64.dmg
+cargo pkg mac                  # → dist/Ander.app + dist/ander.bundle.json
+cargo pkg mac --dmg            # → 另加 dist/ander-macos-x86_64.dmg
 ```
 
 `--dmg` 走 `cargo pkg` 自己的组装：`rune bundle` 只出 `.app`，然后 `cargo pkg` 铺一个 staging 目录
@@ -151,8 +152,8 @@ cargo pkg mac --release --dmg    # → 另加 dist/ander-macos-x86_64.dmg
 `CpuPainter` 软件光栅。界面完整可用，只是整窗重绘约 40–50 ms；13+ 才是 GPU 路径。
 
 ```sh
-cargo pkg mac --release --dmg              # Info.plist 写 12.0（rune.toml 的 min_macos）
-cargo pkg mac --release --dmg --min-macos 13.0   # 只要 GPU 机器：装不上 12.x 是预期行为
+cargo pkg mac --dmg            # Info.plist 写 12.0（rune.toml 的 min_macos）
+cargo pkg mac --dmg --min-macos 13.0  # 只要 GPU 机器：装不上 12.x 是预期行为
 ```
 
 签名与公证走环境变量和上游标志：
@@ -160,7 +161,7 @@ cargo pkg mac --release --dmg --min-macos 13.0   # 只要 GPU 机器：装不上
 ```sh
 APPLE_SIGN_IDENTITY="Developer ID Application: Your Name (TEAMID)" \
 APPLE_NOTARY_PROFILE=AC_PASSWORD \
-cargo pkg mac --release --dmg --notarize
+cargo pkg mac --dmg --notarize
 ```
 
 ### Windows
@@ -168,7 +169,7 @@ cargo pkg mac --release --dmg --notarize
 在 Windows 上（VS 2022 + “使用 C++ 的桌面开发”）：
 
 ```powershell
-cargo pkg windows --release
+cargo pkg windows
 # → dist/ander-windows-x86_64.zip（exe 目录）
 # → dist/ander-windows-x86_64-setup.exe（自解压安装器，认 Authenticode 签名）
 # → dist/ander.bundle.json
@@ -199,10 +200,10 @@ rustup target add x86_64-linux-android    # 模拟器
 `cargo pkg` 会造一个 `target/kotlin-home` 影子目录（`bin/kotlinc` 是 `sh` 包装、`lib` 软链真身）交给上游。
 
 ```sh
-cargo pkg android --abi arm64-v8a                # 调试包 → dist/ander-arm64-v8a.apk
-cargo pkg android --abi arm64-v8a --release      # 发布包
+cargo pkg android --abi arm64-v8a                # → dist/ander-arm64-v8a.apk
+cargo pkg android --abi arm64-v8a --debug        # 调试包（默认 release）
 cargo pkg android --abi arm64-v8a,x86_64         # 一个 universal APK 装两个 ABI
-cargo pkg android --abi arm64-v8a --release --compact   # R8 压缩 dex + 压缩 .so，体积最小
+cargo pkg android --abi arm64-v8a --compact      # R8 压缩 dex + 压缩 .so，体积最小
 adb install -r dist/ander-arm64-v8a.apk
 ```
 
@@ -223,7 +224,7 @@ cargo pkg android --abi arm64-v8a --release
 
 ```sh
 rustup target add aarch64-apple-ios aarch64-apple-ios-sim
-cargo pkg ios --release
+cargo pkg ios
 # → dist/ios/Ander.xcframework（有 xcodebuild 时）+ dist/ios/Template/（Info.plist、AppIcon、AnderView.swift）+ VERSION.txt
 # → dist/ios/Ander-ios.zip（上一条的压缩包，直接拖进 Xcode 工程或发给别人）
 # 没有 xcodebuild 时：dist/ios/lib/{iphoneos,iphonesimulator}/libander.a，同样压进 Ander-ios.zip

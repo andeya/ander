@@ -3,7 +3,7 @@
 //! 打包本体交给 Rune 官方 CLI（`rune bundle` / `rune android build`）：它由 Rune 上游维护，
 //! 产物自带 sha256/blake3 收据，并覆盖 dmg、Windows 安装器、Linux 包。这里只做三件事：
 //! 定位（必要时安装）与依赖同 rev 的 `rune`、补齐本机工具链环境、维护版本号唯一来源。
-//! iOS 上游没有对应命令，仍走 `scripts/package-ios.sh`。
+//! iOS 上游没有对应命令，由本文件直接交叉编译两个目标并组装 xcframework。
 
 use std::env;
 use std::fs;
@@ -18,6 +18,11 @@ fn main() {
         .to_path_buf();
 
     let args: Vec<String> = std::env::args().skip(1).collect();
+    // 任何子命令后面跟 -h/--help 都印这份说明，而不是把 --help 当成下游参数。
+    if args.iter().any(|a| a == "-h" || a == "--help") {
+        usage();
+        return;
+    }
     let Some((cmd, rest)) = args.split_first() else {
         usage();
         std::process::exit(2);
@@ -50,42 +55,110 @@ fn usage() {
         "\
 cargo pkg — Ander 的打包入口（转发给 Rune 官方 CLI）
 
-  cargo pkg all     [--release]                       依次打 macOS(dmg)/Windows/Android/iOS
-  cargo pkg mac     [--release] [--dmg] [--out DIR]   打包 macOS .app / dmg
-  cargo pkg android [--abi arm64-v8a] [--release]     打包 APK
-  cargo pkg ios     [--release] [--out DIR] [--dry-run]  产出 iOS 静态库 + Xcode 模板
-  cargo pkg windows [--release]                       打包 exe / zip / setup.exe
-  cargo pkg icons                                     从 assets/icon-1024.png 重生成各平台图标
-  cargo pkg version X.Y.Z                             同步 Cargo.toml 与各平台清单里的版本号
-  cargo pkg verify                                    跑测试 + 三个场景的无头快照
+所有平台命令都默认 release，要调试版加 --debug；加 --dry-run 只打印计划，不构建、不写文件。
+
+  cargo pkg all     [--dry-run]              依次打包 macOS(dmg)/Windows/Android/iOS
+  cargo pkg mac     [--dmg] [--out-dir DIR]  macOS .app；--dmg 组装可拖拽安装的 dmg
+  cargo pkg android [--abi arm64-v8a]        APK（清单/资源/ABI 来自 rune.toml）
+  cargo pkg ios     [--out DIR]              iOS 静态库 + Xcode 模板 + zip
+  cargo pkg windows                          exe / zip / setup.exe（交叉编译见 README）
+  cargo pkg icons                            从 assets/icon-1024.png 重生成各平台图标
+  cargo pkg version X.Y.Z                    同步 Cargo.toml 与各平台清单里的版本号
+  cargo pkg verify                           跑测试 + 三个场景的无头快照
 
 打包配置在 rune.toml（[bundle] / [android]），命令行只覆盖本次需要的项。
 "
     );
 }
 
+/// 打包命令默认 release：产物就是交付物。`--debug` 是显式选择，两个都给就是矛盾。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Profile {
+    Release,
+    Debug,
+}
+
+impl Profile {
+    fn dir(self) -> &'static str {
+        match self {
+            Profile::Release => "release",
+            Profile::Debug => "debug",
+        }
+    }
+}
+
+fn profile_of(args: &[String]) -> Result<Profile, String> {
+    let release = args.iter().any(|a| a == "--release");
+    let debug = args.iter().any(|a| a == "--debug");
+    match (release, debug) {
+        (true, true) => Err("--release 与 --debug 只能选一个".into()),
+        (false, true) => Ok(Profile::Debug),
+        _ => Ok(Profile::Release),
+    }
+}
+
+/// 去掉 `--release`/`--debug`：profile 由 xtask 决定怎么传给下游。
+fn without_profile(args: &[String]) -> Vec<String> {
+    args.iter()
+        .filter(|a| a.as_str() != "--release" && a.as_str() != "--debug")
+        .cloned()
+        .collect()
+}
+
 /// 全平台打包：一个平台失败不影响其余平台，最后统一报告。
 ///
 /// 每个平台仍然是原来那个子命令（`mac`/`windows`/`android`/`ios`），这里只负责顺序与汇总；
 /// macOS 一律产出 dmg，因为 `all` 的目标就是「一次拿到所有交付物」。
+/// 打包产物就是交付物，所以默认 release；要 debug 得显式 `--debug`。
 fn all(root: &Path, rest: &[String]) -> Result<(), String> {
-    let mac_args = with_dmg(rest);
+    let flags = all_flags(rest)?;
+    let mac_args = with_dmg(&flags);
     let mut failed = Vec::new();
-    let mut step = |label: &'static str, args: &[String], run: fn(&Path, &[String]) -> Result<(), String>| {
-        println!("\n==> {label}");
-        if let Err(why) = run(root, args) {
-            eprintln!("!! {label} 失败：{why}");
-            failed.push(label);
-        }
-    };
+    let mut step =
+        |label: &'static str, args: &[String], run: fn(&Path, &[String]) -> Result<(), String>| {
+            println!("\n==> {label}");
+            let started = std::time::Instant::now();
+            match run(root, args) {
+                Ok(()) => println!(
+                    "<== {label} 完成（{:.0}s）",
+                    started.elapsed().as_secs_f64()
+                ),
+                Err(why) => {
+                    let took = started.elapsed().as_secs_f64();
+                    eprintln!("!! {label} 失败（{took:.0}s）：{why}");
+                    failed.push((label, why));
+                }
+            }
+        };
     step("macOS", &mac_args, mac);
-    step("Windows", rest, windows);
-    step("Android", rest, android);
-    step("iOS", rest, ios);
+    step("Windows", &flags, windows);
+    step("Android", &flags, android);
+    step("iOS", &flags, ios);
     match failure_summary(&failed) {
         Some(why) => Err(why),
-        None => Ok(()),
+        None => {
+            println!("\n全部完成，产物在 {}", root.join("dist").display());
+            Ok(())
+        }
     }
+}
+
+/// `all` 只接受每个平台都认的开关：`--dmg`/`--abi`/`--out` 这类参数混进来，别的平台
+/// 那一步会把它原样交给 `rune`，直接 `unknown argument` 失败。
+fn all_flags(rest: &[String]) -> Result<Vec<String>, String> {
+    for arg in rest {
+        match arg.as_str() {
+            "--release" | "--debug" | "--dry-run" => {}
+            other => {
+                return Err(format!(
+                    "cargo pkg all 只接受 --release / --debug / --dry-run；`{other}` 请用\
+                     对应的子命令（cargo pkg mac / android / ios / windows）"
+                ));
+            }
+        }
+    }
+    profile_of(rest)?;
+    Ok(rest.to_vec())
 }
 
 /// macOS 那一步总带 `--dmg`；重复的 `--dmg` 会让下游收到两遍。
@@ -97,13 +170,20 @@ fn with_dmg(rest: &[String]) -> Vec<String> {
     args
 }
 
-/// 全部成功返回 `None`，否则一行说明哪些平台失败。
-fn failure_summary(failed: &[&str]) -> Option<String> {
-    match failed {
-        [] => None,
-        [one] => Some(format!("1 个平台打包失败：{one}")),
-        many => Some(format!("{} 个平台打包失败：{}", many.len(), many.join("、"))),
+/// 全部成功返回 `None`，否则一行说明哪些平台失败，并带上各自的原因。
+fn failure_summary(failed: &[(&str, String)]) -> Option<String> {
+    if failed.is_empty() {
+        return None;
     }
+    let reasons: Vec<String> = failed
+        .iter()
+        .map(|(label, why)| format!("{label}（{why}）"))
+        .collect();
+    Some(format!(
+        "{} 个平台打包失败：{}",
+        failed.len(),
+        reasons.join("、")
+    ))
 }
 
 // ---------------------------------------------------------------- Rune CLI
@@ -218,20 +298,26 @@ fn rune(root: &Path, args: &[String], envs: &[(&str, String)]) -> Result<(), Str
 /// 这里先铺 staging 目录（app + Applications 符号链接）再压成 UDZO，双击就能拖拽安装。
 struct MacArgs {
     dmg: bool,
-    release: bool,
+    debug: bool,
+    dry_run: bool,
     passthrough: Vec<String>,
 }
 
 fn mac(root: &Path, args: &[String]) -> Result<(), String> {
     let mut parsed = MacArgs {
         dmg: false,
-        release: false,
+        debug: profile_of(args)? == Profile::Debug,
+        dry_run: false,
         passthrough: Vec::new(),
     };
     for arg in args {
         match arg.as_str() {
-            "--release" => parsed.release = true,
+            "--release" | "--debug" => {}
             "--dmg" => parsed.dmg = true,
+            "--dry-run" => {
+                parsed.dry_run = true;
+                parsed.passthrough.push(arg.clone());
+            }
             other => parsed.passthrough.push(other.to_string()),
         }
     }
@@ -241,7 +327,7 @@ fn mac(root: &Path, args: &[String]) -> Result<(), String> {
 fn run_mac(root: &Path, parsed: MacArgs) -> Result<(), String> {
     let mut argv = vec!["bundle".to_string()];
     argv.extend(parsed.passthrough);
-    if !parsed.release {
+    if parsed.debug {
         argv.push("--debug".to_string());
     }
     if !argv.iter().any(|a| a == "--format") {
@@ -254,7 +340,7 @@ fn run_mac(root: &Path, parsed: MacArgs) -> Result<(), String> {
         argv.push(version_code(&cargo_version(root)?)?.to_string());
     }
     rune(root, &argv, &[])?;
-    if parsed.dmg {
+    if parsed.dmg && !parsed.dry_run {
         write_dmg(root)?;
     }
     Ok(())
@@ -326,19 +412,23 @@ fn write_dmg(_root: &Path) -> Result<(), String> {
 fn android(root: &Path, args: &[String]) -> Result<(), String> {
     let envs = kotlin_env(root)?;
     let mut argv = vec!["android".to_string(), "build".to_string()];
-    argv.extend(args.iter().cloned());
+    // 上游只有 `--release`，debug 就是不传。
+    if profile_of(args)? == Profile::Release {
+        argv.push("--release".to_string());
+    }
+    argv.extend(without_profile(args));
     rune(root, &argv, &envs)
 }
 
 /// iOS：上游没有对应命令，直接用 rustup 目标 + `xcodebuild -create-xcframework` 出模板。
 fn ios(root: &Path, args: &[String]) -> Result<(), String> {
-    let mut release = false;
+    let debug = profile_of(args)? == Profile::Debug;
     let mut dry_run = false;
     let mut out = root.join("dist");
     let mut i = 0;
     while i < args.len() {
         match args[i].as_str() {
-            "--release" => release = true,
+            "--release" | "--debug" => {}
             "--dry-run" => dry_run = true,
             "--out" => {
                 i += 1;
@@ -352,12 +442,15 @@ fn ios(root: &Path, args: &[String]) -> Result<(), String> {
 
     let version = cargo_version(root)?;
     let code = version_code(&version)?;
+    // 两个目标共用 target/ios：host 侧的 build 脚本与 proc-macro 只编一份，device 与
+    // sim 切换时复用；分成 ios-device/ios-sim 两个 target 目录会把 host 依赖编两遍。
+    let target_dir = "target/ios";
     let targets = [
-        ("aarch64-apple-ios", "target/ios-device", "iphoneos"),
-        ("aarch64-apple-ios-sim", "target/ios-sim", "iphonesimulator"),
+        ("aarch64-apple-ios", "iphoneos"),
+        ("aarch64-apple-ios-sim", "iphonesimulator"),
     ];
     let installed = installed_rustup_targets()?;
-    for (target, _, _) in targets {
+    for (target, _) in targets {
         if !installed.iter().any(|t| t == target) {
             return Err(format!(
                 "缺少 Rust 目标 {target}：rustup target add {target}"
@@ -376,12 +469,14 @@ fn ios(root: &Path, args: &[String]) -> Result<(), String> {
         }
     }
 
-    let profile = if release { "release" } else { "debug" };
+    let profile = if debug { "debug" } else { "release" };
     if dry_run {
         println!("版本：{version}（{code}），profile：{profile}");
-        for (target, dir, _) in targets {
-            let release_flag = if release { " --release" } else { "" };
-            println!("构建：cargo build --target {target} --lib --target-dir {dir}{release_flag}");
+        for (target, _) in targets {
+            let release_flag = if debug { "" } else { " --release" };
+            println!(
+                "构建：cargo build --target {target} --lib --target-dir {target_dir}{release_flag}"
+            );
         }
         println!(
             "产物：{}/ios/Ander.xcframework（无 xcodebuild 时为 {}/ios/lib/<sdk>/）",
@@ -391,16 +486,16 @@ fn ios(root: &Path, args: &[String]) -> Result<(), String> {
         return Ok(());
     }
 
-    for (target, dir, _) in targets {
+    for (target, _) in targets {
         let mut argv = vec![
             "build".to_string(),
             "--target".to_string(),
             target.to_string(),
             "--lib".to_string(),
             "--target-dir".to_string(),
-            dir.to_string(),
+            target_dir.to_string(),
         ];
-        if release {
+        if !debug {
             argv.push("--release".to_string());
         }
         run_env(
@@ -419,7 +514,12 @@ fn ios(root: &Path, args: &[String]) -> Result<(), String> {
 
     let libs: Vec<PathBuf> = targets
         .iter()
-        .map(|(target, dir, _)| root.join(dir).join(target).join(profile).join("libander.a"))
+        .map(|(target, _)| {
+            root.join(target_dir)
+                .join(target)
+                .join(profile)
+                .join("libander.a")
+        })
         .collect();
     for lib in &libs {
         if !lib.is_file() {
@@ -459,7 +559,7 @@ fn ios(root: &Path, args: &[String]) -> Result<(), String> {
             root,
         )?;
     } else {
-        for (lib, (_, _, sdk)) in libs.iter().zip(targets) {
+        for (lib, (_, sdk)) in libs.iter().zip(targets) {
             let dir = stage.join("lib").join(sdk);
             fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
             fs::copy(lib, dir.join("libander.a")).map_err(|e| e.to_string())?;
@@ -516,11 +616,7 @@ fn command_exists(program: &str) -> bool {
 
 /// Windows：交叉编译产物存在时直接打包，否则交给 rune 在当前主机上构建。
 fn windows(root: &Path, args: &[String]) -> Result<(), String> {
-    let profile = if args.iter().any(|a| a == "--debug") {
-        "debug"
-    } else {
-        "release"
-    };
+    let profile = profile_of(args)?.dir();
     let exe = root
         .join("target/x86_64-pc-windows-msvc")
         .join(profile)
@@ -533,11 +629,10 @@ fn windows(root: &Path, args: &[String]) -> Result<(), String> {
         "--format".to_string(),
         "win-zip,win-setup".to_string(),
     ];
-    // `--release` 是 bundle 的默认 profile，上游不认这个开关；`--debug` 原样传。
+    // `--release` 是 bundle 的默认 profile，上游不认这个开关；`--debug`/`--dry-run` 原样传。
     for arg in args {
         match arg.as_str() {
             "--release" => {}
-            "--debug" => argv.push("--debug".to_string()),
             other => argv.push(other.to_string()),
         }
     }
@@ -546,8 +641,13 @@ fn windows(root: &Path, args: &[String]) -> Result<(), String> {
         argv.push("--bin-path".to_string());
         argv.push(exe.to_string_lossy().into_owned());
     } else if !exe.is_file() && !cfg!(windows) {
+        let release = if profile == "release" {
+            "--release "
+        } else {
+            ""
+        };
         return Err(format!(
-            "缺少 {}：先交叉编译（cargo xwin build --target x86_64-pc-windows-msvc）\
+            "缺少 {}：先交叉编译（cargo xwin build {release}--target x86_64-pc-windows-msvc）\
              或在 Windows 上执行 cargo pkg windows",
             exe.display()
         ));
@@ -798,7 +898,8 @@ fn icons(root: &Path) -> Result<(), String> {
     if !src.is_file() {
         return Err("缺少 assets/icon-1024.png（先用 SVG 工具从 assets/icon.svg 导出）".into());
     }
-    let tmp = std::env::temp_dir().join("ander-iconset");
+    // 带 pid：两个终端同时跑 `cargo pkg icons` 不会互删对方的中间产物。
+    let tmp = std::env::temp_dir().join(format!("ander-iconset-{}", std::process::id()));
     let _ = fs::remove_dir_all(&tmp);
     fs::create_dir_all(&tmp).map_err(|e| e.to_string())?;
 
@@ -873,6 +974,7 @@ fn icons(root: &Path) -> Result<(), String> {
     }
     fs::write(root.join("packaging/windows/ander.ico"), ico(&images)).map_err(|e| e.to_string())?;
 
+    let _ = fs::remove_dir_all(&tmp);
     println!("图标已重生成：icns / 256 png / android mipmap / ios appiconset / windows ico");
     Ok(())
 }
@@ -907,15 +1009,17 @@ fn ico(images: &[(u32, Vec<u8>)]) -> Vec<u8> {
 /// 测试 + 三个场景的无头快照；快照强制 CPU 渲染（老 macOS 的 Metal 探测会崩）。
 fn verify(root: &Path) -> Result<(), String> {
     run("cargo", &["test"], root)?;
+    // 三个场景共用一个二进制：`cargo run` 每种场景都要再走一遍 cargo 的锁与版本检查。
+    run("cargo", &["build"], root)?;
+    let bin = root
+        .join("target/debug")
+        .join(format!("ander{}", env::consts::EXE_SUFFIX));
     let out = std::env::temp_dir();
     for scene in ["home", "settings", "rent"] {
         let png = out.join(format!("ander-verify-{scene}.png"));
         let _ = fs::remove_file(&png);
-        let status = Command::new("cargo")
+        let status = Command::new(&bin)
             .args([
-                "run",
-                "--quiet",
-                "--",
                 "--snap",
                 &png.to_string_lossy(),
                 "--scene",
@@ -957,15 +1061,48 @@ mod tests {
     fn all_packaging_always_asks_for_the_dmg() {
         assert_eq!(with_dmg(&["--release".into()]), ["--release", "--dmg"]);
         // 已经写了 dmg 就不重复：重复参数会让下游命令拿到两遍。
-        assert_eq!(with_dmg(&["--release".into(), "--dmg".into()]), ["--release", "--dmg"]);
+        assert_eq!(
+            with_dmg(&["--release".into(), "--dmg".into()]),
+            ["--release", "--dmg"]
+        );
+    }
+
+    #[test]
+    fn all_packaging_accepts_only_global_flags() {
+        assert!(all_flags(&[]).unwrap().is_empty());
+        assert_eq!(all_flags(&["--debug".into()]).unwrap(), ["--debug"]);
+        assert_eq!(all_flags(&["--dry-run".into()]).unwrap(), ["--dry-run"]);
+        // 平台专属开关混进 all 会让别的平台收到不认识的参数：`rune bundle --dmg`
+        // 直接报 unknown argument，整步失败。
+        let err = all_flags(&["--dmg".into()]).unwrap_err();
+        assert!(err.contains("--dmg"), "{err}");
+        assert!(all_flags(&["--release".into(), "--debug".into()]).is_err());
+    }
+
+    #[test]
+    fn subcommands_default_to_release_and_take_debug_opt_in() {
+        // 打包命令的产物就是交付物：不写开关按 release，`--debug` 才给调试版。
+        assert_eq!(profile_of(&[]), Ok(Profile::Release));
+        assert_eq!(profile_of(&["--debug".into()]), Ok(Profile::Debug));
+        assert_eq!(profile_of(&["--release".into()]), Ok(Profile::Release));
+        assert!(profile_of(&["--release".into(), "--debug".into()]).is_err());
     }
 
     #[test]
     fn all_packaging_summarizes_only_real_failures() {
         assert_eq!(failure_summary(&[]), None);
+        let one = [("Windows", "缺少 ander.exe".to_string())];
         assert_eq!(
-            failure_summary(&["Windows", "iOS"]).as_deref(),
-            Some("2 个平台打包失败：Windows、iOS")
+            failure_summary(&one).as_deref(),
+            Some("1 个平台打包失败：Windows（缺少 ander.exe）")
+        );
+        let two = [
+            ("Windows", "缺少 ander.exe".to_string()),
+            ("iOS", "未生成 libander.a".to_string()),
+        ];
+        assert_eq!(
+            failure_summary(&two).as_deref(),
+            Some("2 个平台打包失败：Windows（缺少 ander.exe）、iOS（未生成 libander.a）")
         );
     }
 
