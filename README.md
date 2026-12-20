@@ -136,7 +136,7 @@ cargo pkg ios     [-o DIR]
 |---|---|---|---|
 | macOS | `cargo pkg-mac` | `Ander.app`、`ander-macos-<arch>.dmg` | macOS |
 | Windows | `cargo pkg-win` | `ander-windows-<arch>.zip`、`-setup.exe` | Windows，或任意主机（自动 cargo-xwin） |
-| Linux | `cargo pkg-linux` | `ander_<version>_amd64.deb`（或 `arm64`） | Linux 主机，或任意主机 + zig/cargo-zigbuild |
+| Linux | `cargo pkg-linux` | `ander_<version>_amd64.deb`（或 `arm64`） | Linux 主机；或任意主机 + zig/cargo-zigbuild（自动 zigbuild） |
 | Android | `cargo pkg-android` | `ander-<abi>.apk` | SDK/NDK/JDK，任意主机 |
 | iOS | `cargo pkg-ios` | `ios/Ander.xcframework`（或 `lib/`）、`Ander-ios.zip` | macOS + Xcode |
 | Web | `cargo pkg-wasm` | `web/index.html`、`web/ander.js`、`web/ander_bg.wasm`、`web/*.ttf` | 任意主机 + rustup 的 wasm32 目标 + 同版本的 wasm-bindgen-cli |
@@ -297,7 +297,7 @@ Xcode 里新建 iOS App，链接上面的静态库与系统框架 `UIKit`、`Qua
 ```sh
 cargo pkg-linux                     # → dist/ander_0.1.0_amd64.deb（默认只出 deb）
 cargo pkg linux --format appimage   # AppImage（需要 appimagetool 在 PATH）
-cargo pkg-linux --dry-run --target x86_64-unknown-linux-gnu   # 任意主机可看计划与预计路径
+cargo pkg-linux --dry-run           # 任意主机可看计划与预计路径
 ```
 
 产物目录取 `rune.toml` 的 `[bundle] out_dir = "dist"`，`-o/--out-dir` 可单次覆盖；
@@ -305,14 +305,17 @@ deb 名是 `<包名>_<版本>_<deb 架构>.deb`（x86_64 → `amd64`，aarch64 �
 Linux 桌面的图标与分类由 `cargo pkg` 覆盖成 `assets/icon.svg` 与 FreeDesktop 的 `Utility`
 （`rune.toml` 里的 `.icns` 和 UTI 只适合 macOS）。
 
-没有 Linux 机器也能交叉打包（本仓库实测 macOS x86_64）：
+没有 Linux 机器也能直接打（本仓库在 macOS x86_64 实测）：
 
 ```sh
 brew install zig                      # 或 pip install ziglang 后把 zig 放进 PATH
 cargo install cargo-zigbuild --locked
 rustup target add x86_64-unknown-linux-gnu
-cargo pkg-linux --target x86_64-unknown-linux-gnu   # → dist/ander_0.1.0_amd64.deb
+cargo pkg-linux                       # → dist/ander_0.1.0_amd64.deb
 ```
+
+非 Linux 主机默认交叉到与宿主机同架构的 Linux 目标（x86_64 → x86_64-unknown-linux-gnu，
+arm64 → aarch64-unknown-linux-gnu）；要显式指定时用 `--target`。
 
 xtask 先 `cargo zigbuild` 出 Linux ELF，再用 `--bin-path` 让 `rune bundle` 直接打包，
 避免在非 Linux 主机上重新跑一次链接不上的 cargo build。
