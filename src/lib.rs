@@ -6,8 +6,9 @@
 //! - [`theme`]：深浅调色板；
 //! - [`plugins`]：工具插件注册表，每个工具是一个自包含模块；
 //! - [`settings`]：设置页（外观跟随系统 / 浅色 / 深色）；
+//! - [`toast`]：右下角轻提示（成功 / 告警 / 失败 / 信息），默认三秒，可配置停留时间；
 //! - [`ui`]：与业务无关的排版、金额格式化等小工具；
-//! - [`screenshot`]：整窗截图，供系统分享面板使用（macOS 实现）。
+//! - [`screenshot`]：整页截图、临时文件与分享 / 剪贴板出口。
 
 #![deny(unsafe_code)]
 
@@ -18,6 +19,7 @@ pub mod screenshot;
 pub mod settings;
 pub mod state;
 pub mod theme;
+pub mod toast;
 pub mod ui;
 
 /// 启动应用（桌面、Android、iOS、Web 共用）。

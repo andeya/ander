@@ -8,16 +8,16 @@
 use std::cell::Cell;
 
 use rune::{
-    App, AppSpec, Cx, El, Env, GridTrack, KeyEvent, QuitResponse, Runtime, TextEdit, Tx, col, el,
-    row, text,
+    App, AppSpec, Cx, El, Env, GridTrack, KeyEvent, QuitResponse, Runtime, Tx, col, el, row, text,
 };
 use rune_kit::shell::{Sidebar, SidebarRow, SidebarSection, SidebarToggle, SplitView, Toolbar};
-use rune_kit::{Callout, ControlSize, IconButton, IconButtonVariant, Kit, TextInput};
+use rune_kit::{ControlSize, IconButton, IconButtonVariant, Kit, TextInput};
 
 use crate::icons;
 use crate::plugins::{self, Group, Tool};
-use crate::state::{AppState, MOBILE_WIDTH, Screen, ShareStatus, VERSION, init, poll};
+use crate::state::{AppState, MOBILE_WIDTH, Screen, VERSION, init, poll};
 use crate::theme::{ThemeMode, kit};
+use crate::toast::ToastLevel;
 use crate::ui;
 
 pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
@@ -34,11 +34,17 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
     });
     // 搜索只在每帧过滤一次：侧边栏与首页网格共用同一份结果。
     let tools = plugins::visible(s.search.text.trim());
-    if width < MOBILE_WIDTH {
-        mobile(s, cx, &k, &tools)
+    let base = if width < MOBILE_WIDTH {
+        // 截图没有顶栏，内容区要补回标题；屏幕上有顶栏就不重复。
+        let compact = !CAPTURING.with(Cell::get);
+        mobile(s, cx, &k, &tools, compact)
     } else {
         desktop(s, cx, &k, width, &tools)
-    }
+    };
+    // 提示挂在窗口根节点的覆盖层里：不占页面布局，滚动与切页都不影响它。
+    // 即使没有提示也保留根容器，避免第一条提示出现时重挂整页、把滚动位置冲回顶部。
+    let region = (!s.toasts.is_empty()).then(|| s.toasts.region(&k, cx));
+    rune_kit::root(base, region)
 }
 
 // ---------------------------------------------------------------- 桌面端
@@ -71,7 +77,7 @@ fn desktop(
     let toolbar = Toolbar::new().title("Ander").trailing(trailing);
 
     SplitView::new(ui::page_scroll(
-        page(s, k, cols, tools).padding(ui::PAGE_PAD),
+        page(s, k, cols, tools, false).padding(ui::PAGE_PAD),
     ))
     .sidebar(
         &s.sidebar,
@@ -233,6 +239,23 @@ struct FrameMetrics {
 
 thread_local! {
     static FRAME: Cell<FrameMetrics> = const { Cell::new(FrameMetrics { width: 0.0, height: 0.0, env: Env::new(true, 1.0), safe: [0.0; 4] }) };
+    /// 离屏重画时置位：截图里没有顶栏，页面必须自己带标题。
+    static CAPTURING: Cell<bool> = const { Cell::new(false) };
+}
+
+/// 截图期间置位，离开作用域自动还原（和别的离屏渲染互不干扰）。
+struct Capturing(bool);
+
+impl Capturing {
+    fn enter() -> Self {
+        Capturing(CAPTURING.with(|c| c.replace(true)))
+    }
+}
+
+impl Drop for Capturing {
+    fn drop(&mut self) {
+        CAPTURING.with(|c| c.set(self.0));
+    }
 }
 
 /// 截整页 → 系统分享面板；没有分享面板的平台 → 位图剪贴板（粘贴进聊天窗口）。
@@ -244,33 +267,45 @@ thread_local! {
 /// 211px，且同一进程内不再恢复）。所以每次按需新建一个离屏运行时，用同一尺寸 / 缩放 /
 /// 安全区把同一状态重画一帧再截：结果只由状态决定，和屏幕上滚动到哪、键盘开没开无关。
 fn share_shot(s: &mut AppState, tx: &mut Tx) {
-    s.share = ShareStatus::Idle;
     let label = screen_title(s).to_owned();
     let share_sheet = crate::screenshot::share_sheet();
     let png = match capture_page(s) {
         Ok(png) => png,
-        Err(why) => return s.share = ShareStatus::Failed(why),
+        Err(why) => {
+            s.toasts.show_with(ToastLevel::Error, "截图失败", why, tx);
+            return;
+        }
     };
     match delivery(&label, png, share_sheet) {
         Ok(Delivery::Share(path)) => tx.share(
-            share_payload(path),
+            share_payload(path.clone()),
             "share-shot",
-            |s: &mut AppState, result, _| {
-                s.share = match result {
-                    Ok(_) => ShareStatus::Idle,
-                    Err(err) => ShareStatus::Failed(share_error_text(err)),
-                };
-            },
+            move |s, result, tx| finish_share(path, result, s, tx),
         ),
         Ok(Delivery::Clipboard(offer)) => {
-            tx.copy_formats_then(offer, |s: &mut AppState, result, _| {
-                s.share = match result {
-                    Ok(()) => ShareStatus::Copied,
-                    Err(err) => ShareStatus::Failed(format!("复制到剪贴板失败：{err}")),
-                };
+            tx.copy_formats_then(offer, |s: &mut AppState, result, tx| match result {
+                Ok(()) => {
+                    s.toasts.show_with(
+                        ToastLevel::Success,
+                        "整页截图已复制到剪贴板",
+                        "在聊天窗口里粘贴即可发送。",
+                        tx,
+                    );
+                }
+                Err(err) => {
+                    s.toasts
+                        .show_with(ToastLevel::Error, "复制到剪贴板失败", err.to_string(), tx);
+                }
             })
         }
-        Err(why) => s.share = ShareStatus::Failed(why),
+        Err(why) => {
+            let title = if share_sheet {
+                "分享失败"
+            } else {
+                "复制到剪贴板失败"
+            };
+            s.toasts.show_with(ToastLevel::Error, title, why, tx);
+        }
     }
 }
 
@@ -278,24 +313,36 @@ fn share_shot(s: &mut AppState, tx: &mut Tx) {
 fn capture_page(s: &AppState) -> Result<Vec<u8>, String> {
     let frame = FRAME.with(|f| f.get());
     if frame.width <= 0.0 || frame.height <= 0.0 {
-        return Err("截图失败：窗口还没有量出尺寸".to_owned());
+        return Err("窗口还没有量出尺寸".to_owned());
     }
-    let mut state = crate::state::init_with(rune::prefs::Prefs::memory());
-    state.screen = s.screen;
-    state.search = TextEdit::new(s.search.text.clone());
-    state.theme = s.theme;
-    state.sidebar = s.sidebar;
-    state.tools.rent = plugins::rent::State {
-        base: TextEdit::new(s.tools.rent.base.text.clone()),
-        total: TextEdit::new(s.tools.rent.total.text.clone()),
-    };
-    let mut rt = Runtime::new(state, view, (frame.width, frame.height), frame.env);
+    let mut rt = Runtime::new(
+        s.page_snapshot(),
+        view,
+        (frame.width, frame.height),
+        frame.env,
+    );
     rt.set_safe_area(frame.safe);
+    let _capturing = Capturing::enter();
     rt.frame(0.0);
     rt.capture_subtree_pixels(PAGE_BODY)
-        .map_err(|why| format!("截图失败：{why}"))?
+        .map_err(|why| format!("页面绘制失败：{why}"))?
         .to_png()
         .map_err(|e| format!("编码 PNG 失败：{e}"))
+}
+
+/// 分享面板收工后删掉临时 PNG：房租/收入这类截图不该留在 `/tmp` 里被别的进程翻到。
+/// 用户取消也算收工；只有出错才额外弹提示。
+fn finish_share(
+    path: std::path::PathBuf,
+    result: rune::ShareResult,
+    s: &mut AppState,
+    tx: &mut Tx,
+) {
+    let _ = std::fs::remove_file(&path);
+    if let Err(err) = result {
+        s.toasts
+            .show_with(ToastLevel::Error, "分享失败", share_error_text(err), tx);
+    }
 }
 
 /// 一张整页 PNG 的去向：有分享面板就落盘交出去，没有就做成剪贴板位图。
@@ -343,7 +390,13 @@ fn screen_title(s: &AppState) -> &'static str {
 
 // ---------------------------------------------------------------- 移动端
 
-fn mobile(s: &AppState, cx: &mut Cx<AppState>, k: &Kit, tools: &[&'static Tool]) -> El {
+fn mobile(
+    s: &AppState,
+    cx: &mut Cx<AppState>,
+    k: &Kit,
+    tools: &[&'static Tool],
+    compact: bool,
+) -> El {
     let [top, right, bottom, left] = cx.safe_area();
     let keyboard = cx.keyboard_inset();
     let pad = 16.0;
@@ -355,7 +408,7 @@ fn mobile(s: &AppState, cx: &mut Cx<AppState>, k: &Kit, tools: &[&'static Tool])
         .pb(bottom.max(keyboard))
         .child(mobile_header(s, k, left, right))
         .child(ui::page_scroll(
-            page(s, k, 1, tools)
+            page(s, k, 1, tools, compact)
                 .padding(pad)
                 .pl(left.max(pad))
                 .pr(right.max(pad)),
@@ -387,7 +440,8 @@ fn mobile_header(s: &AppState, k: &Kit, left: f32, right: f32) -> El {
             text(screen_title(s))
                 .font(ui::display(k, 16.0))
                 .color(k.c.text_base)
-                .pl(if s.screen == Screen::Home { 6.0 } else { 0.0 }),
+                .pl(if s.screen == Screen::Home { 6.0 } else { 0.0 })
+                .key("mobile-title"),
         )
         .child(el().grow(1.0))
         .child(share_button(k))
@@ -416,8 +470,16 @@ fn mobile_header(s: &AppState, k: &Kit, left: f32, right: f32) -> El {
 /// 整页截图的抓取目标：这一层是页面的完整高度，外面还有滚动容器的裁切。
 const PAGE_BODY: &str = "page-body";
 
-fn page(s: &AppState, k: &Kit, cols: usize, tools: &[&'static Tool]) -> El {
+fn page(s: &AppState, k: &Kit, cols: usize, tools: &[&'static Tool], compact: bool) -> El {
     let wide = cols > 1;
+    // 移动端顶栏已经写了页面名，内容区只留说明，别在同一屏重复两遍标题。
+    let header = |icon, title, subtitle| {
+        if compact {
+            ui::page_caption(k, subtitle)
+        } else {
+            ui::page_header(k, icon, title, subtitle)
+        }
+    };
     // 自己铺底色：子树截图不带上层背景，透明底在聊天里就是一片黑。桌面的主卡与移动端
     // 外壳背的都是 `bg_base`，这里铺同一种颜色，页面看上去不变。
     let mut body = col()
@@ -425,26 +487,10 @@ fn page(s: &AppState, k: &Kit, cols: usize, tools: &[&'static Tool]) -> El {
         .w_full()
         .fill(k.c.bg_base)
         .gap(ui::GAP_SECTION);
-    body = match &s.share {
-        ShareStatus::Idle => body,
-        ShareStatus::Copied => body.child(
-            Callout::success()
-                .title("整页截图已复制到剪贴板")
-                .description("在聊天窗口里粘贴即可发送。")
-                .build(k),
-        ),
-        ShareStatus::Failed(why) => body.child(
-            Callout::danger()
-                .title("截图分享失败")
-                .description(why)
-                .build(k),
-        ),
-    };
     match s.screen {
         Screen::Home => {
             body = body
-                .child(ui::page_header(
-                    k,
+                .child(header(
                     &icons::HOME,
                     "工作台",
                     "把日常小事，做成顺手的工具。",
@@ -454,19 +500,18 @@ fn page(s: &AppState, k: &Kit, cols: usize, tools: &[&'static Tool]) -> El {
         Screen::Tool(id) => match plugins::find(id) {
             Some(t) => {
                 body = body
-                    .child(ui::page_header(k, t.icon, t.title, t.blurb))
+                    .child(header(t.icon, t.title, t.blurb))
                     .child((t.render)(s, k, wide));
             }
             None => {
-                body = body.child(ui::empty(
-                    k,
-                    &icons::GEAR,
-                    "工具不存在",
-                    "它可能已经被移除。",
-                ))
+                body = body.child(if compact {
+                    ui::page_caption(k, "这个工具可能已经被移除。")
+                } else {
+                    ui::empty(k, &icons::GEAR, "工具不存在", "它可能已经被移除。")
+                })
             }
         },
-        Screen::Settings => body = body.child(crate::settings::page(s, k)),
+        Screen::Settings => body = body.child(crate::settings::page(s, k, compact)),
     }
     body
 }
@@ -571,8 +616,92 @@ fn back(s: &mut AppState, ev: rune::BackGestureEvent, tx: &mut Tx) -> bool {
     true
 }
 
+/// Rune 自带文案（输入框右键菜单、窗口按钮、原生菜单）默认英文；应用整体是中文，
+/// 启动时统一命名，别让用户在中文界面里遇到「Cut / Copy / Close」。
+fn localize_labels() {
+    rune::labels::set_locale("zh-CN");
+    rune::set_labels(|label| {
+        use rune::Label::*;
+        Some(
+            match label {
+                Cut => "剪切",
+                Copy => "复制",
+                Paste => "粘贴",
+                SelectAll => "全选",
+                Undo => "撤销",
+                Redo => "重做",
+                LearnSpelling => "添加到词典",
+                NoGuesses => "没有拼写建议",
+                Spellcheck => "检查拼写",
+                SpellcheckLanguages => "拼写检查语言",
+                Menu("Edit") => "编辑",
+                Menu("Window") => "窗口",
+                Minimize => "最小化",
+                Maximize => "最大化",
+                Restore => "还原",
+                Zoom => "缩放",
+                Close => "关闭",
+                BringAllToFront => "全部置于顶层",
+                StartDictation => "开始听写",
+                EmojiAndSymbols => "表情与符号",
+                SpellingAndGrammar => "拼写与语法",
+                CheckSpellingWhileTyping => "键入时检查拼写",
+                Substitutions => "替换",
+                SmartQuotes => "智能引号",
+                SmartDashes => "智能破折号",
+                TextReplacement => "文本替换",
+                About(name) => return Some(format!("关于 {name}")),
+                Services => "服务",
+                Hide(name) => return Some(format!("隐藏 {name}")),
+                HideOthers => "隐藏其他",
+                ShowAll => "全部显示",
+                Quit(name) => return Some(format!("退出 {name}")),
+                OpenLink => "打开链接",
+                CopyLink => "复制链接",
+                SaveImageAs => "存储图像为…",
+                CopyImage => "复制图像",
+                CopyImageAddress => "复制图像地址",
+                Clear => "清空",
+                CloseTab => "关闭标签页",
+                Working => "处理中",
+                NeedsAttention => "需要注意",
+                Unread => "未读",
+                Failed => "失败",
+                Saved => "已保存",
+                Loading => "正在加载",
+                Search(None) => "搜索",
+                Search(Some(name)) => return Some(format!("搜索 {name}")),
+                ZoomIn => "放大",
+                ZoomOut => "缩小",
+                ZoomToFit => "适应窗口",
+                ContextMenu => "上下文菜单",
+                MoveUp => "上移",
+                MoveDown => "下移",
+                PreviousMatch => "上一处",
+                NextMatch => "下一处",
+                NoMatches => "没有匹配项",
+                MatchCount(current, total) => {
+                    return Some(format!("第 {current} 项，共 {total} 项"));
+                }
+                ExpandFold(line) => return Some(format!("展开第 {line} 行的折叠")),
+                CollapseFold(line) => return Some(format!("收起第 {line} 行的折叠")),
+                TextInput => "文本输入框",
+                PasswordInput => "密码输入框",
+                ResizeColumn(column) => return Some(format!("调整「{column}」列宽")),
+                ResizeColumnHint => "拖动，或按左右方向键调整；回车自动适应",
+                Cancel => "取消",
+                MoreNestedLines(n) => return Some(format!("另有 {n} 行")),
+                // 语言名与按键名由系统按 `set_locale` 给中文，不要硬编码。
+                _ => return None,
+            }
+            .to_owned(),
+        )
+    });
+}
+
 /// 构造应用（桌面 `run` 与 iOS `view_app` 共用同一份配置）。
 pub fn app() -> App<AppState> {
+    localize_labels();
     // 运行时图标：Dock / 任务栏 / 窗口。打包成 .app 后以 Info.plist 的 icns 为准，无头运行不设置。
     if let Err(err) = rune::set_app_icon(include_bytes!("../assets/icon-256.png").to_vec()) {
         eprintln!("rune: 应用图标加载失败: {err}");

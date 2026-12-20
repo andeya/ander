@@ -11,6 +11,7 @@ use rune_kit::shell::PaneState;
 
 use crate::plugins::{self, Tools};
 use crate::theme::ThemeMode;
+use crate::toast::{ToastTimeout, Toasts};
 
 /// 偏好文件命名空间。
 pub const APP_ID: &str = "dev.ander.app";
@@ -47,25 +48,14 @@ pub(crate) fn screen_from_key(key: Option<&str>) -> Screen {
     }
 }
 
-/// 最近一次「整页截图」的去向。只活在内存里：下次截图时重置。
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub enum ShareStatus {
-    /// 什么都没发生，或分享面板已经接手。
-    #[default]
-    Idle,
-    /// 这个平台没有系统分享面板，整页已经复制成位图。粘贴即可发出去。
-    Copied,
-    /// 截图、编码、落盘或分享哪一步失败了。
-    Failed(String),
-}
-
 pub struct AppState {
     pub screen: Screen,
     pub search: TextEdit,
     pub theme: ThemeMode,
     pub tools: Tools,
     pub sidebar: PaneState,
-    pub share: ShareStatus,
+    /// 右下角的轻提示队列，按设置的停留时间自动消失（默认三秒）。
+    pub toasts: Toasts,
     prefs: Prefs,
     dirty: bool,
 }
@@ -93,6 +83,29 @@ impl AppState {
         self.touch(tx);
     }
 
+    /// 改提示停留时间：写入偏好，并让已显示的提示按新时长重新计时。
+    pub fn set_toast_timeout(&mut self, timeout: ToastTimeout, tx: &mut Tx) {
+        if self.toasts.timeout() == timeout {
+            return;
+        }
+        self.toasts.set_timeout(timeout, tx);
+        self.touch(tx);
+    }
+
+    /// 离屏截图用的状态副本：只保留决定画面的状态，偏好写回与提示队列不参与。
+    ///
+    /// 页面新增影响画面的字段时在这里补一行；工具状态靠 `Clone` 整体复制，外壳不需要
+    /// 知道每个工具内部有哪些输入框。
+    pub(crate) fn page_snapshot(&self) -> AppState {
+        let mut copy = init_with(Prefs::memory());
+        copy.screen = self.screen;
+        copy.search = self.search.clone();
+        copy.theme = self.theme;
+        copy.tools = self.tools.clone();
+        copy.sidebar = self.sidebar;
+        copy
+    }
+
     /// 标记偏好已变更，并安排一次去抖写入。
     pub fn touch(&mut self, tx: &mut Tx) {
         self.dirty = true;
@@ -103,6 +116,9 @@ impl AppState {
         self.dirty = false;
         let _ = self.prefs.set("theme", self.theme.key());
         let _ = self.prefs.set("screen", self.screen.key());
+        let _ = self
+            .prefs
+            .set("toasts.timeout", self.toasts.timeout().key());
         self.tools.save(&mut self.prefs);
     }
 
@@ -151,21 +167,24 @@ pub(crate) fn init_with(prefs: Prefs) -> AppState {
     let theme = ThemeMode::from_key(prefs.get::<String>("theme").as_deref());
     let screen = screen_from_key(prefs.get::<String>("screen").as_deref());
     let tools = Tools::load(&prefs);
+    let toasts = Toasts::with_timeout(ToastTimeout::from_key(
+        prefs.get::<String>("toasts.timeout").as_deref(),
+    ));
     AppState {
         screen,
         search: TextEdit::new(""),
         theme,
         tools,
         sidebar: PaneState::new(SIDEBAR_WIDTH).range(208.0, 320.0),
-        share: ShareStatus::Idle,
+        toasts,
         prefs,
         dirty: false,
     }
 }
 
-pub(crate) fn poll(s: &mut AppState, _now: f64, _tx: &mut Tx) -> bool {
+pub(crate) fn poll(s: &mut AppState, now: f64, _tx: &mut Tx) -> bool {
     if s.dirty {
         s.flush();
     }
-    false
+    s.toasts.expire(now)
 }

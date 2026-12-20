@@ -3,8 +3,9 @@
 use rune::prefs::Prefs;
 use rune::{KeyEvent, TextEdit};
 
-use crate::state::{ShareStatus, init_with, screen_from_key};
+use crate::state::{init_with, screen_from_key};
 use crate::theme::ThemeMode;
+use crate::toast::{ToastLevel, ToastTimeout};
 
 use super::*;
 use rune::rune_json::Value;
@@ -51,6 +52,14 @@ fn press_node(rt: &mut rune::Runtime<AppState>, node: &Value) {
     rt.frame(1.0 / 60.0);
 }
 
+/// 按 key 取节点顶部的 y，用来比较滚动前后位置。
+fn key_y(rt: &rune::Runtime<AppState>, key: &str) -> f32 {
+    let tree = rt.accessibility_json();
+    rect(node_with_key(&tree, key).expect("元素存在"))
+        .expect("元素有布局盒")
+        .1
+}
+
 /// `[x, y, w, h]`；滚动容器之类没有布局盒的节点返回 `None`。
 fn rect(node: &Value) -> Option<(f32, f32, f32, f32)> {
     let b = node.get("bounds")?.as_array()?;
@@ -60,6 +69,171 @@ fn rect(node: &Value) -> Option<(f32, f32, f32, f32)> {
         b.get(2)?.as_f64()? as f32,
         b.get(3)?.as_f64()? as f32,
     ))
+}
+
+/// 系统自带的菜单文案跟着界面走中文，不能一半中文一半英文。
+#[test]
+fn system_labels_speak_chinese() {
+    localize_labels();
+    use rune::labels::label;
+    assert_eq!(label(rune::Label::Cut), "剪切");
+    assert_eq!(label(rune::Label::Copy), "复制");
+    assert_eq!(label(rune::Label::Close), "关闭");
+    assert_eq!(label(rune::Label::Clear), "清空");
+    assert_eq!(label(rune::Label::Cancel), "取消");
+    assert_eq!(label(rune::Label::Search(None)), "搜索");
+    assert_eq!(label(rune::Label::MatchCount(2, 5)), "第 2 项，共 5 项");
+    assert_eq!(label(rune::Label::Menu("Window")), "窗口");
+    assert_eq!(label(rune::Label::Quit("Ander")), "退出 Ander");
+
+    // 真实界面上的清除按钮也要跟着走中文。
+    let mut s = init_with(Prefs::memory());
+    s.search = TextEdit::new("rent");
+    let mut rt = rune::Runtime::new(s, view, (1120.0, 736.0), rune::Env::new(false, 1.0));
+    rt.frame(0.0);
+    assert!(a11y_says(&rt, "清空"), "搜索框的清除按钮还是英文");
+}
+
+/// 320 pt 的最小手机上，顶栏的返回、标题和三个按钮都要完整落在屏幕里。
+#[test]
+fn mobile_header_fits_a_small_phone() {
+    let mut s = init_with(Prefs::memory());
+    s.screen = Screen::Tool("rent");
+    let mut rt = rune::Runtime::new(s, view, (320.0, 568.0), rune::Env::new(false, 1.0));
+    rt.frame(0.0);
+    let json = rt.accessibility_json();
+    for key in [
+        "nav-back",
+        "mobile-title",
+        "share-shot",
+        "nav-settings-mobile",
+        "theme-toggle-mobile",
+    ] {
+        let node = node_with_key(&json, key).expect("顶栏元素都在");
+        let (x, _, w, _) = rect(node).expect("顶栏元素有布局盒");
+        assert!(x >= -0.5, "{key} 左边被裁：x={x}");
+        assert!(x + w <= 320.5, "{key} 右边被裁：{x}+{w}");
+    }
+    let (_, _, w, _) = rect(node_with_key(&json, "mobile-title").unwrap()).unwrap();
+    assert!(w > 24.0, "标题被按钮挤没了：宽 {w}");
+}
+
+#[test]
+fn mobile_page_names_appear_once() {
+    let mut s = init_with(Prefs::memory());
+    s.screen = Screen::Tool("rent");
+    let mut rt = rune::Runtime::new(s, view, (390.0, 844.0), rune::Env::new(false, 1.0));
+    rt.frame(0.0);
+    let json = rt.accessibility_json().to_string();
+    assert_eq!(
+        json.matches("房租分摊").count(),
+        1,
+        "顶栏和内容区不该各写一遍页面名"
+    );
+    assert!(a11y_says(&rt, "珠海合租"), "说明要留在内容区");
+}
+
+/// 截图里没有顶栏，所以离屏重画时页面要自己带上标题，分享出去才认得出是哪一页。
+#[test]
+fn captured_mobile_page_keeps_its_title() {
+    let mut s = init_with(Prefs::memory());
+    s.screen = Screen::Tool("rent");
+    let mut rt = rune::Runtime::new(s, view, (390.0, 844.0), rune::Env::new(false, 1.0));
+    let capture = Capturing::enter();
+    rt.frame(0.0);
+    let json = rt.accessibility_json();
+    let body = node_with_key(&json, PAGE_BODY).expect("page-body");
+    assert_eq!(
+        body.to_string().matches("房租分摊").count(),
+        1,
+        "截图的内容区没有页面标题"
+    );
+    assert!(a11y_says(&rt, "珠海合租"), "说明也要在截图里");
+    drop(capture);
+}
+
+/// 第一条提示出现时不能把页面重新挂载，否则滚动位置会跳回顶部。
+#[test]
+fn showing_a_toast_keeps_the_page_scroll() {
+    let mut rt = rune::Runtime::new(
+        init_with(Prefs::memory()),
+        view,
+        (320.0, 400.0),
+        rune::Env::new(false, 1.0),
+    );
+    rt.update(|s, _| s.screen = Screen::Settings);
+    rt.frame(0.0);
+    let before = key_y(&rt, "settings-toast-timeout");
+    rt.wheel(160.0, 200.0, -220.0);
+    rt.frame(0.0);
+    let scrolled = key_y(&rt, "settings-toast-timeout");
+    assert!(scrolled < before, "滚轮没有滚动页面：{before} → {scrolled}");
+
+    rt.update(|s, tx| {
+        s.toasts.show(ToastLevel::Info, "准备中", tx);
+    });
+    rt.frame(0.0);
+    let after = key_y(&rt, "settings-toast-timeout");
+    assert!(
+        (after - scrolled).abs() < 0.5,
+        "提示出现后滚动位置跳了：{scrolled} → {after}"
+    );
+}
+
+/// 320 pt 手机上，四档停留时间不能横向溢出。
+#[test]
+fn settings_toast_timeout_fits_a_small_phone() {
+    let mut rt = rune::Runtime::new(
+        init_with(Prefs::memory()),
+        view,
+        (320.0, 568.0),
+        rune::Env::new(false, 1.0),
+    );
+    rt.update(|s, _| s.screen = Screen::Settings);
+    rt.frame(0.0);
+    let tree = rt.accessibility_json();
+    let (x, _, w, _) =
+        rect(node_with_key(&tree, "settings-toast-timeout").expect("停留时间")).expect("有布局盒");
+    assert!(x >= 0.0 && x + w <= 320.0, "提示设置越界：x={x} w={w}");
+}
+
+/// 设置页提供提示停留时间；选 10 秒要立刻写进状态。
+#[test]
+fn settings_offer_a_toast_timeout() {
+    let mut rt = rune::Runtime::new(
+        init_with(Prefs::memory()),
+        view,
+        (1120.0, 736.0),
+        rune::Env::new(false, 1.0),
+    );
+    rt.update(|s, _| s.screen = Screen::Settings);
+    rt.frame(0.0);
+    let tree = rt.accessibility_json();
+    let segment = node_with_key(&tree, "toast-timeout-1").expect("10 秒档");
+    press_node(&mut rt, segment);
+    assert_eq!(rt.state.toasts.timeout(), ToastTimeout::Secs10);
+    assert!(a11y_says(&rt, "10 秒"));
+}
+
+/// 提示停留时间要能跨启动保留。
+#[test]
+fn toast_timeout_roundtrips() {
+    let path = std::env::temp_dir().join(format!("ander-toast-prefs-{}.json", std::process::id()));
+    let _ = std::fs::remove_file(&path);
+    let mut rt = rune::Runtime::new(
+        init_with(Prefs::at(path.clone())),
+        view,
+        (1120.0, 736.0),
+        rune::Env::new(false, 1.0),
+    );
+    rt.update(|s, tx| {
+        s.set_toast_timeout(ToastTimeout::Secs30, tx);
+        s.flush();
+    });
+    let restored = init_with(Prefs::at(path.clone()));
+    assert_eq!(restored.toasts.timeout(), ToastTimeout::Secs30);
+
+    let _ = std::fs::remove_file(path);
 }
 
 #[test]
@@ -368,18 +542,83 @@ fn a_shared_screenshot_carries_no_text() {
     assert_eq!(share.files, [png]);
 }
 
-/// 截图分享失败时把原因留在页面上，而不是静默什么都不发生。
+/// 截图失败时，真实路径要弹一条说得清是哪一步失败的提示，而不是静默什么都不发生。
 #[test]
-fn share_failure_is_reported_on_the_page() {
+fn share_failure_shows_a_toast() {
     use rune::{Env, Runtime};
 
-    let mut state = init_with(Prefs::memory());
-    state.share = ShareStatus::Failed("截图失败：页面还没画出来".to_owned());
-    let mut rt = Runtime::new(state, view, (1120.0, 736.0), Env::new(false, 1.0));
+    // 还没有量出窗口尺寸：截图会在第一步失败。
+    FRAME.with(|f| {
+        f.set(FrameMetrics {
+            width: 0.0,
+            height: 0.0,
+            env: Env::new(true, 1.0),
+            safe: [0.0; 4],
+        })
+    });
+    let mut rt = Runtime::new(
+        init_with(Prefs::memory()),
+        view,
+        (1120.0, 736.0),
+        Env::new(false, 1.0),
+    );
+    rt.update(share_shot);
     rt.frame(0.0);
-    assert!(a11y_says(&rt, "截图分享失败"), "失败原因要显示出来");
-    assert!(a11y_says(&rt, "页面还没画出来"));
+    assert!(a11y_says(&rt, "截图失败"), "失败要显示出来");
+    assert!(
+        a11y_says(&rt, "窗口还没有量出尺寸"),
+        "原因要显示出来，而不是只说失败"
+    );
+    assert!(!a11y_says(&rt, "截图分享失败"), "标题不该把两步混在一起");
     assert!(rt.find("share-shot").is_some(), "分享按钮每个平台都有");
+}
+
+/// 分享面板收工（含用户取消）要删掉临时 PNG；只有真的出错才弹提示。
+#[test]
+fn sharing_cleans_its_temp_file_and_reports_only_failures() {
+    use rune::{Env, Runtime};
+
+    let path = std::env::temp_dir().join(format!("ander-share-test-{}.png", std::process::id()));
+    std::fs::write(&path, b"png").unwrap();
+    let mut rt = Runtime::new(
+        init_with(Prefs::memory()),
+        view,
+        (1120.0, 736.0),
+        Env::new(false, 1.0),
+    );
+    rt.frame(0.0);
+
+    let shared = path.clone();
+    rt.update(|s, tx| finish_share(shared, Ok(None), s, tx));
+    rt.frame(0.0);
+    assert!(!path.exists(), "取消分享后临时文件也要删");
+    assert!(!a11y_says(&rt, "分享失败"), "取消不是失败");
+
+    std::fs::write(&path, b"png").unwrap();
+    let shared = path.clone();
+    rt.update(|s, tx| finish_share(shared, Err(rune::ShareError::Busy), s, tx));
+    rt.frame(0.0);
+    assert!(!path.exists(), "出错也要删临时文件");
+    assert!(a11y_says(&rt, "分享失败"));
+}
+
+/// 截图副本要带上决定画面的全部状态，又不能碰用户偏好。
+#[test]
+fn capture_snapshot_mirrors_the_visible_page() {
+    let mut s = init_with(Prefs::memory());
+    s.screen = Screen::Tool("rent");
+    s.search = rune::TextEdit::new("rent");
+    s.theme = ThemeMode::Dark;
+    s.tools.rent.base = rune::TextEdit::new("1000");
+    s.tools.rent.total = rune::TextEdit::new("3000");
+
+    let snap = s.page_snapshot();
+    assert_eq!(snap.screen, Screen::Tool("rent"));
+    assert_eq!(snap.search.text, "rent");
+    assert_eq!(snap.theme, ThemeMode::Dark);
+    assert_eq!(snap.tools.rent.base.text, "1000");
+    assert_eq!(snap.tools.rent.total.text, "3000");
+    assert!(snap.prefs_path().is_none(), "截图副本不写偏好");
 }
 
 /// 同一张整页 PNG：有分享面板就落盘成文件，没有就变成剪贴板位图。
@@ -404,14 +643,22 @@ fn a_screenshot_travels_by_the_platform_route() {
     let _ = std::fs::remove_file(path);
 }
 
-/// 没有分享面板的平台把整页复制到剪贴板：页面上要说清楚去粘贴，而不是假装分享过。
+/// 没有分享面板的平台把整页复制到剪贴板：提示要说清楚去粘贴，而不是假装分享过。
 #[test]
 fn a_copied_page_says_where_it_went() {
     use rune::{Env, Runtime};
 
-    let mut state = init_with(Prefs::memory());
-    state.share = ShareStatus::Copied;
+    let state = init_with(Prefs::memory());
     let mut rt = Runtime::new(state, view, (1120.0, 736.0), Env::new(false, 1.0));
+    rt.frame(0.0);
+    rt.update(|s, tx| {
+        s.toasts.show_with(
+            ToastLevel::Success,
+            "整页截图已复制到剪贴板",
+            "在聊天窗口里粘贴即可发送。",
+            tx,
+        );
+    });
     rt.frame(0.0);
     assert!(a11y_says(&rt, "整页截图已复制到剪贴板"));
     assert!(a11y_says(&rt, "粘贴"));
@@ -430,36 +677,9 @@ fn mobile_shell_shows_header_back_button() {
     assert!(rt.find("rent-total").is_some());
 }
 
-/// 在无窗口运行时里按下分享，要真的把**整页**渲染成 PNG：窗口故意开得比页面矮，
-/// 截图高度必须跟着页面走、而不是卡在窗口高度。
-/// 按一次「截图分享」并把这次写出的 PNG 读出来（文件名带时间戳，只认新增的那一个）。
-fn press_share_png(rt: &mut rune::Runtime<AppState>) -> Vec<u8> {
-    let files = || {
-        std::fs::read_dir(std::env::temp_dir())
-            .unwrap()
-            .filter_map(|e| e.ok())
-            .map(|e| e.path())
-            .filter(|p| {
-                p.file_name()
-                    .and_then(|n| n.to_str())
-                    .is_some_and(|n| n.starts_with("Ander-"))
-            })
-            .collect::<Vec<_>>()
-    };
-    let before = files();
-    let tree = rt.accessibility_json();
-    let btn = node_with_key(&tree, "share-shot").expect("share button");
-    press_node(rt, btn);
-    for _ in 0..4 {
-        rt.frame(1.0 / 60.0);
-    }
-    let shot = files()
-        .into_iter()
-        .find(|p| !before.contains(p))
-        .expect("整页截图落盘");
-    let bytes = std::fs::read(&shot).unwrap();
-    let _ = std::fs::remove_file(&shot);
-    bytes
+/// 走分享按钮内部那条路：在离屏运行时里重画整页。
+fn capture_png(state: &AppState) -> Vec<u8> {
+    capture_page(state).expect("整页截图")
 }
 
 /// 截图只由状态决定：软键盘 inset（程序化滚动 + 保留图层）与连按两次都不能改变像素。
@@ -469,14 +689,15 @@ fn share_image_follows_state_not_keyboard_or_live_scroll() {
 
     let mut state = init_with(Prefs::memory());
     state.screen = Screen::Tool("rent");
+    let snapshot = state.page_snapshot();
     let mut rt = Runtime::new(state, view, (1120.0, 400.0), Env::new(false, 1.0));
     rt.frame(0.0);
-    let quiet = press_share_png(&mut rt);
+    let quiet = capture_png(&snapshot);
     rt.set_keyboard_inset(300.0);
     for _ in 0..10 {
         rt.frame(1.0 / 60.0);
     }
-    let with_keyboard = press_share_png(&mut rt);
+    let with_keyboard = capture_png(&snapshot);
     assert_eq!(quiet, with_keyboard, "键盘开合不能改变截图内容");
 }
 
@@ -486,37 +707,14 @@ fn sharing_renders_the_whole_page_not_just_the_viewport() {
 
     let mut state = init_with(Prefs::memory());
     state.screen = Screen::Tool("rent");
+    let snapshot = state.page_snapshot();
     let mut rt = Runtime::new(state, view, (1120.0, 400.0), Env::new(false, 1.0));
     rt.frame(0.0);
     let tree = rt.accessibility_json();
     let (_, _, body_w, body_h) =
         rect(node_with_key(&tree, "page-body").expect("page-body")).unwrap();
     assert!(body_h > 400.0, "测试前提：页面比窗口高（{body_h}）");
-    // 临时目录里有别人（或上一轮测试）留下的同名截图：只认这次新写的那一个。
-    let matching = || {
-        std::fs::read_dir(std::env::temp_dir())
-            .unwrap()
-            .filter_map(|e| e.ok())
-            .map(|e| e.path())
-            .filter(|p| {
-                p.file_name()
-                    .and_then(|n| n.to_str())
-                    .is_some_and(|n| n.starts_with("Ander-房租分摊-"))
-            })
-            .collect::<Vec<_>>()
-    };
-    let before = matching();
-    let btn = node_with_key(&tree, "share-shot").expect("share button");
-    press_node(&mut rt, btn);
-    for _ in 0..4 {
-        rt.frame(1.0 / 60.0);
-    }
-    let shot = matching()
-        .into_iter()
-        .find(|p| !before.contains(p))
-        .expect("整页截图落盘");
-    let bytes = std::fs::read(&shot).unwrap();
-    let _ = std::fs::remove_file(&shot);
+    let bytes = capture_png(&snapshot);
     let [w, h] = png_size(&bytes);
     assert_eq!(w as f32, body_w, "宽度是页面宽度（不含侧栏）");
     // 布局高度是小数，像素是整数：差 1px 以内都算同一页。
