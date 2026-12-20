@@ -6,6 +6,7 @@
 //! iOS 上游没有对应命令，由本文件直接交叉编译两个目标并组装 xcframework。
 
 use std::env;
+use std::ffi::OsString;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -55,18 +56,19 @@ fn usage() {
         "\
 cargo pkg — Ander 的打包入口（转发给 Rune 官方 CLI）
 
-所有平台命令都默认 release，要调试版加 --debug；加 --dry-run 只打印计划，不构建、不写文件。
+所有命令默认 release：要调试版加 --debug；加 --dry-run 只打印计划，不构建、不写文件。
 
-  cargo pkg all     [--dry-run]              依次打包 macOS(dmg)/Windows/Android/iOS
-  cargo pkg mac     [--dmg] [--out-dir DIR]  macOS .app；--dmg 组装可拖拽安装的 dmg
-  cargo pkg android [--abi arm64-v8a]        APK（清单/资源/ABI 来自 rune.toml）
-  cargo pkg ios     [--out DIR]              iOS 静态库 + Xcode 模板 + zip
-  cargo pkg windows                          exe / zip / setup.exe（交叉编译见 README）
-  cargo pkg icons                            从 assets/icon-1024.png 重生成各平台图标
-  cargo pkg version X.Y.Z                    同步 Cargo.toml 与各平台清单里的版本号
-  cargo pkg verify                           跑测试 + 三个场景的无头快照
+  cargo pkg all     [--dry-run]               依次打 macOS(dmg) / Windows / Android / iOS
+  cargo pkg mac     [--dmg] [--out-dir DIR]   macOS .app；--dmg 组装可拖拽安装的 dmg
+  cargo pkg windows [--target TRIPLE]         exe / zip / setup.exe（默认 x86_64-pc-windows-msvc）
+  cargo pkg android [--abi ABI]               APK（清单/资源/ABI 来自 rune.toml）
+  cargo pkg ios     [--out DIR]               iOS 静态库 + Xcode 模板 + zip
+  cargo pkg icons                             从 assets/icon-1024.png 重生成各平台图标（需 macOS）
+  cargo pkg version [X.Y.Z]                   不带参数打印当前版本，带参数同步各平台清单
+  cargo pkg verify                            跑测试 + 三个场景的无头快照
 
-打包配置在 rune.toml（[bundle] / [android]），命令行只覆盖本次需要的项。
+平台依赖：macOS 打包要 Xcode 命令行工具；iOS 要 rustup 的 iOS 目标；Android 要 SDK/NDK 与 kotlinc；
+Windows 交叉编译见 README（cargo-xwin）。打包配置在 rune.toml（[bundle] / [android]）。
 "
     );
 }
@@ -251,10 +253,8 @@ fn pinned_rev(root: &Path) -> Result<String, String> {
 /// 该 rev 在 cargo git checkout 里的 `rune-cli` 包目录。
 fn rune_cli_src(root: &Path) -> Result<PathBuf, String> {
     let rev = pinned_rev(root)?;
-    let cargo_home = env::var_os("CARGO_HOME")
-        .map(PathBuf::from)
-        .or_else(|| env::var_os("HOME").map(|h| PathBuf::from(h).join(".cargo")))
-        .ok_or("既没有 CARGO_HOME 也没有 HOME，无法定位 Rune 源码")?;
+    let cargo_home =
+        cargo_home().ok_or("既没有 CARGO_HOME、HOME 也没有 USERPROFILE，无法定位 Rune 源码")?;
     let checkouts = cargo_home.join("git/checkouts");
 
     let entries = fs::read_dir(&checkouts).map_err(|e| {
@@ -289,6 +289,25 @@ fn rune_cli_src(root: &Path) -> Result<PathBuf, String> {
     ))
 }
 
+/// cargo 的 home：环境变量优先，Windows 上通常没有 HOME，用 USERPROFILE 兜底。
+fn cargo_home() -> Option<PathBuf> {
+    cargo_home_from(env::var_os("CARGO_HOME"), home_dir())
+}
+
+fn cargo_home_from(cargo: Option<OsString>, home: Option<PathBuf>) -> Option<PathBuf> {
+    cargo
+        .map(PathBuf::from)
+        .or_else(|| home.map(|dir| dir.join(".cargo")))
+}
+
+fn home_dir() -> Option<PathBuf> {
+    home_dir_from(env::var_os("HOME"), env::var_os("USERPROFILE"))
+}
+
+fn home_dir_from(home: Option<OsString>, userprofile: Option<OsString>) -> Option<PathBuf> {
+    home.or(userprofile).map(PathBuf::from)
+}
+
 fn rune(root: &Path, args: &[String], envs: &[(&str, String)]) -> Result<(), String> {
     let bin = rune_cli(root)?;
     run_env(&bin.to_string_lossy(), args, root, envs)
@@ -305,28 +324,45 @@ struct MacArgs {
     dmg: bool,
     debug: bool,
     dry_run: bool,
+    out: PathBuf,
     passthrough: Vec<String>,
 }
 
 fn mac(root: &Path, args: &[String]) -> Result<(), String> {
+    run_mac(root, parse_mac(root, args)?)
+}
+
+/// `--dmg` 由本文件组装，所以 `--out-dir` 也得自己认：否则 app 落在别处，
+/// dmg 组装还在 `dist` 里找工作副本。
+fn parse_mac(root: &Path, args: &[String]) -> Result<MacArgs, String> {
     let mut parsed = MacArgs {
         dmg: false,
         debug: profile_of(args)? == Profile::Debug,
         dry_run: false,
+        out: root.join("dist"),
         passthrough: Vec::new(),
     };
-    for arg in args {
-        match arg.as_str() {
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
             "--release" | "--debug" => {}
             "--dmg" => parsed.dmg = true,
             "--dry-run" => {
                 parsed.dry_run = true;
-                parsed.passthrough.push(arg.clone());
+                parsed.passthrough.push(args[i].clone());
+            }
+            "--out-dir" | "--out" | "-o" => {
+                let dir = args.get(i + 1).ok_or("--out-dir 需要一个目录")?;
+                parsed.out = root.join(dir);
+                parsed.passthrough.push(args[i].clone());
+                parsed.passthrough.push(dir.clone());
+                i += 1;
             }
             other => parsed.passthrough.push(other.to_string()),
         }
+        i += 1;
     }
-    run_mac(root, parsed)
+    Ok(parsed)
 }
 
 fn run_mac(root: &Path, parsed: MacArgs) -> Result<(), String> {
@@ -346,24 +382,23 @@ fn run_mac(root: &Path, parsed: MacArgs) -> Result<(), String> {
     }
     rune(root, &argv, &[])?;
     if parsed.dmg && !parsed.dry_run {
-        write_dmg(root)?;
+        write_dmg(root, &parsed.out)?;
     }
     Ok(())
 }
 
 /// 组装可直接拖拽安装的 dmg：`Ander.app` + `/Applications` 符号链接。
 #[cfg(target_os = "macos")]
-fn write_dmg(root: &Path) -> Result<(), String> {
+fn write_dmg(root: &Path, out: &Path) -> Result<(), String> {
     const APP: &str = "Ander";
-    let dist = root.join("dist");
-    let app = dist.join(format!("{APP}.app"));
+    let app = out.join(format!("{APP}.app"));
     if !app.is_dir() {
         return Err(format!(
             "缺少 {}：先让 `rune bundle --format app` 产出 .app",
             app.display()
         ));
     }
-    let stage = dist.join("dmg-stage");
+    let stage = out.join("dmg-stage");
     let _ = fs::remove_dir_all(&stage);
     fs::create_dir_all(&stage).map_err(|e| format!("{}: {e}", stage.display()))?;
     // ditto 保留签名与扩展属性；cp -R 会丢 xattr，ad-hoc 签名随之失效。
@@ -378,7 +413,7 @@ fn write_dmg(root: &Path) -> Result<(), String> {
     std::os::unix::fs::symlink("/Applications", stage.join("Applications"))
         .map_err(|e| format!("Applications 符号链接: {e}"))?;
 
-    let dmg = dist.join(format!("ander-macos-{}.dmg", env::consts::ARCH));
+    let dmg = out.join(format!("ander-macos-{}.dmg", env::consts::ARCH));
     let (src, out) = (
         stage.to_string_lossy().into_owned(),
         dmg.to_string_lossy().into_owned(),
@@ -409,7 +444,7 @@ fn write_dmg(root: &Path) -> Result<(), String> {
 }
 
 #[cfg(not(target_os = "macos"))]
-fn write_dmg(_root: &Path) -> Result<(), String> {
+fn write_dmg(_root: &Path, _out: &Path) -> Result<(), String> {
     Err("dmg 只能在 macOS 上打".into())
 }
 
@@ -454,6 +489,24 @@ fn ios(root: &Path, args: &[String]) -> Result<(), String> {
         ("aarch64-apple-ios", "iphoneos"),
         ("aarch64-apple-ios-sim", "iphonesimulator"),
     ];
+    let profile = if debug { "debug" } else { "release" };
+    if dry_run {
+        println!("版本：{version}（{code}），profile：{profile}");
+        for (target, _) in targets {
+            let release_flag = if debug { "" } else { " --release" };
+            println!(
+                "构建：cargo build --target {target} --lib --target-dir {target_dir}{release_flag}"
+            );
+        }
+        println!(
+            "产物：{}/ios/Ander.xcframework（无 xcodebuild 时为 {}/ios/lib/<sdk>/）",
+            out.display(),
+            out.display()
+        );
+        return Ok(());
+    }
+
+    // 目标与模板只在真构建前要求：--dry-run 是给人看计划的，不该先逼着装工具链。
     let installed = installed_rustup_targets()?;
     for (target, _) in targets {
         if !installed.iter().any(|t| t == target) {
@@ -472,23 +525,6 @@ fn ios(root: &Path, args: &[String]) -> Result<(), String> {
         if !root.join(file).is_file() {
             return Err(format!("缺少模板 {file}"));
         }
-    }
-
-    let profile = if debug { "debug" } else { "release" };
-    if dry_run {
-        println!("版本：{version}（{code}），profile：{profile}");
-        for (target, _) in targets {
-            let release_flag = if debug { "" } else { " --release" };
-            println!(
-                "构建：cargo build --target {target} --lib --target-dir {target_dir}{release_flag}"
-            );
-        }
-        println!(
-            "产物：{}/ios/Ander.xcframework（无 xcodebuild 时为 {}/ios/lib/<sdk>/）",
-            out.display(),
-            out.display()
-        );
-        return Ok(());
     }
 
     for (target, _) in targets {
@@ -620,76 +656,71 @@ fn in_path(program: &str) -> bool {
     })
 }
 
+const WINDOWS_TRIPLE: &str = "x86_64-pc-windows-msvc";
+
 /// Windows：交叉编译产物存在时直接打包，否则交给 rune 在当前主机上构建。
 fn windows(root: &Path, args: &[String]) -> Result<(), String> {
     let profile = profile_of(args)?.dir();
+    let dry_run = args.iter().any(|a| a == "--dry-run");
+    let triple = required_value(args, "--target")?.unwrap_or(WINDOWS_TRIPLE);
     let exe = root
-        .join("target/x86_64-pc-windows-msvc")
+        .join("target")
+        .join(triple)
         .join(profile)
         .join("ander.exe");
 
-    let mut argv = vec![
-        "bundle".to_string(),
-        "--target".to_string(),
-        "x86_64-pc-windows-msvc".to_string(),
-        "--format".to_string(),
-        "win-zip,win-setup".to_string(),
-    ];
-    // `--release` 是 bundle 的默认 profile，上游不认这个开关；`--debug`/`--dry-run` 原样传。
+    let mut argv = vec!["bundle".to_string()];
+    if !args
+        .iter()
+        .any(|a| a == "--target" || a.starts_with("--target="))
+    {
+        argv.push("--target".to_string());
+        argv.push(WINDOWS_TRIPLE.to_string());
+    }
+    if !args
+        .iter()
+        .any(|a| a == "--format" || a.starts_with("--format="))
+    {
+        argv.push("--format".to_string());
+        argv.push("win-zip,win-setup".to_string());
+    }
+    // `--release` 是 bundle 的默认 profile，上游不认这个开关；其余原样传。
     for arg in args {
-        match arg.as_str() {
-            "--release" => {}
-            other => argv.push(other.to_string()),
+        if arg != "--release" {
+            argv.push(arg.to_string());
         }
     }
 
-    let explicit_bin = argv
-        .iter()
-        .position(|a| a == "--bin-path")
-        .and_then(|i| argv.get(i + 1).cloned());
+    let explicit_bin = required_value(args, "--bin-path")?;
     let bundled = explicit_bin
-        .clone()
         .map(PathBuf::from)
         .or_else(|| exe.is_file().then(|| exe.clone()));
     if let Some(bin) = &bundled {
-        // 没有 `.rsrc` 段的 exe 在资源管理器/任务栏里是默认图标：打包前先拦住。
-        if !has_rsrc_section(&read_head(bin, 64 * 1024)?) {
-            return Err(format!(
-                "{} 缺少 .rsrc 段（Windows 图标不会生效）：重新 \
-                 cargo xwin build --release --target x86_64-pc-windows-msvc",
-                bin.display()
-            ));
+        // `--dry-run` 只打计划：不读 33 MB 的 exe，也不因为产物缺席就判失败。
+        if !dry_run {
+            check_windows_bin(bin)?;
         }
-        // 缺 comctl32 v6 清单时 TaskDialogIndirect 的导入会让进程加载失败（0xC0000139）：
-        // 安装向导和已安装的应用都会起不来，打包前必须拦住。
-        let bytes = fs::read(bin).map_err(|err| format!("{}: {err}", bin.display()))?;
-        if !has_manifest(&bytes) {
-            return Err(format!(
-                "{} 缺少应用程序清单（comctl32 v6，TaskDialog 会加载失败）：重新 \
-                 cargo xwin build --release --target x86_64-pc-windows-msvc",
-                bin.display()
-            ));
-        }
-    }
-    if explicit_bin.is_none() {
-        if exe.is_file() {
+        if explicit_bin.is_none() {
             argv.push("--bin-path".to_string());
-            argv.push(exe.to_string_lossy().into_owned());
-        } else if !cfg!(windows) {
-            let release = if profile == "release" {
-                "--release "
-            } else {
-                ""
-            };
-            return Err(format!(
-                "缺少 {}：先交叉编译（cargo xwin build {release}--target x86_64-pc-windows-msvc）\
-                 或在 Windows 上执行 cargo pkg windows",
-                exe.display()
-            ));
+            argv.push(bin.to_string_lossy().into_owned());
         }
+    } else if !dry_run && !cfg!(windows) {
+        let release = if profile == "release" {
+            "--release "
+        } else {
+            ""
+        };
+        return Err(format!(
+            "缺少 {}：先交叉编译（cargo xwin build {release}--target {triple}）\
+             或在 Windows 上执行 cargo pkg windows",
+            exe.display()
+        ));
     }
     // rune.toml 的图标是 macOS 的 .icns；Windows 包里该放 .ico。
-    if !argv.iter().any(|a| a == "--icon") {
+    if !argv
+        .iter()
+        .any(|a| a == "--icon" || a.starts_with("--icon="))
+    {
         let icon = root.join("packaging/windows/ander.ico");
         if icon.is_file() {
             argv.push("--icon".to_string());
@@ -699,14 +730,45 @@ fn windows(root: &Path, args: &[String]) -> Result<(), String> {
     rune(root, &argv, &[])
 }
 
-fn read_head(path: &Path, limit: usize) -> Result<Vec<u8>, String> {
-    use std::io::Read;
-    let file = std::fs::File::open(path).map_err(|err| format!("{}: {err}", path.display()))?;
-    let mut head = Vec::with_capacity(limit);
-    file.take(limit as u64)
-        .read_to_end(&mut head)
-        .map_err(|err| format!("{}: {err}", path.display()))?;
-    Ok(head)
+/// `--flag value` 或 `--flag=value` 的值；只给了 flag 没有值时直接报错，
+/// 别让下游把后一条参数当成它的值。
+fn required_value<'a>(args: &'a [String], flag: &str) -> Result<Option<&'a str>, String> {
+    let inline = args.iter().find_map(|arg| {
+        arg.strip_prefix(flag)
+            .and_then(|rest| rest.strip_prefix('='))
+    });
+    if let Some(value) = inline {
+        return Ok(Some(value));
+    }
+    match args.iter().position(|a| a == flag) {
+        Some(i) => match args.get(i + 1) {
+            Some(value) => Ok(Some(value.as_str())),
+            None => Err(format!("{flag} 需要一个值")),
+        },
+        None => Ok(None),
+    }
+}
+
+/// 打包前校验 exe：缺 `.rsrc` 图标不生效，缺 comctl32 v6 清单则 `TaskDialogIndirect`
+/// 的静态导入让进程加载即失败（0xC0000139）。
+fn check_windows_bin(bin: &Path) -> Result<(), String> {
+    let bytes = fs::read(bin).map_err(|err| format!("{}: {err}", bin.display()))?;
+    let head = &bytes[..bytes.len().min(64 * 1024)];
+    if !has_rsrc_section(head) {
+        return Err(format!(
+            "{} 缺少 .rsrc 段（Windows 图标不会生效）：重新 \
+             cargo xwin build --release --target {WINDOWS_TRIPLE}",
+            bin.display()
+        ));
+    }
+    if !has_manifest(&bytes) {
+        return Err(format!(
+            "{} 缺少应用程序清单（comctl32 v6，TaskDialog 会加载失败）：重新 \
+             cargo xwin build --release --target {WINDOWS_TRIPLE}",
+            bin.display()
+        ));
+    }
+    Ok(())
 }
 
 /// PE 段表里是否有 `.rsrc`：图标、版本信息这些资源只能放在资源段里。
@@ -747,13 +809,27 @@ fn run(program: &str, args: &[&str], cwd: &Path) -> Result<(), String> {
     )
 }
 
+/// 日志里的命令行要能直接复制重跑：带空格/引号的参数加引号，纯标识符保持原样。
+fn quote(arg: &str) -> String {
+    if !arg.is_empty() && arg.chars().all(is_plain_arg_char) {
+        arg.to_string()
+    } else {
+        format!("{arg:?}")
+    }
+}
+
+fn is_plain_arg_char(c: char) -> bool {
+    c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | '/' | '=' | ':' | ',' | '@' | '+')
+}
+
 fn run_env(
     program: &str,
     args: &[String],
     cwd: &Path,
     envs: &[(&str, String)],
 ) -> Result<(), String> {
-    println!("+ {program} {}", args.join(" "));
+    let shown: Vec<String> = args.iter().map(|arg| quote(arg)).collect();
+    println!("+ {} {}", quote(program), shown.join(" "));
     let mut cmd = Command::new(program);
     cmd.args(args).current_dir(cwd).stdin(Stdio::null());
     for (key, value) in envs {
@@ -777,9 +853,8 @@ fn kotlin_env(root: &Path) -> Result<Vec<(&'static str, String)>, String> {
     if env::var_os("KOTLIN_HOME").is_some() {
         return Ok(Vec::new());
     }
-    let home = match env::var_os("HOME") {
-        Some(home) => PathBuf::from(home),
-        None => return Ok(Vec::new()),
+    let Some(home) = home_dir() else {
+        return Ok(Vec::new());
     };
     let candidates = [
         home.join("Applications/Android Studio.app/Contents/plugins/Kotlin/kotlinc"),
@@ -833,32 +908,68 @@ fn executable(_: &Path) -> bool {
 /// macOS 的 Info.plist 由 `rune bundle` 现场生成，所以不在这里同步。
 fn version(root: &Path, args: &[String]) -> Result<(), String> {
     let Some(next) = args.first() else {
-        return Err("用法：cargo pkg version X.Y.Z".into());
+        let now = cargo_version(root)?;
+        println!("当前版本 {now}（versionCode {}）", version_code(&now)?);
+        return Ok(());
     };
     let parts: Vec<&str> = next.split('.').collect();
     if parts.len() != 3 || parts.iter().any(|p| p.parse::<u32>().is_err()) {
         return Err(format!("版本号要写成 X.Y.Z：{next}"));
     }
     let code = version_code(next)?;
+    let changed = sync_version(root, next)?;
+    if changed.is_empty() {
+        println!("版本已是 {next}（versionCode {code}），文件未改动");
+    } else {
+        println!(
+            "版本 → {next}（versionCode {code}）：{}",
+            changed.join("、")
+        );
+    }
+    Ok(())
+}
+
+/// 把版本号写进三个清单，返回真正改过的文件。
+fn sync_version(root: &Path, next: &str) -> Result<Vec<&'static str>, String> {
+    let code = version_code(next)?;
+    let mut changed = Vec::new();
 
     let cargo = root.join("Cargo.toml");
-    let text = fs::read_to_string(&cargo).map_err(|e| e.to_string())?;
+    let text = fs::read_to_string(&cargo).map_err(|e| format!("{}: {e}", cargo.display()))?;
     let text = set_cargo_version(&text, next)?;
-    fs::write(&cargo, text).map_err(|e| e.to_string())?;
+    write_if_changed(&cargo, &text, "Cargo.toml", &mut changed)?;
 
     let plist = root.join("packaging/ios/Info.plist");
-    let text = fs::read_to_string(&plist).map_err(|e| e.to_string())?;
+    let text = fs::read_to_string(&plist).map_err(|e| format!("{}: {e}", plist.display()))?;
     let text = set_plist_string(&text, "CFBundleShortVersionString", next);
     let text = set_plist_string(&text, "CFBundleVersion", &code.to_string());
-    fs::write(&plist, text).map_err(|e| e.to_string())?;
+    write_if_changed(&plist, &text, "packaging/ios/Info.plist", &mut changed)?;
 
     let manifest = root.join("packaging/android/AndroidManifest.xml");
-    let text = fs::read_to_string(&manifest).map_err(|e| e.to_string())?;
+    let text = fs::read_to_string(&manifest).map_err(|e| format!("{}: {e}", manifest.display()))?;
     let text = set_xml_attr(&text, "android:versionCode", &code.to_string())?;
     let text = set_xml_attr(&text, "android:versionName", next)?;
-    fs::write(&manifest, text).map_err(|e| e.to_string())?;
+    write_if_changed(
+        &manifest,
+        &text,
+        "packaging/android/AndroidManifest.xml",
+        &mut changed,
+    )?;
+    Ok(changed)
+}
 
-    println!("版本 → {next}（versionCode {code}）");
+/// 内容没变就不写：重写未变的文件会把 mtime 推新，下一次 `cargo build` 整棵重编。
+fn write_if_changed(
+    path: &Path,
+    text: &str,
+    label: &'static str,
+    changed: &mut Vec<&'static str>,
+) -> Result<(), String> {
+    if fs::read_to_string(path).is_ok_and(|old| old == text) {
+        return Ok(());
+    }
+    fs::write(path, text).map_err(|e| format!("{}: {e}", path.display()))?;
+    changed.push(label);
     Ok(())
 }
 
@@ -1268,5 +1379,104 @@ mod tests {
             xml,
             "<manifest android:versionCode=\"100\" android:versionName=\"0.1.0\">"
         );
+    }
+
+    #[test]
+    fn mac_dmg_follows_out_dir() {
+        let root = Path::new("/repo");
+        let parsed =
+            parse_mac(root, &["--dmg".into(), "--out-dir".into(), "out".into()]).expect("参数合法");
+        assert!(parsed.dmg);
+        assert_eq!(parsed.out, root.join("out"));
+        assert_eq!(parsed.passthrough, ["--out-dir", "out"]);
+        assert_eq!(
+            parse_mac(root, &[]).expect("参数合法").out,
+            root.join("dist")
+        );
+        assert!(parse_mac(root, &["--out-dir".into()]).is_err());
+    }
+
+    #[test]
+    fn flag_values_never_dangle() {
+        assert_eq!(required_value(&[], "--target"), Ok(None));
+        assert_eq!(
+            required_value(
+                &["--target".into(), "aarch64-pc-windows-msvc".into()],
+                "--target"
+            ),
+            Ok(Some("aarch64-pc-windows-msvc"))
+        );
+        assert_eq!(
+            required_value(&["--target=aarch64-pc-windows-msvc".into()], "--target"),
+            Ok(Some("aarch64-pc-windows-msvc"))
+        );
+        let dangling = required_value(&["--bin-path".into()], "--bin-path").expect_err("缺值");
+        assert!(dangling.contains("--bin-path"), "{dangling}");
+    }
+
+    #[test]
+    fn logged_commands_quote_arguments_with_spaces() {
+        assert_eq!(quote("cargo"), "cargo");
+        assert_eq!(quote("/a b/rune"), "\"/a b/rune\"");
+        assert_eq!(quote(""), "\"\"");
+        assert_eq!(quote("a'b"), "\"a'b\"");
+    }
+
+    #[test]
+    fn cargo_home_prefers_the_variable_and_falls_back_to_profile() {
+        assert_eq!(
+            cargo_home_from(Some("/c".into()), Some("/h".into())),
+            Some(PathBuf::from("/c"))
+        );
+        assert_eq!(
+            cargo_home_from(None, Some("/h".into())),
+            Some(PathBuf::from("/h/.cargo"))
+        );
+        assert_eq!(cargo_home_from(None, None), None);
+        assert_eq!(
+            home_dir_from(None, Some("C:\\Users\\a".into())),
+            Some(PathBuf::from("C:\\Users\\a"))
+        );
+        assert_eq!(
+            home_dir_from(Some("/h".into()), Some("C:\\Users\\a".into())),
+            Some(PathBuf::from("/h"))
+        );
+    }
+
+    #[test]
+    fn version_sync_touches_only_files_whose_text_changed() {
+        let root = std::env::temp_dir().join(format!("ander-xtask-version-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(root.join("packaging/ios")).unwrap();
+        fs::create_dir_all(root.join("packaging/android")).unwrap();
+        fs::write(root.join("Cargo.toml"), MANIFEST).unwrap();
+        fs::write(
+            root.join("packaging/ios/Info.plist"),
+            "<key>CFBundleShortVersionString</key>\n    <string>0.1.0</string>\n\
+             <key>CFBundleVersion</key>\n    <string>100</string>\n",
+        )
+        .unwrap();
+        fs::write(
+            root.join("packaging/android/AndroidManifest.xml"),
+            "<manifest android:versionCode=\"100\" android:versionName=\"0.1.0\">",
+        )
+        .unwrap();
+
+        // 写同一个版本不该产生任何写操作：重写会把 mtime 推新，触发整棵重编。
+        assert!(sync_version(&root, "0.1.0").expect("清单齐全").is_empty());
+
+        let changed = sync_version(&root, "0.2.0").expect("清单齐全");
+        assert_eq!(changed.len(), 3, "{changed:?}");
+        let cargo = fs::read_to_string(root.join("Cargo.toml")).expect("可读");
+        assert!(cargo.contains("version = \"0.2.0\""), "{cargo}");
+        let manifest =
+            fs::read_to_string(root.join("packaging/android/AndroidManifest.xml")).expect("可读");
+        assert_eq!(
+            manifest,
+            "<manifest android:versionCode=\"200\" android:versionName=\"0.2.0\">"
+        );
+        assert!(sync_version(&root, "0.2.0").expect("清单齐全").is_empty());
+
+        let _ = fs::remove_dir_all(&root);
     }
 }

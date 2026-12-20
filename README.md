@@ -103,9 +103,9 @@ cargo pkg all     [--dry-run]           # 依次打 macOS(dmg)/Windows/Android/i
 cargo pkg mac     [--dmg] [--out-dir DIR]  # macOS .app；--dmg 另出可拖拽安装的 dmg
 cargo pkg android [--abi arm64-v8a]     # APK（清单/资源/ABI 来自 rune.toml）
 cargo pkg ios     [--out DIR]           # iOS 静态库 + Xcode 模板 + zip
-cargo pkg windows                       # exe + zip + setup.exe（rune bundle）
-cargo pkg icons                         # 从 assets/icon-1024.png 重生成所有平台图标
-cargo pkg version 0.2.0                 # 同步 Cargo.toml / iOS Info.plist / AndroidManifest
+cargo pkg windows [--target TRIPLE]     # exe + zip + setup.exe（默认 x86_64-pc-windows-msvc）
+cargo pkg icons                         # 从 assets/icon-1024.png 重生成各平台图标（需 macOS）
+cargo pkg version [X.Y.Z]               # 不带参数打印当前版本；带参数同步 Cargo.toml / iOS / Android
 cargo pkg verify                        # cargo test + 三个场景的快照体检
 ```
 
@@ -193,6 +193,8 @@ cargo pkg windows
   `rustup target add x86_64-pc-windows-msvc` + `cargo xwin build --release --target x86_64-pc-windows-msvc`，
   然后把得到的 exe 交给 `cargo pkg windows`（存在 `target/x86_64-pc-windows-msvc/<profile>/ander.exe` 时自动用它打包，
   不再要求 Windows 主机；缺 exe 时 `cargo pkg all` 的 Windows 一步会失败并给出这条命令）。
+  Windows on ARM 换成 `--target aarch64-pc-windows-msvc`：exe 落在 `target/aarch64-pc-windows-msvc/<profile>/`，
+  `cargo pkg windows --target aarch64-pc-windows-msvc` 直接认。
 - `cargo pkg windows` 打包前会读 exe 的段表与资源：缺 `.rsrc`（图标不生效）或缺应用程序清单（TaskDialog 会加载失败）都直接报错。
 
 ### Android
