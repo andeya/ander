@@ -66,7 +66,7 @@
 | --- | --- | --- |
 | macOS 12+ | ✅ 构建、`.app` 打包、安装到 `/Applications`、ad-hoc 签名已验证 | `LSMinimumSystemVersion` 默认写 12.0，12.x 也能双击启动；GPU（Metal）仍要求 13+，12.x 自动走 CPU 渲染器 |
 | Windows 10 / 11 (x64) | ✅ 走 `win32` + DX12 后端 | 需在 Windows 上构建（或交叉编译 + MSVC 链接器）；本仓库未在 Windows 实机验证 |
-| Linux (x11 / Wayland) | 🧪 可构建，未在 Linux 实机验证 | Rune 的 Vulkan 后端；`cargo pkg linux` 尚未接线，可先用 `rune bundle` 直出 deb/AppImage |
+| Linux (x11 / Wayland) | 🧪 可构建，未在 Linux 实机验证 | Rune 的 Vulkan 后端；在 Linux 主机上直接 `rune bundle` 出 deb/AppImage，`cargo pkg` 暂无 linux 子命令 |
 | iOS 16+ | ✅ `aarch64-apple-ios` 静态库交叉编译已验证 | `cargo pkg ios` 产出静态库 + Xcode 模板（`packaging/ios/`） |
 | Android 8.0+ (API 26) | ✅ `arm64-v8a` 交叉编译 + 签名 APK 已验证 | 需 NDK、SDK build-tools ≥ 35、kotlinc（自动找 Android Studio 自带的） |
 | HarmonyOS NEXT | ❌ 暂不支持 | Rune 没有 OHOS 后端（见下文「鸿蒙」） |
@@ -101,16 +101,22 @@ cargo snap out.png --size 1120x736 --theme dark   # = cargo run -- --snap ...
 cargo layout out.json --scene rent                # = cargo run -- --tree ...
 cargo scenes                                      # = cargo run -- --list-scenes
 
-# 打包与维护：cargo pkg <子命令>，转发给 Rune 官方 CLI
-# 默认 release；要调试版加 --debug，要只看计划加 --dry-run（不构建、不写文件）
-cargo pkg all     [--dry-run]           # 依次打 macOS(dmg)/Windows/Android/iOS，一个失败不影响其余
-cargo pkg mac     [--dmg] [--out-dir DIR]  # macOS .app；--dmg 另出可拖拽安装的 dmg
-cargo pkg android [--abi arm64-v8a]     # APK（清单/资源/ABI 来自 rune.toml）
-cargo pkg ios     [--out DIR]           # iOS 静态库 + Xcode 模板 + zip
-cargo pkg windows [--target TRIPLE]      # exe + zip + setup.exe（默认 x86_64-pc-windows-msvc）
+# 打包与维护：cargo pkg <平台>，转发给 Rune 官方 CLI
+# 默认 release；--debug 调试版；--dry-run 只打印计划（不构建、不读产物、不查工具链）
+cargo pkg-mac                           # = cargo pkg mac --dmg    .app + 可拖拽 dmg
+cargo pkg-win                           # = cargo pkg windows      zip + setup.exe
+cargo pkg-android                       # = cargo pkg android      APK（ABI 等取自 rune.toml）
+cargo pkg-ios                           # = cargo pkg ios          静态库 + Xcode 模板 + zip
+cargo pkg all                           # 四平台依次打包，一个失败不影响其余
+cargo pkg version [X.Y.Z]               # 不带参数查版本；带参数同步 Cargo.toml / iOS / Android
 cargo pkg icons                         # 从 assets/icon-1024.png 重生成各平台图标（需 macOS）
-cargo pkg version [X.Y.Z]                # 不带参数打印当前版本；带参数同步 Cargo.toml / iOS / Android
 cargo pkg verify                        # cargo test + 三个场景的快照体检
+
+# 需要单次改参数时用完整命令（四平台开关形状一致：[-o DIR] [--debug] [--dry-run]）
+cargo pkg mac     [--dmg] [-o DIR]
+cargo pkg windows [--target TRIPLE] [-o DIR]
+cargo pkg android [--abi ABI] [-o DIR]
+cargo pkg ios     [-o DIR]
 ```
 
 `cargo pkg` 定义在 `.cargo/config.toml`，等价于
@@ -122,6 +128,14 @@ cargo pkg verify                        # cargo test + 三个场景的快照体�
 
 ## 打包
 
+| 平台 | 命令 | 产物（`dist/`） | 主机要求 |
+|---|---|---|---|
+| macOS | `cargo pkg-mac` | `Ander.app`、`ander-macos-<arch>.dmg` | macOS |
+| Windows | `cargo pkg-win` | `ander-windows-<arch>.zip`、`-setup.exe` | 已有 exe（`cargo xwin`）或 Windows |
+| Android | `cargo pkg-android` | `ander-<abi>.apk` | SDK/NDK/JDK，任意主机 |
+| iOS | `cargo pkg-ios` | `ios/Ander.xcframework`（或 `lib/`）、`Ander-ios.zip` | macOS + Xcode |
+| 四平台 | `cargo pkg all` | 以上全部 | 上述条件的并集 |
+
 配置在 `rune.toml`：`[bundle]`（macOS / Windows 的名称、id、图标、类别、版权、输出目录）与
 `[android]`（清单、资源、ABI、输出目录）。命令行只覆盖本次需要的项。
 
@@ -131,6 +145,16 @@ cargo pkg verify                        # cargo test + 三个场景的快照体�
 
 每次打包都会写 `dist/ander.bundle.json`：每个产物的字节数、`sha256`、`blake3` 与 `target_key`，
 发布时直接贴，不需要自己算校验和。
+
+### 打包耗时
+
+打包不另起构建：`cargo pkg mac` 就是 `cargo build --release` + 组装，增量时通常十秒级。
+全量重编只在构建输入真的变了时发生，而输入不止源码：
+
+- **`CARGO_HOME` 必须固定**。Rune 是 git 依赖，源码路径（含 `CARGO_HOME`）在 cargo 指纹里；
+  临时换一个 `CARGO_HOME`（如 `CARGO_HOME=/tmp/...`）会让所有 Rune crate 重编一次（实测 4–24 分钟，取决于目标）。
+- Rune 的 `rev`、`.cargo/config.toml` 的 `rustflags`、profile、`Cargo.lock` 改动同样会让对应目标全量重编。
+- 首次打包额外编译 `target/rune-cli` 里的 Rune CLI（约 1–2 分钟），按 `rev` 记账，之后复用。
 
 ### macOS
 
@@ -193,6 +217,9 @@ cargo pkg windows
   清单必须与 exe 一起打包，不能只放侧车文件。
 - 签名不需要 Windows：`WINDOWS_SIGN_TOOL=osslsigncode`（或 `jsign`）+ `WINDOWS_SIGN_PFX` +
   `WINDOWS_SIGN_PFX_PASS` 可在 macOS/Linux 上签 Windows 产物；也可以用 `WINDOWS_SIGN_CMD` 给任意命令行签名器。
+- 交叉编译静态链接 CRT（`.cargo/config.toml` 的 `+crt-static`）：干净的 Windows 11 没有 VCRUNTIME140.dll。
+  实测 hello 世界：动态 CRT 导入 `VCRUNTIME140.dll` + `api-ms-win-crt-*`（125 KB），静态 CRT 只导入
+  `KERNEL32.dll`（226 KB）。安装包必须自带运行时，否则双击就是「找不到 VCRUNTIME140.dll」。
 - 从 macOS/Linux 交叉编译（`cargo pkg all` 不替你跑这一步）：`cargo install cargo-xwin --locked` +
   `rustup target add x86_64-pc-windows-msvc` + `cargo xwin build --release --target x86_64-pc-windows-msvc`，
   然后把得到的 exe 交给 `cargo pkg windows`（存在 `target/x86_64-pc-windows-msvc/<profile>/ander.exe` 时自动用它打包，
