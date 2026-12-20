@@ -643,22 +643,82 @@ fn windows(root: &Path, args: &[String]) -> Result<(), String> {
         }
     }
 
-    if exe.is_file() && !argv.iter().any(|a| a == "--bin-path") {
-        argv.push("--bin-path".to_string());
-        argv.push(exe.to_string_lossy().into_owned());
-    } else if !exe.is_file() && !cfg!(windows) {
-        let release = if profile == "release" {
-            "--release "
-        } else {
-            ""
-        };
-        return Err(format!(
-            "缺少 {}：先交叉编译（cargo xwin build {release}--target x86_64-pc-windows-msvc）\
-             或在 Windows 上执行 cargo pkg windows",
-            exe.display()
-        ));
+    let explicit_bin = argv
+        .iter()
+        .position(|a| a == "--bin-path")
+        .and_then(|i| argv.get(i + 1).cloned());
+    let bundled = explicit_bin
+        .clone()
+        .map(PathBuf::from)
+        .or_else(|| exe.is_file().then(|| exe.clone()));
+    if let Some(bin) = &bundled {
+        // 没有 `.rsrc` 段的 exe 在资源管理器/任务栏里是默认图标：打包前先拦住。
+        if !has_rsrc_section(&read_head(bin, 64 * 1024)?) {
+            return Err(format!(
+                "{} 缺少 .rsrc 段（Windows 图标不会生效）：重新 \
+                 cargo xwin build --release --target x86_64-pc-windows-msvc",
+                bin.display()
+            ));
+        }
+    }
+    if explicit_bin.is_none() {
+        if exe.is_file() {
+            argv.push("--bin-path".to_string());
+            argv.push(exe.to_string_lossy().into_owned());
+        } else if !cfg!(windows) {
+            let release = if profile == "release" {
+                "--release "
+            } else {
+                ""
+            };
+            return Err(format!(
+                "缺少 {}：先交叉编译（cargo xwin build {release}--target x86_64-pc-windows-msvc）\
+                 或在 Windows 上执行 cargo pkg windows",
+                exe.display()
+            ));
+        }
+    }
+    // rune.toml 的图标是 macOS 的 .icns；Windows 包里该放 .ico。
+    if !argv.iter().any(|a| a == "--icon") {
+        let icon = root.join("packaging/windows/ander.ico");
+        if icon.is_file() {
+            argv.push("--icon".to_string());
+            argv.push(icon.to_string_lossy().into_owned());
+        }
     }
     rune(root, &argv, &[])
+}
+
+fn read_head(path: &Path, limit: usize) -> Result<Vec<u8>, String> {
+    use std::io::Read;
+    let file = std::fs::File::open(path).map_err(|err| format!("{}: {err}", path.display()))?;
+    let mut head = Vec::with_capacity(limit);
+    file.take(limit as u64)
+        .read_to_end(&mut head)
+        .map_err(|err| format!("{}: {err}", path.display()))?;
+    Ok(head)
+}
+
+/// PE 段表里是否有 `.rsrc`：图标、版本信息这些资源只能放在资源段里。
+fn has_rsrc_section(bytes: &[u8]) -> bool {
+    let Some(lfanew) = bytes.get(0x3c..0x40) else {
+        return false;
+    };
+    let pe = u32::from_le_bytes([lfanew[0], lfanew[1], lfanew[2], lfanew[3]]) as usize;
+    let Some(header) = bytes.get(pe..pe + 24) else {
+        return false;
+    };
+    if &header[..4] != b"PE\0\0" {
+        return false;
+    }
+    let count = u16::from_le_bytes([header[6], header[7]]) as usize;
+    let optional_size = u16::from_le_bytes([header[20], header[21]]) as usize;
+    let table = pe + 24 + optional_size;
+    (0..count).any(|i| {
+        bytes
+            .get(table + 40 * i..table + 40 * i + 8)
+            .is_some_and(|name| name.starts_with(b".rsrc"))
+    })
 }
 
 fn run(program: &str, args: &[&str], cwd: &Path) -> Result<(), String> {
@@ -1071,6 +1131,31 @@ mod tests {
     fn in_path_finds_programs_without_running_them() {
         assert!(in_path("sh"));
         assert!(!in_path("ander-no-such-program-xyz"));
+    }
+
+    #[test]
+    fn windows_packaging_requires_the_resource_section() {
+        fn pe(sections: &[&[u8; 8]]) -> Vec<u8> {
+            let mut bytes = vec![0u8; 0x40];
+            bytes[0x3c..0x40].copy_from_slice(&0x40u32.to_le_bytes());
+            bytes.extend(b"PE\0\0");
+            bytes.extend(0x8664u16.to_le_bytes());
+            bytes.extend((sections.len() as u16).to_le_bytes());
+            bytes.extend([0u8; 12]);
+            bytes.extend(0u16.to_le_bytes()); // SizeOfOptionalHeader
+            bytes.extend(0u16.to_le_bytes());
+            for name in sections {
+                bytes.extend(*name);
+                bytes.extend([0u8; 32]);
+            }
+            bytes
+        }
+        let text = b".text\0\0\0";
+        let rsrc = b".rsrc\0\0\0";
+        assert!(!has_rsrc_section(&pe(&[text])));
+        assert!(has_rsrc_section(&pe(&[text, rsrc])));
+        // 缺资源段的 exe 正是图标不生效的产物：不是 PE 也不能放行。
+        assert!(!has_rsrc_section(b"MZ"));
     }
 
     #[test]

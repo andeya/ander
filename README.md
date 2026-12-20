@@ -175,7 +175,8 @@ cargo pkg windows
 # → dist/ander.bundle.json
 ```
 
-- exe 图标来自 `packaging/windows/ander.rc`，由 `build.rs` 在 windows 目标上编进去；exe 是 GUI 子系统（不会多一个控制台窗口）。
+- exe 图标由 `build.rs` 编进 `.rsrc` 段：有资源编译器（Windows 自带 `rc.exe`，或装了 `llvm-rc` 的交叉环境）时用 `packaging/windows/ander.rc`，
+  否则用 `build.rs` 内置的 `.rsrc` 生成器（macOS 上的 `cargo xwin` 只带 clang-cl/lld-link，没有 `llvm-rc`）；exe 是 GUI 子系统（不会多一个控制台窗口）。
 - exe 启动时先处理 `--install-windows` / `--uninstall`（`rune-update` 的 `win-install`，带 `RNWININSTALL_V1` 标记），
   所以 `setup.exe` 双击即可自解压安装，并写入 HKCU 的卸载项。
 - 签名不需要 Windows：`WINDOWS_SIGN_TOOL=osslsigncode`（或 `jsign`）+ `WINDOWS_SIGN_PFX` +
@@ -184,6 +185,7 @@ cargo pkg windows
   `rustup target add x86_64-pc-windows-msvc` + `cargo xwin build --release --target x86_64-pc-windows-msvc`，
   然后把得到的 exe 交给 `cargo pkg windows`（存在 `target/x86_64-pc-windows-msvc/<profile>/ander.exe` 时自动用它打包，
   不再要求 Windows 主机；缺 exe 时 `cargo pkg all` 的 Windows 一步会失败并给出这条命令）。
+- `cargo pkg windows` 打包前会读 exe 的段表，缺 `.rsrc` 直接报错——没有资源段的 exe 在资源管理器/任务栏里只会显示默认图标。
 
 ### Android
 
@@ -298,10 +300,10 @@ packaging/
   macos/          AppIcon.icns
   android/        AndroidManifest.xml、res/mipmap-*
   ios/            Info.plist、AnderView.swift、AppIcon.appiconset
-  windows/        ander.ico、ander.rc（由 build.rs 编进 exe）
+  windows/        ander.ico、ander.rc（图标经 build.rs 编进 exe 的 .rsrc 段）
 tools/xtask/      cargo pkg 的实现（含上游没有的 iOS 打包）
 rune.toml         rune bundle / rune android build 的配置
-build.rs          仅 windows 目标：嵌入 exe 图标
+build.rs          仅 windows 目标：把图标编进 exe 的 .rsrc 段（rc 缺失时内置生成器兜底）
 .cargo/config.toml  cargo 别名
 ```
 
@@ -317,7 +319,7 @@ build.rs          仅 windows 目标：嵌入 exe 图标
 | --- | --- | --- |
 | macOS（Dock / Finder） | `packaging/macos/AppIcon.icns` | `rune bundle --icon` 复制进 `Contents/Resources/` 并写进 Info.plist 的 `CFBundleIconFile` |
 | 运行时窗口 / 任务栏 | `assets/icon-256.png` | `app()` 里 `rune::set_app_icon(include_bytes!(..))` |
-| Windows 可执行文件 | `packaging/windows/ander.ico` | `ander.rc`（`1 ICON "ander.ico"`）由 `build.rs` 在 windows 目标上编进 exe |
+| Windows 可执行文件 | `packaging/windows/ander.ico` | `build.rs` 编进 exe 的 `.rsrc` 段（`ander.rc`，缺 `rc` 时内置生成器） |
 | Android | `packaging/android/res/mipmap-*/ic_launcher.png` | 清单 `android:icon="@mipmap/ic_launcher"` |
 | iOS | `packaging/ios/AppIcon.appiconset/` | `cargo pkg ios` 把整个 appiconset 拷进 Xcode 模板 |
 
