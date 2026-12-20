@@ -13,7 +13,8 @@ fn in_path_finds_programs_without_running_them() {
     assert!(in_path("sh"));
     assert!(!in_path("ander-no-such-program-xyz"));
 
-    // 同名目录或不可执行文件都不是可执行程序：目录的 executable 位为真，不能只看它。
+    // A same-named directory or a non-executable file is not an executable program: a
+    // directory's executable bit is set, so the bit alone is not enough.
     let dir = std::env::temp_dir().join(format!("ander-rune-pkg-path-{}", std::process::id()));
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(dir.join("tool")).unwrap();
@@ -24,8 +25,9 @@ fn in_path_finds_programs_without_running_them() {
     let _ = fs::remove_dir_all(&dir);
 }
 
-/// 造一个只有 `.rsrc` 段的最小 PE32+。资源树是标准的三张目录表
-/// （类型 → 名字 → 语言 → 数据）；`with_language=false` 模拟旧生成器少写语言表。
+/// Build a minimal PE32+ that has only a `.rsrc` section. The resource tree is the
+/// standard three directory tables (type -> name -> language -> data);
+/// `with_language=false` simulates an older generator that omits the language table.
 #[test]
 fn resource_entry_kind_follows_high_bit() {
     assert!(entry_is_dir(0x8000_0000));
@@ -36,7 +38,8 @@ fn pe_with_manifest(manifest: &[u8], with_language: bool) -> Vec<u8> {
     pe_with_manifest_entries(manifest, with_language, 0)
 }
 
-/// `prefix` 个不匹配的根条目：让「按 8 字节步进」的错误实现读不到正确的条目。
+/// `prefix` non-matching root entries, so a broken "step by 8 bytes" implementation
+/// misses the correct entry.
 fn pe_with_manifest_entries(manifest: &[u8], with_language: bool, prefix: usize) -> Vec<u8> {
     fn put(bytes: &mut [u8], at: usize, value: u32) {
         bytes[at..at + 4].copy_from_slice(&value.to_le_bytes());
@@ -47,19 +50,19 @@ fn pe_with_manifest_entries(manifest: &[u8], with_language: bool, prefix: usize)
     let leaf = if with_language { lang + 24 } else { names + 24 };
     let blob = leaf + 16;
     let mut rsrc = vec![0u8; 0x200];
-    // 根表：最后一个类型 24（RT_MANIFEST）→ 名字表。
+    // Root table: the last type 24 (RT_MANIFEST) -> name table.
     rsrc[14..16].copy_from_slice(&(count as u16).to_le_bytes());
     for i in 0..count {
         let kind = if i + 1 == count { 24 } else { 1 };
         put(&mut rsrc, 16 + 8 * i, kind);
         put(&mut rsrc, 20 + 8 * i, 0x8000_0000 | names as u32);
     }
-    // 名字表：名字 1 → 语言表（或直接指向数据条目）。
+    // Name table: name 1 -> language table (or directly to the data entry).
     rsrc[names + 14..names + 16].copy_from_slice(&1u16.to_le_bytes());
     put(&mut rsrc, names + 16, 1);
     if with_language {
         put(&mut rsrc, names + 20, 0x8000_0000 | lang as u32);
-        // 语言表：1033 → 数据条目。
+        // Language table: 1033 -> data entry.
         rsrc[lang + 14..lang + 16].copy_from_slice(&1u16.to_le_bytes());
         put(&mut rsrc, lang + 16, 1033);
         put(&mut rsrc, lang + 20, leaf as u32);
@@ -94,20 +97,36 @@ fn pe_with_manifest_entries(manifest: &[u8], with_language: bool, prefix: usize)
 }
 
 #[test]
+fn pe_layout_reads_each_section_entry() {
+    let mut pe = pe_with_manifest(b"x", true);
+    pe[0x46..0x48].copy_from_slice(&2u16.to_le_bytes());
+    let table = 0x58 + 0xF0;
+    pe[table + 40 + 8..table + 40 + 12].copy_from_slice(&0x200u32.to_le_bytes());
+    pe[table + 40 + 12..table + 40 + 16].copy_from_slice(&0x2000u32.to_le_bytes());
+    pe[table + 40 + 16..table + 40 + 20].copy_from_slice(&0x300u32.to_le_bytes());
+    pe[table + 40 + 20..table + 40 + 24].copy_from_slice(&0x300u32.to_le_bytes());
+    let (sections, rsrc) = pe_layout(&pe).unwrap();
+    assert_eq!(rsrc, 0x1000);
+    assert_eq!(sections.len(), 2);
+    assert_eq!(sections[1], (0x2000, 0x200, 0x300, 0x300));
+}
+
+#[test]
 fn windows_manifest_is_read_through_the_language_level() {
     let manifest = br#"<assembly xmlns="urn:schemas-microsoft-com:asm.v1">
         <assemblyIdentity name="Microsoft.Windows.Common-Controls"/>
     </assembly>"#;
     let good = pe_with_manifest(manifest, true);
     assert_eq!(embedded_manifest(&good), Some(manifest.as_slice()));
-    // 根表有两个条目时，必须按 8 字节步进找到最后一个。
+    // With two root-table entries, we must step by 8 bytes to find the last one.
     assert_eq!(
         embedded_manifest(&pe_with_manifest_entries(manifest, true, 1)),
         Some(manifest.as_slice())
     );
-    // 类型→名字→数据 的两层树 Windows 查不到：必须判失败。
+    // Windows cannot look up a two-level type -> name -> data tree: it must be rejected.
     assert_eq!(embedded_manifest(&pe_with_manifest(manifest, false)), None);
-    // 非 PE、lfanew 越界、截断的段表都不能读出去。
+    // A non-PE image, an out-of-range lfanew, and a truncated section table must all
+    // fail to read a manifest.
     assert_eq!(embedded_manifest(b"MZ"), None);
     let mut beyond = vec![0u8; 0x40];
     beyond[0x3c..0x40].copy_from_slice(&0xffffu32.to_le_bytes());
@@ -120,7 +139,8 @@ fn windows_manifest_is_read_through_the_language_level() {
 #[test]
 fn all_packaging_always_asks_for_the_dmg() {
     assert_eq!(with_dmg(&["--release".into()]), ["--release", "--dmg"]);
-    // 已经写了 dmg 就不重复：重复参数会让下游命令拿到两遍。
+    // Do not repeat an already-present dmg: a duplicate flag would reach the downstream
+    // command twice.
     assert_eq!(
         with_dmg(&["--release".into(), "--dmg".into()]),
         ["--release", "--dmg"]
@@ -132,8 +152,9 @@ fn all_packaging_accepts_only_global_flags() {
     assert!(all_flags(&[]).unwrap().is_empty());
     assert_eq!(all_flags(&["--debug".into()]).unwrap(), ["--debug"]);
     assert_eq!(all_flags(&["--dry-run".into()]).unwrap(), ["--dry-run"]);
-    // 平台专属开关混进 all 会让别的平台收到不认识的参数：`rune bundle --dmg`
-    // 直接报 unknown argument，整步失败。
+    // A platform-specific flag mixed into `all` would hand another platform an unknown
+    // argument: `rune bundle --dmg` reports `unknown argument` directly, failing the
+    // whole step.
     let err = all_flags(&["--dmg".into()]).unwrap_err();
     assert!(err.contains("--dmg"), "{err}");
     assert!(all_flags(&["--release".into(), "--debug".into()]).is_err());
@@ -141,7 +162,8 @@ fn all_packaging_accepts_only_global_flags() {
 
 #[test]
 fn subcommands_default_to_release_and_take_debug_opt_in() {
-    // 打包命令的产物就是交付物：不写开关按 release，`--debug` 才给调试版。
+    // The packaging command's output is the deliverable: no flag means release, and
+    // `--debug` opts into a debug build.
     assert_eq!(profile_of(&[]), Ok(Profile::Release));
     assert_eq!(profile_of(&["--debug".into()]), Ok(Profile::Debug));
     assert_eq!(profile_of(&["--release".into()]), Ok(Profile::Release));
@@ -151,24 +173,26 @@ fn subcommands_default_to_release_and_take_debug_opt_in() {
 #[test]
 fn all_packaging_summarizes_only_real_failures() {
     assert_eq!(failure_summary(&[]), None);
-    let one = [("Windows", "缺少 ander.exe".to_string())];
+    let one = [("Windows", "missing ander.exe".to_string())];
     assert_eq!(
         failure_summary(&one).as_deref(),
-        Some("1 个平台打包失败：Windows（缺少 ander.exe）")
+        Some("1 platform(s) failed to package: Windows (missing ander.exe)")
     );
     let two = [
-        ("Windows", "缺少 ander.exe".to_string()),
-        ("iOS", "未生成 libander.a".to_string()),
+        ("Windows", "missing ander.exe".to_string()),
+        ("iOS", "did not generate libander.a".to_string()),
     ];
     assert_eq!(
         failure_summary(&two).as_deref(),
-        Some("2 个平台打包失败：Windows（缺少 ander.exe）、iOS（未生成 libander.a）")
+        Some(
+            "2 platform(s) failed to package: Windows (missing ander.exe), iOS (did not generate libander.a)"
+        )
     );
 }
 
 #[test]
 fn version_bump_touches_only_the_package_line() {
-    let next = set_cargo_version(MANIFEST, "1.2.3").expect("包段里有 version");
+    let next = set_cargo_version(MANIFEST, "1.2.3").expect("the package section has a version");
     assert_eq!(
         next,
         "[package]\nname = \"ander\"\nversion = \"1.2.3\"\nedition = \"2024\"\n\n[dependencies]\nander = { version = \"9.9.9\" }\n"
@@ -181,7 +205,8 @@ fn wasm_bindgen_version_skips_backend_package() {
     let lock = "[[package]]\nname = \"wasm-bindgen-backend\"\nversion = \"9.9.9\"\n\n[[package]]\nname = \"wasm-bindgen\"\nversion = \"0.2.130\"\n";
     assert_eq!(wasm_bindgen_version_in(lock).as_deref(), Some("0.2.130"));
     assert_eq!(wasm_bindgen_version_in("[[package]]\nname = \"x\"\n"), None);
-    // 没有 `[[package]]` 头的 `version` 不属于任何包，不能当 wasm-bindgen。
+    // A `version` without a `[[package]]` header belongs to no package, so it cannot be
+    // treated as wasm-bindgen.
     assert_eq!(wasm_bindgen_version_in("version = \"9.9.9\"\n"), None);
 }
 
@@ -222,7 +247,8 @@ fn deb_artifact_name_follows_rune_naming() {
         String::from("--format"),
         String::from("deb")
     ]));
-    // 只认紧跟在 `--format` 后面的值，别把更靠后的 `deb` 当格式。
+    // Only the value immediately after `--format` counts; do not treat a later `deb` as
+    // the format.
     assert!(!linux_wants_deb(&[
         String::from("--format"),
         String::from("appimage"),
@@ -266,22 +292,22 @@ fn windows_plan_matches_host_and_profile() {
 #[test]
 fn version_bump_skips_version_outside_package() {
     let text = "[workspace.package]\nversion = \"9.9.9\"\n\n[package]\nname = \"ander\"\nversion = \"0.1.0\"\n";
-    let next = set_cargo_version(text, "2.0.0").expect("包段里有 version");
+    let next = set_cargo_version(text, "2.0.0").expect("the package section has a version");
     assert!(next.contains("version = \"9.9.9\""));
     assert!(next.contains("version = \"2.0.0\""));
 
-    // 任何表头之前也可能有 version，它不属于 [package]。
+    // A version may also appear before any table header; it does not belong to [package].
     let text = "version = \"9.9.9\"\n[package]\nname = \"ander\"\nversion = \"0.1.0\"\n";
-    let next = set_cargo_version(text, "2.0.0").expect("包段里有 version");
+    let next = set_cargo_version(text, "2.0.0").expect("the package section has a version");
     assert!(next.starts_with("version = \"9.9.9\"\n"));
     assert!(next.contains("[package]\nname = \"ander\"\nversion = \"2.0.0\""));
 }
 
 #[test]
 fn version_bump_is_idempotent() {
-    let once = set_cargo_version(MANIFEST, "0.1.0").expect("包段里有 version");
+    let once = set_cargo_version(MANIFEST, "0.1.0").expect("the package section has a version");
     assert_eq!(once, MANIFEST);
-    let twice = set_cargo_version(&once, "0.1.0").expect("包段里有 version");
+    let twice = set_cargo_version(&once, "0.1.0").expect("the package section has a version");
     assert_eq!(twice, once);
 }
 
@@ -295,8 +321,10 @@ fn plist_and_manifest_writes_are_idempotent() {
     );
 
     let xml = "<manifest android:versionCode=\"1\" android:versionName=\"0.1.0\">";
-    let xml = set_xml_attr(xml, "android:versionCode", "100").expect("清单里有 versionCode");
-    let xml = set_xml_attr(&xml, "android:versionName", "0.1.0").expect("清单里有 versionName");
+    let xml =
+        set_xml_attr(xml, "android:versionCode", "100").expect("the manifest has versionCode");
+    let xml =
+        set_xml_attr(&xml, "android:versionName", "0.1.0").expect("the manifest has versionName");
     assert_eq!(
         xml,
         "<manifest android:versionCode=\"100\" android:versionName=\"0.1.0\">"
@@ -306,13 +334,13 @@ fn plist_and_manifest_writes_are_idempotent() {
 #[test]
 fn mac_dmg_follows_out_dir() {
     let root = test_project("mac-out");
-    let parsed =
-        parse_mac(&root, &["--dmg".into(), "--out-dir".into(), "out".into()]).expect("参数合法");
+    let parsed = parse_mac(&root, &["--dmg".into(), "--out-dir".into(), "out".into()])
+        .expect("valid arguments");
     assert!(parsed.dmg);
     assert_eq!(parsed.out, root.join("out/mac"));
     assert!(parsed.passthrough.is_empty());
     assert_eq!(
-        parse_mac(&root, &[]).expect("参数合法").out,
+        parse_mac(&root, &[]).expect("valid arguments").out,
         root.join("dist/mac")
     );
     assert!(parse_mac(&root, &["--out-dir".into()]).is_err());
@@ -333,7 +361,7 @@ fn flag_values_never_dangle() {
         required_value(&["--target=aarch64-pc-windows-msvc".into()], "--target"),
         Ok(Some("aarch64-pc-windows-msvc"))
     );
-    let dangling = required_value(&["--bin-path".into()], "--bin-path").expect_err("缺值");
+    let dangling = required_value(&["--bin-path".into()], "--bin-path").expect_err("missing value");
     assert!(dangling.contains("--bin-path"), "{dangling}");
 }
 
@@ -379,16 +407,17 @@ fn plain_arg_chars_are_identifiers_and_path_punctuation() {
 #[test]
 fn mac_flag_parsing_keeps_defaults_and_passthrough() {
     let root = test_project("mac-flags");
-    let plain = parse_mac(&root, &[]).expect("参数合法");
+    let plain = parse_mac(&root, &[]).expect("valid arguments");
     assert!(!plain.dmg && !plain.debug && !plain.dry_run);
     assert_eq!(plain.out, root.join("dist/mac"));
 
-    let debug = parse_mac(&root, &["--debug".into(), "-o".into(), "out".into()]).expect("参数合法");
+    let debug =
+        parse_mac(&root, &["--debug".into(), "-o".into(), "out".into()]).expect("valid arguments");
     assert!(debug.debug);
     assert_eq!(debug.out, root.join("out/mac"));
     assert!(debug.passthrough.is_empty());
 
-    let dry = parse_mac(&root, &["--dry-run".into(), "--dmg".into()]).expect("参数合法");
+    let dry = parse_mac(&root, &["--dry-run".into(), "--dmg".into()]).expect("valid arguments");
     assert!(dry.dry_run && dry.dmg);
     let _ = fs::remove_dir_all(&root);
 }
@@ -421,20 +450,29 @@ fn version_sync_touches_only_files_whose_text_changed() {
     )
     .unwrap();
 
-    // 写同一个版本不该产生任何写操作：重写会把 mtime 推新，触发整棵重编。
-    assert!(sync_version(&root, "0.1.0").expect("清单齐全").is_empty());
+    // Writing the same version should produce no writes: rewriting would bump the mtime
+    // and trigger a full rebuild.
+    assert!(
+        sync_version(&root, "0.1.0")
+            .expect("all manifests present")
+            .is_empty()
+    );
 
-    let changed = sync_version(&root, "0.2.0").expect("清单齐全");
+    let changed = sync_version(&root, "0.2.0").expect("all manifests present");
     assert_eq!(changed.len(), 3, "{changed:?}");
-    let cargo = fs::read_to_string(root.join("Cargo.toml")).expect("可读");
+    let cargo = fs::read_to_string(root.join("Cargo.toml")).expect("readable");
     assert!(cargo.contains("version = \"0.2.0\""), "{cargo}");
     let manifest =
-        fs::read_to_string(root.join("packaging/android/AndroidManifest.xml")).expect("可读");
+        fs::read_to_string(root.join("packaging/android/AndroidManifest.xml")).expect("readable");
     assert_eq!(
         manifest,
         "<manifest android:versionCode=\"200\" android:versionName=\"0.2.0\">"
     );
-    assert!(sync_version(&root, "0.2.0").expect("清单齐全").is_empty());
+    assert!(
+        sync_version(&root, "0.2.0")
+            .expect("all manifests present")
+            .is_empty()
+    );
 
     let _ = fs::remove_dir_all(&root);
 }
@@ -450,7 +488,7 @@ fn load_config_defaults_to_cargo_and_reads_rune_toml() {
     )
     .unwrap();
 
-    let cfg = load_config(&root).expect("只有 Cargo.toml 时也能读");
+    let cfg = load_config(&root).expect("readable even with only Cargo.toml");
     assert_eq!(cfg.package, "demo");
     assert_eq!(cfg.name, "demo");
     assert_eq!(cfg.bin, "demo");
@@ -463,7 +501,7 @@ fn load_config_defaults_to_cargo_and_reads_rune_toml() {
         "[bundle]\nname = \"Demo App\"\nbin = \"demo-bin\"\nout_dir = \"out\"\n",
     )
     .unwrap();
-    let cfg = load_config(&root).expect("rune.toml 覆盖");
+    let cfg = load_config(&root).expect("rune.toml overrides");
     assert_eq!(cfg.name, "Demo App");
     assert_eq!(cfg.bin, "demo-bin");
     assert_eq!(cfg.out_dir, "out");
@@ -491,14 +529,17 @@ fn project_paths_come_from_rune_pkg_table_with_sane_defaults() {
     )
     .unwrap();
 
-    let cfg = load_config(&root).expect("无 rune.toml 也能读");
+    let cfg = load_config(&root).expect("readable without rune.toml");
     assert_eq!(cfg.ios.template, "packaging/ios");
     assert_eq!(cfg.ios.min, "16.0");
     assert_eq!(cfg.web.template, "packaging/web/index.html");
-    assert_eq!(cfg.icons.source, "assets/icon.png");
+    assert_eq!(cfg.icons.source, "assets/icon-1024.png");
     assert_eq!(cfg.linux.icon, "assets/icon.svg");
     assert_eq!(cfg.linux.category, "Utility");
-    assert!(cfg.verify.scenes.is_empty(), "通用项目默认不猜场景");
+    assert!(
+        cfg.verify.scenes.is_empty(),
+        "a generic project guesses no scenes by default"
+    );
     assert_eq!(cfg.all, ["mac", "windows", "android", "ios"]);
 
     fs::write(
@@ -510,7 +551,7 @@ fn project_paths_come_from_rune_pkg_table_with_sane_defaults() {
          [rune-pkg.verify]\nscenes = [\"main\", \"detail\"]\n",
     )
     .unwrap();
-    let cfg = load_config(&root).expect("覆盖");
+    let cfg = load_config(&root).expect("overrides");
     assert_eq!(cfg.ios.template, "ios-template");
     assert_eq!(cfg.ios.min, "17.0");
     assert_eq!(cfg.icons.source, "art/icon.png");
@@ -695,7 +736,7 @@ fn size_report_reads_profile_and_artifacts() {
         release_profile_keys(cargo),
         ["lto=\"thin\"", "strip=\"symbols\""]
     );
-    // 表头之前的顶层键不属于 [profile.release]。
+    // A top-level key before the table header does not belong to [profile.release].
     assert_eq!(
         release_profile_keys("strip = \"none\"\n[profile.release]\nlto = true\n"),
         ["lto=true"]
@@ -746,20 +787,47 @@ fn test_project(tag: &str) -> PathBuf {
 fn rune_pkg_schema_rejects_unknown_and_legacy_keys() {
     assert!(validate_rune_pkg("[rune-pkg]\nall = [\"mac\"]\n").is_ok());
     assert!(
-        validate_rune_pkg("[rune-pkg.icons] # 图标\nsource = \"x\"\n").is_ok(),
-        "表头允许行尾注释"
+        validate_rune_pkg("[rune-pkg.icons] # icon\nsource = \"x\"\n").is_ok(),
+        "a trailing comment on a table header is allowed"
     );
     let legacy = validate_rune_pkg("[rune-pkg]\nios_template = \"x\"\n").unwrap_err();
     assert!(legacy.contains("[rune-pkg.ios]"), "{legacy}");
     let unknown = validate_rune_pkg("[rune-pkg.ios]\ntemplat = \"x\"\n").unwrap_err();
     assert!(unknown.contains("templat"), "{unknown}");
-    assert!(unknown.contains(":2:"), "错误要带真实行号：{unknown}");
+    assert!(
+        unknown.contains(":2:"),
+        "the error must carry the real line number: {unknown}"
+    );
     assert!(validate_rune_pkg("[rune-pkg.nope]\nx = 1\n").is_err());
     assert!(validate_rune_pkg("[rune-pkg]\nall = [\"mac\", \"web\"]\n").is_ok());
     assert!(validate_rune_pkg("[rune-pkg]\nall = [\"window\"]\n").is_err());
     assert!(validate_rune_pkg("[rune-pkg.verify]\nsize = \"1x1\"\n").is_ok());
     assert!(validate_rune_pkg("[rune-pkg.verify]\nsize = \"wide\"\n").is_err());
     assert!(validate_rune_pkg("[rune-pkg.verify]\nsize = \"0x736\"\n").is_err());
+}
+
+#[test]
+fn doctor_platform_selection_defaults_to_config_and_rejects_typos() {
+    let root = test_project("doctor");
+    let cfg = load_config(&root).unwrap();
+    let (all, strict) = doctor_args(&[], &cfg).unwrap();
+    assert!(!strict);
+    let ids: Vec<&str> = all.iter().map(|platform| platform.id()).collect();
+    assert_eq!(ids, ["mac", "windows", "android", "ios"]);
+
+    let (selected, strict) =
+        doctor_args(&["--platform=web,mac".into(), "--strict".into()], &cfg).unwrap();
+    assert!(strict);
+    assert_eq!(selected[0], Platform::Wasm);
+    assert_eq!(selected[1], Platform::Mac);
+    assert!(doctor_args(&["--platform=nope".into()], &cfg).is_err());
+    assert!(doctor_args(&["--platform=".into()], &cfg).is_err());
+    assert!(doctor_args(&["--platform".into()], &cfg).is_err());
+    assert!(doctor_args(&["--bogus".into()], &cfg).is_err());
+    let mut names = Vec::new();
+    push_platform_names("mac, web", &mut names).unwrap();
+    assert_eq!(names, ["mac", "web"]);
+    let _ = fs::remove_dir_all(root);
 }
 
 #[test]
@@ -791,7 +859,7 @@ fn cargo_subcommand_name_is_not_a_platform() {
 #[test]
 fn layout_writes_platform_and_root_manifests() {
     let root = test_project("layout");
-    let cfg = load_config(&root).expect("配置可读");
+    let cfg = load_config(&root).expect("config readable");
     let layout = Layout::new(&root, &cfg, Platform::Mac, Some("out"), "release");
     assert_eq!(layout.dir(), root.join("out/mac"));
     fs::create_dir_all(layout.dir().join("Demo.app")).unwrap();
@@ -824,7 +892,7 @@ fn layout_writes_platform_and_root_manifests() {
 #[test]
 fn root_manifest_aggregates_successful_platforms() {
     let root = test_project("manifest");
-    let cfg = load_config(&root).expect("配置可读");
+    let cfg = load_config(&root).expect("config readable");
     for platform in [Platform::Mac, Platform::Wasm] {
         fs::create_dir_all(root.join("dist").join(platform.dir())).unwrap();
         fs::write(
@@ -852,7 +920,7 @@ fn init_scaffolds_a_rune_app_and_keeps_existing_files() {
     let root = rune_project("init-scaffold");
     init(&root, &[]).unwrap();
 
-    let cfg = load_config(&root).expect("生成的配置可读");
+    let cfg = load_config(&root).expect("generated config readable");
     assert_eq!(cfg.bin, "demo-app");
     assert_eq!(cfg.name, "Demo App");
     assert_eq!(cfg.lib, "demo_core");
@@ -878,7 +946,7 @@ fn init_scaffolds_a_rune_app_and_keeps_existing_files() {
         "packaging/ios/AppIcon.appiconset/icon-1024.png",
         "packaging/web/index.html",
     ] {
-        assert!(root.join(path).is_file(), "缺少 {path}");
+        assert!(root.join(path).is_file(), "missing {path}");
     }
     let png = fs::read(root.join("assets/icon-1024.png")).unwrap();
     assert_eq!(&png[..8], b"\x89PNG\r\n\x1a\n");
@@ -910,7 +978,8 @@ fn init_scaffolds_a_rune_app_and_keeps_existing_files() {
         u32::from_be_bytes(icns[4..8].try_into().unwrap()) as usize,
         icns.len()
     );
-    // 已有的用户文件是资产：不加 --force 不覆盖，只补缺失项。
+    // An existing user file is an asset: without --force it is not overwritten, only
+    // missing items are filled in.
     fs::write(root.join("assets/icon.svg"), "custom").unwrap();
     init(&root, &[]).unwrap();
     assert_eq!(
@@ -941,6 +1010,11 @@ fn init_reuses_existing_config_metadata_for_missing_templates() {
     init(&root, &[]).unwrap();
     let web = fs::read_to_string(root.join("packaging/web/index.html")).unwrap();
     assert!(web.contains("Custom App"), "{web}");
+
+    // Without --force the custom config is preserved; --force rewrites it from scratch.
+    init(&root, &["--force".into()]).unwrap();
+    let toml = fs::read_to_string(root.join("rune.toml")).unwrap();
+    assert!(toml.contains("name = \"Demo App\""), "{toml}");
     let _ = fs::remove_dir_all(&root);
 }
 
@@ -990,14 +1064,23 @@ fn default_icons_are_valid_png_icns_and_ico() {
         adler32(b"hello")
     );
     let long = zlib_store(&vec![7u8; 70_000]);
-    assert_eq!(long[2], 0, "第一个块不是最终块");
+    assert_eq!(long[2], 0, "the first block is not the final block");
     let second = 2 + 5 + 65_535;
-    assert_eq!(long[second], 1, "最后一个块必须是最终块");
+    assert_eq!(long[second], 1, "the last block must be the final block");
     assert_eq!(
         u32::from_be_bytes(long[long.len() - 4..].try_into().unwrap()),
         adler32(&vec![7u8; 70_000])
     );
     assert_eq!(png(13).len(), 125);
+    // A size that is not a multiple of 8 exercises the final partial byte; keep the
+    // exact payload so a reset of the bit accumulator cannot hide there.
+    assert_eq!(
+        png_scanlines(13),
+        vec![
+            0, 255, 248, 0, 128, 8, 0, 128, 8, 0, 130, 8, 0, 143, 136, 0, 143, 136, 0, 159, 200, 0,
+            143, 136, 0, 143, 136, 0, 130, 8, 0, 128, 8, 0, 128, 8, 0, 255, 248
+        ]
+    );
 
     assert!(is_rune_app(
         "dependencies = 1\n[dependencies]\nrune = { workspace = true }\n"

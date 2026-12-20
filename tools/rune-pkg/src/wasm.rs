@@ -1,12 +1,13 @@
-//! Web：wasm-bindgen 产物与 HTML/字体模板组装。
+//! Web: assemble wasm-bindgen output with the HTML/font template.
 
 use std::fs;
 use std::path::Path;
 
 use crate::prelude::*;
 
-/// Web：Rune 这一 rev 没有应用级 web 宿主，这里只产出可加载的 wasm-bindgen 包，
-/// 统一落在 `dist/web` 供后续接宿主；页面目前不会渲染内容（见 README「Web」）。
+/// Web: this Rune rev has no app-level web host, so this only produces a loadable
+/// wasm-bindgen package under `dist/web` for a future host; the page does not render
+/// content yet (see the "Web" section of the README).
 pub(crate) fn wasm(root: &Path, args: &[String]) -> Result<(), String> {
     let cfg = load_config(root)?;
     let profile = profile_of(args)?.dir();
@@ -18,7 +19,7 @@ pub(crate) fn wasm(root: &Path, args: &[String]) -> Result<(), String> {
             "--dry-run" => dry_run = true,
             other => {
                 return Err(format!(
-                    "未知参数 `{other}`（cargo rune-pkg wasm --help 看用法）"
+                    "Unknown argument `{other}` (run `cargo rune-pkg wasm --help` for usage)"
                 ));
             }
         }
@@ -38,32 +39,32 @@ pub(crate) fn wasm(root: &Path, args: &[String]) -> Result<(), String> {
     };
     if dry_run {
         println!(
-            "构建：cargo build --target {triple} --lib{}",
+            "build: cargo build --target {triple} --lib{}",
             release.iter().map(|a| format!(" {a}")).collect::<String>()
         );
         println!(
-            "绑定：wasm-bindgen --target web --no-typescript --out-dir {} {}",
+            "bind: wasm-bindgen --target web --no-typescript --out-dir {} {}",
             out.display(),
             wasm.display()
         );
-        println!("产物：{}", out.join("index.html").display());
+        println!("artifact: {}", out.join("index.html").display());
         return Ok(());
     }
     let version = wasm_bindgen_version(root)?;
     if !installed_rustup_targets()?.iter().any(|t| t == triple) {
         return Err(format!(
-            "缺少 Rust 目标 {triple}：rustup target add {triple}"
+            "Missing Rust target {triple}: run `rustup target add {triple}`"
         ));
     }
     if !in_path("wasm-bindgen") {
         return Err(format!(
-            "缺少 wasm-bindgen（版本须与依赖一致）：cargo install wasm-bindgen-cli --version {version} --locked"
+            "Missing wasm-bindgen (its version must match the dependency): cargo install wasm-bindgen-cli --version {version} --locked"
         ));
     }
     let template = root.join(&cfg.web.template);
     if !template.is_file() {
         return Err(format!(
-            "缺少 Web 模板 {}（在 rune.toml 的 [rune-pkg.web] template 指定）",
+            "Missing web template {} (set via `template` in the [rune-pkg.web] section of rune.toml)",
             template.display()
         ));
     }
@@ -76,7 +77,7 @@ pub(crate) fn wasm(root: &Path, args: &[String]) -> Result<(), String> {
     build.extend(release.iter().map(|s| s.to_string()));
     run_env("cargo", &build, root, &[])?;
     if !wasm.is_file() {
-        return Err(format!("未生成 {}", wasm.display()));
+        return Err(format!("{} was not generated", wasm.display()));
     }
     let _ = fs::remove_dir_all(&out);
     fs::create_dir_all(&out).map_err(|e| e.to_string())?;
@@ -97,7 +98,7 @@ pub(crate) fn wasm(root: &Path, args: &[String]) -> Result<(), String> {
     let html = fs::read_to_string(&template).map_err(|e| format!("{}: {e}", template.display()))?;
     fs::write(out.join("index.html"), rewrite_web_entry(&html, &cfg.lib))
         .map_err(|e| e.to_string())?;
-    // 字体目录可选：有就整份拷到 index.html 旁边，没有就交给浏览器回退。
+    // The font directory is optional: if present, copy it next to index.html; otherwise let the browser fall back.
     let fonts = root.join(&cfg.web.fonts);
     if fonts.is_dir() {
         copy_tree(&fonts, &out)?;
@@ -108,13 +109,13 @@ pub(crate) fn wasm(root: &Path, args: &[String]) -> Result<(), String> {
     Ok(())
 }
 
-/// `wasm-bindgen` CLI 必须与依赖同版本；版本从 Cargo.lock 取，不写死。
+/// The `wasm-bindgen` CLI must match the dependency version; read the version from Cargo.lock instead of hardcoding it.
 pub(crate) fn wasm_bindgen_version(root: &Path) -> Result<String, String> {
     let lock = read_text(root, "Cargo.lock")?;
-    wasm_bindgen_version_in(&lock).ok_or_else(|| "Cargo.lock 里没有 wasm-bindgen".to_string())
+    wasm_bindgen_version_in(&lock).ok_or_else(|| "no wasm-bindgen entry in Cargo.lock".to_string())
 }
 
-/// 只认包名完全相等的 `wasm-bindgen`，不误取 `wasm-bindgen-backend`。
+/// Match only the exact package name `wasm-bindgen`, not `wasm-bindgen-backend`.
 pub(crate) fn wasm_bindgen_version_in(lock: &str) -> Option<String> {
     let mut matched = false;
     for line in lock.lines() {
@@ -133,7 +134,7 @@ pub(crate) fn wasm_bindgen_version_in(lock: &str) -> Option<String> {
     None
 }
 
-/// 模板里的入口脚本名：兼容旧模板的 `./ander.js`，新模板用 `./%LIB%.js`。
+/// The entry script name in the template: keep compatibility with the old template's `./ander.js`; the new template uses `./%LIB%.js`.
 pub(crate) fn rewrite_web_entry(html: &str, lib: &str) -> String {
     let target = format!("./{lib}.js");
     html.replace("./ander.js", &target)

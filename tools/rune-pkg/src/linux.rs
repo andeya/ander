@@ -1,10 +1,11 @@
-//! Linux：zigbuild 交叉、deb 命名与产物路径。
+//! Linux: zigbuild cross-compilation, deb naming, and artifact paths.
 
 use std::path::Path;
 
 use crate::prelude::*;
 
-/// Linux：Linux 主机直跑，其它主机先 zigbuild 出 ELF 再让 rune 打包。
+/// Linux: run directly on a Linux host; elsewhere, zigbuild the ELF first and then let rune
+/// package it.
 pub(crate) fn linux(root: &Path, args: &[String]) -> Result<(), String> {
     let cfg = load_config(root)?;
     let profile = profile_of(args)?;
@@ -22,7 +23,7 @@ pub(crate) fn linux(root: &Path, args: &[String]) -> Result<(), String> {
         }
         let triple = target.as_deref().unwrap_or_default();
         if !triple.contains("-linux-") {
-            return Err(format!("--target {triple} 不是 Linux 目标"));
+            return Err(format!("--target {triple} is not a Linux target"));
         }
     }
     let mut argv = vec!["bundle".to_string()];
@@ -34,7 +35,8 @@ pub(crate) fn linux(root: &Path, args: &[String]) -> Result<(), String> {
         argv.push("--target".into());
         argv.push(target.clone().unwrap_or_default());
     }
-    // rune.toml 的图标/分类是 macOS 的 .icns 与 UTI；Linux 桌面要 png/svg 与 FreeDesktop 分类。
+    // rune.toml's icon/category is macOS .icns and UTI; the Linux desktop needs png/svg and a
+    // FreeDesktop category.
     if !args
         .iter()
         .any(|a| a == "--icon" || a.starts_with("--icon="))
@@ -53,12 +55,12 @@ pub(crate) fn linux(root: &Path, args: &[String]) -> Result<(), String> {
         .as_deref()
         .and_then(target_arch)
         .or_else(|| Some(std::env::consts::ARCH).filter(|a| deb_arch(a).is_some()))
-        .ok_or_else(|| "Rune 的 deb 只支持 x86_64 / aarch64".to_string())?;
+        .ok_or_else(|| "Rune deb packages only support x86_64 / aarch64".to_string())?;
     if args.iter().any(|a| a == "--dry-run") {
-        println!("命令：rune {}", argv.join(" "));
+        println!("command: rune {}", argv.join(" "));
         if cross {
             println!(
-                "跨平台：cargo zigbuild {}--target {}",
+                "cross-compile: cargo zigbuild {}--target {}",
                 if matches!(profile, Profile::Release) {
                     "--release "
                 } else {
@@ -69,7 +71,7 @@ pub(crate) fn linux(root: &Path, args: &[String]) -> Result<(), String> {
         }
         if linux_wants_deb(args) {
             println!(
-                "预计产物：{}/{}（平台目录由 rune-pkg 统一）",
+                "expected artifact: {}/{} (platform directory is managed by rune-pkg)",
                 layout.dir().display(),
                 deb_artifact_name(root, arch)?
             );
@@ -94,13 +96,17 @@ pub(crate) fn linux(root: &Path, args: &[String]) -> Result<(), String> {
         if deb.is_file() {
             println!("==> {}", deb.display());
         } else {
-            println!("==> 产物在 {}（rune 输出为准）", dir.display());
+            println!(
+                "==> artifact in {} (rune output is authoritative)",
+                dir.display()
+            );
         }
     }
     Ok(())
 }
 
-/// 默认只出 deb（不依赖 appimagetool）；`--format appimage` 时不要报一个不存在的 deb 路径。
+/// Default to deb only (no appimagetool dependency); with `--format appimage`, don't report a
+/// deb path that doesn't exist.
 pub(crate) fn linux_wants_deb(args: &[String]) -> bool {
     if !linux_formats(args).is_empty() {
         return true;
@@ -124,7 +130,8 @@ pub(crate) fn linux_wants_deb(args: &[String]) -> bool {
     deb
 }
 
-/// 跨平台打 Linux 包要先 `cargo zigbuild` 出 ELF，再让 rune 直接打包这份二进制。
+/// Cross-compiling a Linux package first runs `cargo zigbuild` to produce an ELF, then has rune
+/// package that binary directly.
 pub(crate) fn build_linux_cross(
     root: &Path,
     triple: &str,
@@ -132,12 +139,13 @@ pub(crate) fn build_linux_cross(
 ) -> Result<String, String> {
     if !in_path("zig") {
         return Err(
-            "跨平台打 Linux 包需要 zig：brew install zig（或 pip install ziglang 后把 zig 放进 PATH）"
+            "cross-compiling a Linux package needs zig: `brew install zig` (or `pip install ziglang` \
+             and put zig on PATH)"
                 .into(),
         );
     }
     if !in_path("cargo-zigbuild") {
-        return Err("缺少 cargo-zigbuild：cargo install cargo-zigbuild --locked".into());
+        return Err("missing cargo-zigbuild: `cargo install cargo-zigbuild --locked`".into());
     }
     let cfg = load_config(root)?;
     let mut args = vec!["zigbuild".to_string(), "--bin".into(), cfg.bin.clone()];
@@ -149,14 +157,15 @@ pub(crate) fn build_linux_cross(
     Ok(format!("target/{triple}/{profile}/{}", cfg.bin))
 }
 
-/// `rune bundle --format deb` 的产物名：`<包名>_<版本>_<deb 架构>.deb`。
+/// Artifact name for `rune bundle --format deb`: `<package>_<version>_<deb arch>.deb`.
 pub(crate) fn deb_artifact_name(root: &Path, arch: &str) -> Result<String, String> {
     let cfg = load_config(root)?;
     deb_file_name(&cfg.package, &cfg.version, arch)
-        .ok_or_else(|| format!("Rune 的 deb 不支持 {arch} 架构"))
+        .ok_or_else(|| format!("Rune deb packages don't support the {arch} architecture"))
 }
 
-/// 非 Linux 主机默认交叉到与宿主机同架构的 Linux 目标。
+/// On non-Linux hosts, default to cross-compiling to the Linux target with the host's
+/// architecture.
 pub(crate) fn linux_triple_for(arch: &str) -> &'static str {
     match arch {
         "aarch64" => "aarch64-unknown-linux-gnu",
@@ -164,7 +173,7 @@ pub(crate) fn linux_triple_for(arch: &str) -> &'static str {
     }
 }
 
-/// 目标 triple 的 CPU 部分（只认 Rune 能出 deb 的两个）。
+/// The CPU part of the target triple (only the two Rune can produce a deb for).
 pub(crate) fn target_arch(triple: &str) -> Option<&'static str> {
     match triple.split('-').next()? {
         "x86_64" => Some("x86_64"),
@@ -178,7 +187,7 @@ pub(crate) fn deb_file_name(package: &str, version: &str, arch: &str) -> Option<
     Some(format!("{}_{version}_{arch}.deb", deb_name(package)))
 }
 
-/// Rune 只给 x86_64 / aarch64 出 deb，架构名按 Debian 的叫法。
+/// Rune produces debs only for x86_64 / aarch64; architecture names follow Debian's convention.
 pub(crate) fn deb_arch(arch: &str) -> Option<&'static str> {
     match arch {
         "x86_64" => Some("amd64"),
@@ -187,7 +196,8 @@ pub(crate) fn deb_arch(arch: &str) -> Option<&'static str> {
     }
 }
 
-/// 与 `rune bundle` 的 `debian_package_name` 同一规则：小写，只留字母数字与 `+.-`。
+/// Same rule as `rune bundle`'s `debian_package_name`: lowercase, keeping only alphanumerics
+/// and `+.-`.
 pub(crate) fn deb_name(raw: &str) -> String {
     let mapped: String = raw
         .chars()

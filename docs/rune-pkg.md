@@ -1,25 +1,42 @@
-# rune-pkg（本仓库用法）
+# rune-pkg (usage in this repository)
 
-`tools/rune-pkg` 是独立的 Cargo 子命令 crate（package `cargo-rune-pkg`，二进制
-`cargo-rune-pkg`）。完整的配置/产物规范见
-[tools/rune-pkg/README.md](../tools/rune-pkg/README.md)；本文只记本仓库的接入方式。
+`tools/rune-pkg` is a standalone Cargo subcommand crate (package `cargo-rune-pkg`,
+binary `cargo-rune-pkg`). The full configuration/artifact specification lives in
+[tools/rune-pkg/README.md](../tools/rune-pkg/README.md); this document only records
+how this repository wires it in.
 
-## 运行
+## Running
 
 ```sh
-cargo install --path tools/rune-pkg     # 之后任意项目直接 cargo rune-pkg ...
-cargo pkg                               # 本仓库别名：cargo run --manifest-path tools/rune-pkg/Cargo.toml --
+cargo install --path tools/rune-pkg     # afterwards, use `cargo rune-pkg ...` in any project
+cargo pkg                               # repo alias: cargo run --manifest-path tools/rune-pkg/Cargo.toml --
 cargo pkg mac --dmg
-cargo pkg init              # 新应用：生成 rune.toml + packaging/ + 默认图标
+cargo pkg init              # new app: generate rune.toml + packaging/ + default icons
 ```
 
-`cargo rune-pkg` 由 Cargo 在 PATH 中查找 `cargo-rune-pkg` 并传入 `rune-pkg` 参数，
-工具会剥掉它；仓库里的 `cargo pkg*` 别名只是开发期快捷方式，不参与安装后的调用。
+`cargo rune-pkg` is resolved by Cargo, which looks up `cargo-rune-pkg` on the PATH,
+passes `rune-pkg` as an argument, and the tool strips it off. The `cargo pkg*`
+aliases in this repository are only a development-time shortcut; they are not part
+of the installed invocation.
 
-`cargo rune-pkg init` 是脚手架，不是打包步骤：在 Rune 应用 crate 根生成最小
-`rune.toml`、`packaging/` 和一套可替换的默认图标；已有文件默认不覆盖，`--force` 才重写。
+`cargo rune-pkg init` is scaffolding, not a packaging step: it generates a minimal
+`rune.toml`, a `packaging/` directory, and a set of replaceable default icons at the
+root of a Rune application crate. Existing files are not overwritten by default;
+`--force` rewrites them.
 
-## 本仓库配置
+## Preflight
+
+```sh
+cargo rune-pkg doctor
+cargo rune-pkg doctor --platform mac,wasm --strict
+```
+
+`cargo rune-pkg doctor` is a read-only preflight: it checks the host and
+platform-specific tools for the platforms in `[rune-pkg] all` (or the `--platform`
+list) and prints an install hint for each missing item. It never installs anything.
+Use `--strict` in CI to fail when a required tool is missing.
+
+## Configuration in this repository
 
 ```toml
 [bundle]
@@ -41,29 +58,36 @@ manifest = "packaging/windows/ander.manifest"
 scenes = ["home", "settings", "rent"]
 
 [rune-pkg.ios]
-template = "packaging/ios"       # 默认值，可省略
+template = "packaging/ios"       # default; may be omitted
 min = "16.0"
 ```
 
-`[bundle] out_dir` 是所有平台的产物根；实际目录固定为：
+`[bundle] out_dir` is the artifact root for all platforms; the actual layout is
+fixed:
 
 ```text
 dist/
   manifest.json
-  mac/      Ander.app、ander-macos-x86_64.dmg、manifest.json
-  windows/  ander-windows-x86_64.zip、...-setup.exe、manifest.json
-  linux/    ander_0.1.0_amd64.deb、manifest.json
-  android/  ander-arm64-v8a.apk、manifest.json
-  ios/      Ander.xcframework、Template、Ander-ios.zip、manifest.json
-  web/      index.html、ander.js、ander_bg.wasm、字体、manifest.json
+  mac/      Ander.app, ander-macos-x86_64.dmg, manifest.json
+  windows/  ander-windows-x86_64.zip, ...-setup.exe, manifest.json
+  linux/    ander_0.1.0_amd64.deb, manifest.json
+  android/  ander-arm64-v8a.apk, manifest.json
+  ios/      Ander.xcframework, Template, Ander-ios.zip, manifest.json
+  web/      index.html, ander.js, ander_bg.wasm, fonts, manifest.json
 ```
 
-旧版本直接写在 `dist/` 根下的产物不会被移动或删除；新构建落在平台子目录。
-`cargo pkg size` 会分别列出这些目录的体积；`dist/manifest.json` 是最近一次成功平台的汇总。
+Artifacts written directly under `dist/` by older versions are not moved or deleted;
+new builds land in the platform subdirectories. `cargo pkg size` lists the size of
+each of these directories; `dist/manifest.json` is the summary of the most recently
+successful platform.
 
-## 平台脚本的边界
+## Boundaries of the platform scripts
 
-- `[bundle]` / `[android]` 归 Rune 官方 CLI；rune-pkg 只读取 `name`、`bin`、`out_dir`。
-- 平台内文件名保持上游约定；rune-pkg 不重命名 `.app`、`.deb`、`.apk`，避免破坏签名与安装器。
-- `[rune-pkg]` 的未知键会让打包在配置加载阶段失败，避免拼错后静默用默认值。
-- `--dry-run` 不创建目录、不写清单。
+- `[bundle]` / `[android]` belong to the official Rune CLI; rune-pkg only reads
+  `name`, `bin`, and `out_dir`.
+- Filenames inside each platform keep the upstream convention; rune-pkg does not
+  rename `.app`, `.deb`, or `.apk` files, to avoid breaking signatures and
+  installers.
+- Unknown keys under `[rune-pkg]` make packaging fail at configuration load time,
+  to avoid a silent fallback to defaults after a typo.
+- `--dry-run` creates no directories and writes no manifests.

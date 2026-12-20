@@ -1,11 +1,14 @@
-//! 项目配置：解析 `Cargo.toml` / `rune.toml`，校验 `[rune-pkg.*]`，给出唯一配置模型。
+//! Project configuration: parse `Cargo.toml` / `rune.toml`, validate
+//! `[rune-pkg.*]`, and produce a single configuration model.
 //!
-//! 配置分为三层，读取者也固定：
-//! - `[bundle]` / `[android]`：Rune 官方 CLI 的字段，本工具只读少数需要对齐的项；
-//! - `[rune-pkg]`：编排（平台顺序）；
-//! - `[rune-pkg.<area>]`：项目 glue（模板、图标、验证）。
+//! The configuration has three layers, each with a fixed reader:
+//! - `[bundle]` / `[android]`: fields of the official Rune CLI; this tool reads
+//!   only the few items it must align with;
+//! - `[rune-pkg]`: orchestration (platform order);
+//! - `[rune-pkg.<area>]`: project glue (templates, icons, verification).
 //!
-//! 未列出的 `[rune-pkg*]` 键会在加载时报错，避免拼错键后静默用默认值。
+//! Any `[rune-pkg*]` key not listed here fails at load time, so a misspelled
+//! key never silently falls back to a default.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -19,22 +22,23 @@ pub(crate) fn read_text(root: &Path, file: &str) -> Result<String, String> {
 pub(crate) fn cargo_version(root: &Path) -> Result<String, String> {
     let text = read_text(root, "Cargo.toml")?;
     package_key(&text, "version")
-        .ok_or_else(|| "Cargo.toml 的 [package] 段里没有 version".to_string())
+        .ok_or_else(|| "Cargo.toml: no `version` in the [package] table".to_string())
 }
 
-/// 某个 TOML 表里的字符串值，表名与 `key` 都必须精确匹配。
+/// The string value of a TOML table; the table name and `key` must both match exactly.
 pub(crate) fn package_key(text: &str, key: &str) -> Option<String> {
     table_key(text, "package", key)
 }
 
-/// 一次运行需要的全部项目配置。
+/// All project configuration needed for one run.
 pub(crate) struct Config {
     pub(crate) package: String,
     pub(crate) name: String,
     pub(crate) bin: String,
-    /// 库名：`[lib] name`，wasm 与 iOS 静态库按它命名。
+    /// Library name: `[lib] name`, used to name wasm and iOS static libraries.
     pub(crate) lib: String,
-    /// 产物根目录（来自 `[bundle] out_dir`，缺省 `dist`）；每个平台固定落在其子目录。
+    /// Artifact root directory (from `[bundle] out_dir`, default `dist`); each
+    /// platform lives in a fixed subdirectory of it.
     pub(crate) out_dir: String,
     pub(crate) version: String,
     pub(crate) ios: IosConfig,
@@ -43,7 +47,7 @@ pub(crate) struct Config {
     pub(crate) windows: WindowsConfig,
     pub(crate) linux: LinuxConfig,
     pub(crate) verify: VerifyConfig,
-    /// `cargo rune-pkg all` 的平台与顺序。
+    /// The platforms, in order, for `cargo rune-pkg all`.
     pub(crate) all: Vec<String>,
 }
 
@@ -67,9 +71,10 @@ pub(crate) struct IconConfig {
 
 #[derive(Default)]
 pub(crate) struct WindowsConfig {
-    /// 空表示按 `packaging/windows/<bin>.ico` 约定。
+    /// Empty means use the `packaging/windows/<bin>.ico` convention.
     pub(crate) icon: String,
-    /// 空表示按 `packaging/windows/<bin>.manifest` 约定；文件不存在时跳过校验。
+    /// Empty means use the `packaging/windows/<bin>.manifest` convention;
+    /// validation is skipped when the file does not exist.
     pub(crate) manifest: String,
 }
 
@@ -102,7 +107,7 @@ impl Config {
                 fonts: text_or(rune, "rune-pkg.web", "fonts", "packaging/web/fonts"),
             },
             icons: IconConfig {
-                source: text_or(rune, "rune-pkg.icons", "source", "assets/icon.png"),
+                source: text_or(rune, "rune-pkg.icons", "source", "assets/icon-1024.png"),
                 mac: text_or(
                     rune,
                     "rune-pkg.icons",
@@ -146,16 +151,17 @@ pub(crate) fn load_config(root: &Path) -> Result<Config, String> {
     let cargo =
         fs::read_to_string(root.join("Cargo.toml")).map_err(|e| format!("Cargo.toml: {e}"))?;
     let package = package_key(&cargo, "name")
-        .ok_or_else(|| "Cargo.toml 的 [package] 段里没有 name".to_string())?;
+        .ok_or_else(|| "Cargo.toml: no `name` in the [package] table".to_string())?;
     let version = package_key(&cargo, "version")
-        .ok_or_else(|| "Cargo.toml 的 [package] 段里没有 version".to_string())?;
+        .ok_or_else(|| "Cargo.toml: no `version` in the [package] table".to_string())?;
     let rune = fs::read_to_string(root.join("rune.toml")).unwrap_or_default();
     validate_rune_pkg(&rune)?;
     let lib = table_key(&cargo, "lib", "name").unwrap_or(package.clone());
     Ok(Config::load(&rune, package, version, lib))
 }
 
-/// 允许的 `[rune-pkg*]` 表与键；表外键、未知键都报错，配错不会静默落回默认值。
+/// The allowed `[rune-pkg*]` tables and keys; out-of-table and unknown keys both
+/// fail, so a misconfiguration never silently falls back to a default.
 const SCHEMA: &[(&str, &[&str])] = &[
     ("rune-pkg", &["all"]),
     ("rune-pkg.ios", &["template", "min"]),
@@ -177,9 +183,9 @@ pub(crate) fn validate_rune_pkg(text: &str) -> Result<(), String> {
             section = section_of(trimmed);
             if section.starts_with("rune-pkg") && !SCHEMA.iter().any(|(name, _)| *name == section) {
                 return Err(format!(
-                    "rune.toml:{}: 未知配置表 [{section}]（允许：[rune-pkg]、[rune-pkg.ios]、\
-                     [rune-pkg.web]、[rune-pkg.icons]、[rune-pkg.windows]、[rune-pkg.linux]、\
-                     [rune-pkg.verify]）",
+                    "rune.toml:{}: unknown config table [{section}] (allowed: [rune-pkg], \
+                     [rune-pkg.ios], [rune-pkg.web], [rune-pkg.icons], [rune-pkg.windows], \
+                     [rune-pkg.linux], [rune-pkg.verify])",
                     line_no + 1
                 ));
             }
@@ -200,29 +206,30 @@ pub(crate) fn validate_rune_pkg(text: &str) -> Result<(), String> {
         if !allowed.contains(&key) {
             let hint = match (section, key) {
                 ("rune-pkg", "ios_template" | "ios_min" | "web_template" | "web_fonts") => {
-                    "（已迁移到 [rune-pkg.ios] / [rune-pkg.web]）"
+                    " (moved to [rune-pkg.ios] / [rune-pkg.web])"
                 }
                 (
                     "rune-pkg",
                     "icon_source" | "mac_icon" | "android_res" | "ios_iconset" | "runtime_icon",
-                ) => "（已迁移到 [rune-pkg.icons]）",
-                ("rune-pkg", "win_icon" | "win_manifest") => "（已迁移到 [rune-pkg.windows]）",
-                ("rune-pkg", "linux_icon" | "linux_category") => "（已迁移到 [rune-pkg.linux]）",
-                ("rune-pkg", "verify_scenes" | "verify_size") => "（已迁移到 [rune-pkg.verify]）",
+                ) => " (moved to [rune-pkg.icons])",
+                ("rune-pkg", "win_icon" | "win_manifest") => " (moved to [rune-pkg.windows])",
+                ("rune-pkg", "linux_icon" | "linux_category") => " (moved to [rune-pkg.linux])",
+                ("rune-pkg", "verify_scenes" | "verify_size") => " (moved to [rune-pkg.verify])",
                 _ => "",
             };
             return Err(format!(
-                "rune.toml:{}: [{section}] 不认识 `{key}`{hint}",
+                "rune.toml:{}: [{section}] does not recognize `{key}`{hint}",
                 line_no + 1
             ));
         }
     }
-    // 平台名与快照尺寸在这里就校验：`all` 中途才发现拼错会浪费前面的构建。
+    // Validate platform names and snapshot size here: a typo found halfway through
+    // `all` would waste the builds already run.
     if let Some(all) = table_array(text, "rune-pkg", "all") {
         for name in &all {
             if !Platform::is_known(name) {
                 return Err(format!(
-                    "rune.toml: [rune-pkg] all 里的 `{name}` 不是平台（mac/windows/android/ios/linux/wasm）"
+                    "rune.toml: `{name}` in [rune-pkg] all is not a platform (mac/windows/android/ios/linux/wasm)"
                 ));
             }
         }
@@ -233,14 +240,15 @@ pub(crate) fn validate_rune_pkg(text: &str) -> Result<(), String> {
         });
         if !valid {
             return Err(format!(
-                "rune.toml: [rune-pkg.verify] size = \"{size}\" 需要 WIDTHxHEIGHT，例如 1120x736"
+                "rune.toml: [rune-pkg.verify] size = \"{size}\" must be WIDTHxHEIGHT, e.g. 1120x736"
             ));
         }
     }
     Ok(())
 }
 
-/// `[table] # 注释` → `table`；只取第一个 `]`，其余交给 TOML 注释。
+/// `[table] # comment` -> `table`; take only the first `]`, leaving the rest to
+/// TOML comments.
 pub(crate) fn section_of(line: &str) -> &str {
     let rest = line.trim().strip_prefix('[').unwrap_or(line.trim());
     rest.split(']').next().unwrap_or(rest)
@@ -250,7 +258,8 @@ fn text_or(rune: &str, table: &str, key: &str, default: &str) -> String {
     table_key(rune, table, key).unwrap_or_else(|| default.to_string())
 }
 
-/// `[table]` 段里的字符串值；只认 `key = "value"`，注释与其它类型不猜。
+/// The string value in a `[table]` section; only `key = "value"` is recognized,
+/// comments and other types are not guessed at.
 pub(crate) fn table_key(text: &str, table: &str, key: &str) -> Option<String> {
     let mut section = "";
     for line in text.lines() {
@@ -278,7 +287,8 @@ pub(crate) fn table_key(text: &str, table: &str, key: &str) -> Option<String> {
     None
 }
 
-/// `[table]` 里的字符串数组；只接受 `["a", "b"]` 这种一行写法。
+/// The string array in a `[table]`; only the single-line `["a", "b"]` form is
+/// accepted.
 pub(crate) fn table_array(text: &str, table: &str, key: &str) -> Option<Vec<String>> {
     let raw = table_raw(text, table, key)?;
     let body = raw.trim().strip_prefix('[')?.strip_suffix(']')?;
@@ -296,7 +306,8 @@ pub(crate) fn table_array(text: &str, table: &str, key: &str) -> Option<Vec<Stri
     Some(out)
 }
 
-/// 原始值（未去引号），供数组解析复用同一套「找表、找键」逻辑。
+/// Raw value (quotes not stripped), so array parsing can reuse the same
+/// find-table/find-key logic.
 fn table_raw<'a>(text: &'a str, table: &str, key: &str) -> Option<&'a str> {
     let mut section = "";
     for line in text.lines() {
@@ -318,7 +329,8 @@ fn table_raw<'a>(text: &'a str, table: &str, key: &str) -> Option<&'a str> {
     None
 }
 
-/// 项目根：显式 manifest 的父目录，或从 `start` 向上找第一个 Cargo.toml。
+/// Project root: the parent of an explicit manifest, or the first Cargo.toml found
+/// upward from `start`.
 pub(crate) fn discover_root(start: &Path, manifest: Option<&Path>) -> Result<PathBuf, String> {
     if let Some(manifest) = manifest {
         let path = if manifest.is_absolute() {
@@ -327,12 +339,12 @@ pub(crate) fn discover_root(start: &Path, manifest: Option<&Path>) -> Result<Pat
             start.join(manifest)
         };
         if !path.is_file() {
-            return Err(format!("找不到 {}", path.display()));
+            return Err(format!("not found: {}", path.display()));
         }
         return path
             .parent()
             .map(Path::to_path_buf)
-            .ok_or_else(|| format!("{} 没有父目录", path.display()));
+            .ok_or_else(|| format!("{} has no parent directory", path.display()));
     }
     let mut dir = start.to_path_buf();
     loop {
@@ -341,7 +353,7 @@ pub(crate) fn discover_root(start: &Path, manifest: Option<&Path>) -> Result<Pat
         }
         if !dir.pop() {
             return Err(format!(
-                "{} 及其父目录都没有 Cargo.toml（用 --manifest-path 指定）",
+                "{} and its parent directories contain no Cargo.toml (pass --manifest-path)",
                 start.display()
             ));
         }

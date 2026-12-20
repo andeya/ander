@@ -1,4 +1,4 @@
-//! Windows：cargo xwin 构建、PE 清单校验、产物检查。
+//! Windows: cargo xwin builds, PE manifest validation, and artifact checks.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -7,7 +7,8 @@ use crate::prelude::*;
 
 pub(crate) const WINDOWS_TRIPLE: &str = "x86_64-pc-windows-msvc";
 
-/// `[rune-pkg.windows]` 显式路径优先，否则按 bin 名落到约定目录。
+/// An explicit `[rune-pkg.windows]` path wins; otherwise fall back to the conventional
+/// directory named after the bin.
 pub(crate) fn win_asset(root: &Path, configured: &str, bin: &str, ext: &str) -> PathBuf {
     if configured.is_empty() {
         root.join(format!("packaging/windows/{bin}.{ext}"))
@@ -16,7 +17,8 @@ pub(crate) fn win_asset(root: &Path, configured: &str, bin: &str, ext: &str) -> 
     }
 }
 
-/// Windows：交叉编译产物存在时直接打包，否则交给 rune 在当前主机上构建。
+/// Windows: package the cross-compiled artifact directly when present, otherwise let rune build
+/// it on the current host.
 pub(crate) fn windows(root: &Path, args: &[String]) -> Result<(), String> {
     let cfg = load_config(root)?;
     let profile = profile_of(args)?.dir();
@@ -45,7 +47,8 @@ pub(crate) fn windows(root: &Path, args: &[String]) -> Result<(), String> {
         argv.push("--format".to_string());
         argv.push("win-zip,win-setup".to_string());
     }
-    // `--release` 是 bundle 的默认 profile，上游不认这个开关；其余原样传。
+    // `--release` is bundle's default profile, which upstream doesn't accept as a flag; pass
+    // everything else through unchanged.
     for arg in &args {
         if arg != "--release" {
             argv.push(arg.to_string());
@@ -58,20 +61,23 @@ pub(crate) fn windows(root: &Path, args: &[String]) -> Result<(), String> {
     let bundled = explicit_bin
         .map(PathBuf::from)
         .or_else(|| exe.is_file().then(|| exe.clone()));
-    // 懒人路径：缺 exe 就地编译一次（macOS/Linux 上走 cargo-xwin），已有时不碰。
+    // Fallback path: build in place once when the exe is missing (via cargo-xwin on
+    // macOS/Linux); leave an existing exe untouched.
     let mut bundled = bundled;
     if bundled.is_none() && !dry_run {
         let (program, plan) = windows_build_plan(profile, triple);
         let borrow: Vec<&str> = plan.iter().map(String::as_str).collect();
-        run(&program, &borrow, root)
-            .map_err(|why| format!("{why}（交叉编译需要 cargo install cargo-xwin --locked）"))?;
+        run(&program, &borrow, root).map_err(|why| {
+            format!("{why} (cross-compiling requires `cargo install cargo-xwin --locked`)")
+        })?;
         if !exe.is_file() {
-            return Err(format!("编译后仍找不到 {}", exe.display()));
+            return Err(format!("still no {} after building", exe.display()));
         }
         bundled = Some(exe.clone());
     }
     if let Some(bin) = &bundled {
-        // `--dry-run` 只打计划：不读 33 MB 的 exe，也不因为产物缺席就判失败。
+        // `--dry-run` only prints the plan: it doesn't read the 33 MB exe, nor fail when the
+        // artifact is missing.
         if !dry_run {
             check_windows_bin(root, bin)?;
         }
@@ -80,7 +86,7 @@ pub(crate) fn windows(root: &Path, args: &[String]) -> Result<(), String> {
             argv.push(bin.to_string_lossy().into_owned());
         }
     }
-    // rune.toml 的图标是 macOS 的 .icns；Windows 包里该放 .ico。
+    // rune.toml's icon is a macOS .icns; the Windows package should carry a .ico.
     if !argv
         .iter()
         .any(|a| a == "--icon" || a.starts_with("--icon="))
@@ -98,7 +104,8 @@ pub(crate) fn windows(root: &Path, args: &[String]) -> Result<(), String> {
     Ok(())
 }
 
-/// 缺 exe 时的编译命令：Windows 主机直接 `cargo build`，其它主机用 `cargo xwin`。
+/// Build command when the exe is missing: `cargo build` on a Windows host, `cargo xwin`
+/// elsewhere.
 pub(crate) fn windows_build_plan(profile: &str, triple: &str) -> (String, Vec<String>) {
     let mut args = vec!["build".to_string()];
     if profile == "release" {
@@ -115,16 +122,17 @@ pub(crate) fn windows_build_plan(profile: &str, triple: &str) -> (String, Vec<St
     }
 }
 
-/// 打包前校验 exe：资源树里必须能取到 RT_MANIFEST/1，且内容与源码清单逐字节一致。
-/// 少了语言级的资源树（旧的 `.rsrc` 生成器只写 类型→名字→数据 两层）Windows 查不到
-/// 图标与清单；清单不生效时 `TaskDialogIndirect` 的静态导入会让进程加载即失败
-/// （0xC0000139）。
+/// Validate the exe before packaging: the resource tree must yield RT_MANIFEST/1, and its
+/// contents must match the source manifest byte for byte. Without the language-level resource
+/// tree (older `.rsrc` generators only wrote the type -> name -> data two levels), Windows
+/// can't find the icons or the manifest; when the manifest doesn't take effect, the static
+/// import of `TaskDialogIndirect` makes the process fail at load time (0xC0000139).
 pub(crate) fn check_windows_bin(root: &Path, bin: &Path) -> Result<(), String> {
     let bytes = fs::read(bin).map_err(|err| format!("{}: {err}", bin.display()))?;
     let manifest = embedded_manifest(&bytes).ok_or_else(|| {
         format!(
-            "{} 里找不到 RT_MANIFEST/1（资源树缺语言级时 Windows 查不到清单与图标）：\
-             重新 cargo xwin build --release --target {WINDOWS_TRIPLE}",
+            "no RT_MANIFEST/1 in {} (without a language-level resource tree, Windows can't find \
+             the manifest or icons): rerun `cargo xwin build --release --target {WINDOWS_TRIPLE}`",
             bin.display()
         )
     })?;
@@ -137,16 +145,17 @@ pub(crate) fn check_windows_bin(root: &Path, bin: &Path) -> Result<(), String> {
     let expected = fs::read(&path).map_err(|err| format!("{manifest_path}: {err}"))?;
     if manifest != expected.as_slice() {
         return Err(format!(
-            "{} 里的清单与 {manifest_path} 不一致：comctl32 v6 不会生效，\
-             重新 cargo xwin build --release --target {WINDOWS_TRIPLE}",
+            "the manifest in {} differs from {manifest_path}: comctl32 v6 won't take effect, \
+             rerun `cargo xwin build --release --target {WINDOWS_TRIPLE}`",
             bin.display()
         ));
     }
     Ok(())
 }
 
-/// 资源段数据条目里的清单负载：只认标准的 类型→名字→语言→数据 四级树。
-/// 资源目录条目的最高位为 1 表示指向子目录，否则直接指向数据。
+/// Manifest payload inside a resource section data entry: only the standard
+/// type -> name -> language -> data four-level tree. In a resource directory entry, the high
+/// bit set to 1 points to a subdirectory; otherwise it points directly to data.
 pub(crate) fn entry_is_dir(target: u32) -> bool {
     target & 0x8000_0000 != 0
 }
@@ -156,7 +165,7 @@ pub(crate) fn embedded_manifest(bytes: &[u8]) -> Option<&[u8]> {
     let rsrc = rva_to_offset(&sections, rsrc_rva)?;
     let entry = |dir: usize, want: u32| -> Option<(usize, bool)> {
         let at = rsrc + dir;
-        // NumberOfIdEntries 才是数字 id 的条目数（+12 是命名条目的数量）。
+        // NumberOfIdEntries is the count of numeric-id entries (+12 is the count of named ones).
         let count = u16::from_le_bytes(bytes.get(at + 14..at + 16)?.try_into().ok()?) as usize;
         (0..count).find_map(|i| {
             let rec = at + 16 + 8 * i;
@@ -177,7 +186,8 @@ pub(crate) fn embedded_manifest(bytes: &[u8]) -> Option<&[u8]> {
     if !is_dir {
         return None;
     }
-    // 语言目录的第一条就是负载；语言级若又是个目录，树就是坏的。
+    // The first entry of the language directory is the payload; if the language level is again
+    // a directory, the tree is malformed.
     let languages = rsrc + names;
     let count = u16::from_le_bytes(bytes.get(languages + 14..languages + 16)?.try_into().ok()?);
     if count == 0 {
@@ -194,11 +204,12 @@ pub(crate) fn embedded_manifest(bytes: &[u8]) -> Option<&[u8]> {
     bytes.get(offset..offset + size)
 }
 
-/// PE 里校验清单需要的两样东西：段表与资源目录 RVA。
-/// (VirtualAddress, VirtualSize, PointerToRawData, SizeOfRawData)
+/// The two things needed to validate the manifest in a PE: the section table and the resource
+/// directory RVA. (VirtualAddress, VirtualSize, PointerToRawData, SizeOfRawData)
 pub(crate) type PeSection = (u32, u32, u32, u32);
 
-/// PE 里校验清单需要的两样东西：段表与资源目录 RVA。
+/// The two things needed to validate the manifest in a PE: the section table and the resource
+/// directory RVA.
 pub(crate) fn pe_layout(bytes: &[u8]) -> Option<(Vec<PeSection>, u32)> {
     let lfanew = u32::from_le_bytes(bytes.get(0x3c..0x40)?.try_into().ok()?) as usize;
     let header = bytes.get(lfanew..lfanew + 24)?;

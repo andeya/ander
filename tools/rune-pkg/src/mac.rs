@@ -1,4 +1,4 @@
-//! macOS：app/dmg，补 hdiutil 拖拽盘与卷名。
+//! macOS: app/dmg; builds the hdiutil drag-to-install image and volume name.
 
 use std::env;
 use std::fs;
@@ -6,20 +6,22 @@ use std::path::{Path, PathBuf};
 
 use crate::prelude::*;
 
-// ---------------------------------------------------------------- 各平台
+// ---------------------------------------------------------------- Platforms
 
-/// macOS：`rune bundle` 生成 .app（含 Info.plist、签名），`--dmg` 的安装盘自己组装。
+/// macOS: `rune bundle` produces the `.app` (with `Info.plist` and signing); the `--dmg`
+/// installer image is assembled here.
 ///
-/// 上游的 dmg 只是一句 `hdiutil create -srcfolder dist/Ander.app`：卷里只有 app，
-/// 没有 `/Applications` 快捷方式，Finder 里自然没有可以拖进去的「应用程序」图标。
-/// 这里先铺 staging 目录（app + Applications 符号链接）再压成 UDZO，双击就能拖拽安装。
+/// Upstream's dmg is just a single `hdiutil create -srcfolder dist/Ander.app` call: the volume
+/// holds only the app, with no `/Applications` shortcut, so Finder has no "Applications" icon
+/// to drag into. Here we lay out a staging directory (app + `Applications` symlink) and then
+/// compress it to UDZO, so double-clicking gives a drag-to-install image.
 pub(crate) struct MacArgs {
     pub(crate) dmg: bool,
     pub(crate) debug: bool,
     pub(crate) dry_run: bool,
     /// `<out>/mac`
     pub(crate) out: PathBuf,
-    /// 用户给的产物根；None 表示用 `[bundle] out_dir`。
+    /// Artifact root supplied by the user; `None` means use `[bundle] out_dir`.
     pub(crate) out_base: Option<String>,
     pub(crate) passthrough: Vec<String>,
 }
@@ -41,7 +43,8 @@ pub(crate) fn mac(root: &Path, args: &[String]) -> Result<(), String> {
     Ok(())
 }
 
-/// `--dmg` 由本文件组装，所以输出目录统一由 Layout 决定：app 与 dmg 必须同目录。
+/// `--dmg` is assembled in this file, so the output directory is determined by `Layout`: the
+/// app and dmg must live in the same directory.
 #[cfg(test)]
 pub(crate) fn parse_mac(root: &Path, args: &[String]) -> Result<MacArgs, String> {
     let cfg = load_config(root)?;
@@ -88,7 +91,8 @@ pub(crate) fn run_mac(root: &Path, parsed: &MacArgs) -> Result<(), String> {
     argv.push("--out-dir".to_string());
     argv.push(parsed.out.to_string_lossy().into_owned());
     if !argv.iter().any(|a| a == "--format") {
-        // 只要 .app：dmg 由 write_dmg 组装，别让上游漏掉 Applications 快捷方式。
+        // Only the .app: the dmg is assembled by write_dmg, so don't let upstream drop the
+        // Applications shortcut.
         argv.push("--format".to_string());
         argv.push("app".to_string());
     }
@@ -103,21 +107,22 @@ pub(crate) fn run_mac(root: &Path, parsed: &MacArgs) -> Result<(), String> {
     Ok(())
 }
 
-/// 组装可直接拖拽安装的 dmg：`<name>.app` + `/Applications` 符号链接。
+/// Assemble a drag-to-install dmg: `<name>.app` + an `/Applications` symlink.
 #[cfg(target_os = "macos")]
 pub(crate) fn write_dmg(root: &Path, out: &Path) -> Result<(), String> {
     let cfg = load_config(root)?;
     let app = out.join(format!("{}.app", cfg.name));
     if !app.is_dir() {
         return Err(format!(
-            "缺少 {}：先让 `rune bundle --format app` 产出 .app",
+            "missing {}: run `rune bundle --format app` first to produce the .app",
             app.display()
         ));
     }
     let stage = out.join("dmg-stage");
     let _ = fs::remove_dir_all(&stage);
     fs::create_dir_all(&stage).map_err(|e| format!("{}: {e}", stage.display()))?;
-    // ditto 保留签名与扩展属性；cp -R 会丢 xattr，ad-hoc 签名随之失效。
+    // ditto preserves the signature and extended attributes; cp -R drops xattrs, which
+    // invalidates the ad-hoc signature.
     let (from, to) = (
         app.to_string_lossy().into_owned(),
         stage
@@ -127,7 +132,7 @@ pub(crate) fn write_dmg(root: &Path, out: &Path) -> Result<(), String> {
     );
     run("ditto", &[&from, &to], root)?;
     std::os::unix::fs::symlink("/Applications", stage.join("Applications"))
-        .map_err(|e| format!("Applications 符号链接: {e}"))?;
+        .map_err(|e| format!("Applications symlink: {e}"))?;
 
     let dmg = out.join(format!("{}-macos-{}.dmg", cfg.bin, env::consts::ARCH));
     let (src, out) = (
@@ -153,7 +158,7 @@ pub(crate) fn write_dmg(root: &Path, out: &Path) -> Result<(), String> {
     )?;
     let _ = fs::remove_dir_all(&stage);
     println!(
-        "==> {}（卷内含 /Applications 快捷方式，可拖拽安装）",
+        "==> {} (volume contains an /Applications shortcut; drag to install)",
         dmg.display()
     );
     Ok(())
@@ -161,5 +166,5 @@ pub(crate) fn write_dmg(root: &Path, out: &Path) -> Result<(), String> {
 
 #[cfg(not(target_os = "macos"))]
 pub(crate) fn write_dmg(_root: &Path, _out: &Path) -> Result<(), String> {
-    Err("dmg 只能在 macOS 上打".into())
+    Err("dmg can only be built on macOS".into())
 }

@@ -1,14 +1,15 @@
-//! 产物规范：`<out>/<platform>/`、`manifest.json` 与 `--out-dir` 归一化。
+//! Artifact layout: normalizing `<out>/<platform>/`, `manifest.json`, and `--out-dir`.
 //!
-//! 目录与清单是 rune-pkg 的稳定契约；平台内的文件名保持 Rune 上游/操作系统约定
-//! （`.app`、`.deb`、`.apk` 等改了会破坏安装器），清单负责给出统一索引。
+//! Directories and manifests are rune-pkg's stable contract; per-platform file names
+//! keep Rune upstream/OS conventions (changing `.app`, `.deb`, `.apk` etc. would break
+//! installers), and the manifest provides the unified index.
 
 use std::fs;
 use std::path::{Path, PathBuf};
 
 use crate::prelude::*;
 
-/// 一次平台打包的输出位置。
+/// Output location for one platform's packaging run.
 pub(crate) struct Layout {
     base: PathBuf,
     /// `<base>/<platform.dir()>`
@@ -39,8 +40,10 @@ impl Layout {
         &self.dir
     }
 
-    /// 真产物落盘后调用：写平台清单，并把本次运行写成根清单。
-    /// `--dry-run` 不应调用；没有目录时静默跳过（某些平台只接受上游输出名）。
+    /// Called after real artifacts are written: writes the platform manifest and folds
+    /// this run into the root manifest. `--dry-run` must not call this; when the
+    /// directory is absent it is skipped silently (some platforms only accept the
+    /// upstream output name).
     pub(crate) fn record(&self, cfg: &Config) -> Result<(), String> {
         if !self.dir.is_dir() {
             return Ok(());
@@ -53,7 +56,8 @@ impl Layout {
     }
 }
 
-/// 全部成功（或部分成功）后聚合根清单；平台清单由各平台自己写。
+/// Aggregates the root manifest after full (or partial) success; platform manifests
+/// are written by each platform.
 pub(crate) fn write_root_manifest(
     base: &Path,
     cfg: &Config,
@@ -146,7 +150,8 @@ fn artifact_lines(artifacts: &[(String, u64)], spaces: usize) -> String {
         .join(",\n")
 }
 
-/// 产物顶层条目（目录递归求和），跳过清单本身与 dmg staging。
+/// Top-level artifact entries (directory sizes summed recursively), skipping the
+/// manifest itself and dmg staging.
 pub(crate) fn scan(dir: &Path) -> Result<Vec<(String, u64)>, String> {
     let entries = fs::read_dir(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     let mut out = Vec::new();
@@ -198,8 +203,9 @@ fn json_escape(text: &str) -> String {
     out
 }
 
-/// 从参数里取出输出根目录，返回其余参数。`-o/--out/--out-dir` 只影响目录，
-/// 由 Layout 统一追加给上游，避免各平台各认一套。
+/// Extracts the output root directory from the arguments and returns the rest.
+/// `-o/--out/--out-dir` affects only the directory; Layout appends it uniformly for
+/// upstream so each platform does not invent its own variant.
 pub(crate) fn take_out(args: &[String]) -> Result<(Vec<String>, Option<String>), String> {
     let mut rest = Vec::with_capacity(args.len());
     let mut out = None;
@@ -211,7 +217,7 @@ pub(crate) fn take_out(args: &[String]) -> Result<(Vec<String>, Option<String>),
             .find_map(|prefix| arg.strip_prefix(prefix));
         if let Some(value) = inline {
             if out.replace(value.to_string()).is_some() {
-                return Err("--out-dir 只能给一次".into());
+                return Err("--out-dir can only be given once".into());
             }
             i += 1;
             continue;
@@ -219,9 +225,9 @@ pub(crate) fn take_out(args: &[String]) -> Result<(Vec<String>, Option<String>),
         if matches!(arg.as_str(), "-o" | "--out" | "--out-dir") {
             let value = args
                 .get(i + 1)
-                .ok_or_else(|| format!("{arg} 需要一个目录"))?;
+                .ok_or_else(|| format!("{arg} needs a directory"))?;
             if out.replace(value.clone()).is_some() {
-                return Err("--out-dir 只能给一次".into());
+                return Err("--out-dir can only be given once".into());
             }
             i += 2;
             continue;

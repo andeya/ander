@@ -1,8 +1,9 @@
-//! 命令行解析：profile、flag 取值、目标三连与 shell 引号。
+//! Command-line parsing: profile, flag values, target triples, and shell quoting.
 
 use std::path::Path;
 
-/// 打包命令默认 release：产物就是交付物。`--debug` 是显式选择，两个都给就是矛盾。
+/// Packaging commands default to release: the artifacts are the deliverable. `--debug`
+/// is an explicit choice, so passing both is a contradiction.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Profile {
     Release,
@@ -22,13 +23,13 @@ pub(crate) fn profile_of(args: &[String]) -> Result<Profile, String> {
     let release = args.iter().any(|a| a == "--release");
     let debug = args.iter().any(|a| a == "--debug");
     match (release, debug) {
-        (true, true) => Err("--release 与 --debug 只能选一个".into()),
+        (true, true) => Err("--release and --debug are mutually exclusive".into()),
         (false, true) => Ok(Profile::Debug),
         _ => Ok(Profile::Release),
     }
 }
 
-/// 去掉 `--release`/`--debug`：profile 由 rune-pkg 决定怎么传给下游。
+/// Drop `--release`/`--debug`: rune-pkg decides how to pass the profile downstream.
 pub(crate) fn without_profile(args: &[String]) -> Vec<String> {
     args.iter()
         .filter(|a| a.as_str() != "--release" && a.as_str() != "--debug")
@@ -36,8 +37,8 @@ pub(crate) fn without_profile(args: &[String]) -> Vec<String> {
         .collect()
 }
 
-/// `--flag value` 或 `--flag=value` 的值；只给了 flag 没有值时直接报错，
-/// 别让下游把后一条参数当成它的值。
+/// The value of `--flag value` or `--flag=value`; report an error when the flag
+/// has no value, rather than letting downstream treat the next argument as its value.
 pub(crate) fn required_value<'a>(
     args: &'a [String],
     flag: &str,
@@ -52,13 +53,14 @@ pub(crate) fn required_value<'a>(
     match args.iter().position(|a| a == flag) {
         Some(i) => match args.get(i + 1) {
             Some(value) => Ok(Some(value.as_str())),
-            None => Err(format!("{flag} 需要一个值")),
+            None => Err(format!("{flag} requires a value")),
         },
         None => Ok(None),
     }
 }
 
-/// 日志里的命令行要能直接复制重跑：带空格/引号的参数加引号，纯标识符保持原样。
+/// The command line in logs must be copy-pasteable: quote arguments with spaces or
+/// quotes, and leave plain identifiers untouched.
 pub(crate) fn quote(arg: &str) -> String {
     if !arg.is_empty() && arg.chars().all(is_plain_arg_char) {
         arg.to_string()
@@ -71,7 +73,8 @@ pub(crate) fn is_plain_arg_char(c: char) -> bool {
     c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | '/' | '=' | ':' | ',' | '@' | '+')
 }
 
-/// 提取工具自己的全局参数；返回剩余 argv 与显式 `--manifest-path`。
+/// Extract the tool's own global flags; return the remaining argv and an explicit
+/// `--manifest-path`.
 pub(crate) fn extract_global_args(
     args: &[String],
     cwd: &Path,
@@ -86,7 +89,7 @@ pub(crate) fn extract_global_args(
         } else if arg == "--manifest-path" {
             i += 1;
             let Some(value) = args.get(i) else {
-                return Err("--manifest-path 需要一个值".into());
+                return Err("--manifest-path requires a value".into());
             };
             Some(value.clone())
         } else {

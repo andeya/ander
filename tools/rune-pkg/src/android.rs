@@ -1,10 +1,10 @@
-//! Android APK：转发 `rune android build`。
+//! Android APK: forward to `rune android build`.
 
 use std::path::Path;
 
 use crate::prelude::*;
 
-/// Android：`rune android build`。清单/资源/ABI/输出目录来自 `rune.toml` 的 `[android]`。
+/// Android: `rune android build`. The manifest, resources, ABI, and output directory come from the `[android]` section of `rune.toml`.
 pub(crate) fn android(root: &Path, args: &[String]) -> Result<(), String> {
     let cfg = load_config(root)?;
     let profile = profile_of(args)?.dir();
@@ -21,7 +21,7 @@ pub(crate) fn android(root: &Path, args: &[String]) -> Result<(), String> {
     Ok(())
 }
 
-/// 上游只有 `--release`，debug 就是不传；`--debug` 不能原样转发（它会报 unknown）。
+/// Upstream only supports `--release`; debug means omitting the flag. `--debug` must not be forwarded verbatim (it would fail with "unknown").
 pub(crate) fn android_args(args: &[String]) -> Result<Vec<String>, String> {
     let mut argv = vec!["android".to_string(), "build".to_string()];
     if profile_of(args)? == Profile::Release {

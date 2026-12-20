@@ -1,14 +1,20 @@
-//! `cargo pkg` 的实现：把各平台的打包、图标与版本号收敛到一个入口。
+//! The `cargo pkg` implementation: one entry point for packaging, icons, and
+//! versioning across every platform.
 //!
-//! 打包本体交给 Rune 官方 CLI（`rune bundle` / `rune android build`）：它由 Rune 上游维护，
-//! 产物自带 sha256/blake3 收据，并覆盖 dmg、Windows 安装器、Linux 包。这里只做三件事：
-//! 定位（必要时安装）与依赖同 rev 的 `rune`、补齐本机工具链环境、维护版本号唯一来源。
-//! iOS 上游没有对应命令，由本文件直接交叉编译两个目标并组装 xcframework。
+//! The packaging itself is delegated to the official Rune CLI (`rune bundle` /
+//! `rune android build`), which is maintained upstream by Rune. Its artifacts
+//! ship with sha256/blake3 receipts and cover dmg, Windows installers, and Linux
+//! packages. This crate only does three things: locate (and install, if needed)
+//! a `rune` at the same rev as the dependency, set up the local toolchain
+//! environment, and maintain a single source of truth for the version.
+//! iOS has no upstream command, so this file cross-compiles both targets
+//! directly and assembles the xcframework.
 
 mod all;
 mod android;
 mod cli;
 mod config;
+mod doctor;
 mod icons;
 mod init;
 mod ios;
@@ -29,6 +35,7 @@ pub(crate) mod prelude {
     pub(crate) use crate::android::*;
     pub(crate) use crate::cli::*;
     pub(crate) use crate::config::*;
+    pub(crate) use crate::doctor::*;
     pub(crate) use crate::icons::*;
     pub(crate) use crate::init::*;
     pub(crate) use crate::ios::*;
@@ -57,27 +64,27 @@ pub(crate) fn main() {
 }
 
 fn run() -> Result<(), String> {
-    // args_os + lossy：Windows 上带旧代码页字符的路径不该让工具直接 panic。
+    // args_os + lossy: paths with legacy code page characters on Windows must not panic the tool.
     let args = invoke_args(
         std::env::args_os()
             .skip(1)
             .map(|arg| arg.to_string_lossy().into_owned())
             .collect(),
     );
-    let cwd = env::current_dir().map_err(|e| format!("取当前目录失败: {e}"))?;
+    let cwd = env::current_dir().map_err(|e| format!("failed to get current directory: {e}"))?;
     let (args, manifest) = extract_global_args(&args, &cwd)?;
     if args.iter().any(|a| a == "-V" || a == "--version") {
         println!("{} {}", env!("CARGO_PKG_NAME"), env!("CARGO_PKG_VERSION"));
         return Ok(());
     }
-    // 任何子命令后面跟 -h/--help 都印这份说明，而不是把 --help 当成下游参数。
+    // Any subcommand followed by -h/--help prints this help instead of passing --help downstream.
     if args.iter().any(|a| a == "-h" || a == "--help") {
         usage();
         return Ok(());
     }
     let root = discover_root(&cwd, manifest.as_deref())?;
     let root = root.as_path();
-    // 不带子命令时给用法，不当错误：开发者敲 `cargo pkg` 就是在找入口。
+    // No subcommand means print usage, not an error: `cargo pkg` is how developers find the entry point.
     let Some((cmd, rest)) = args.split_first() else {
         usage();
         return Ok(());
@@ -92,6 +99,7 @@ fn run() -> Result<(), String> {
         "linux" => linux(root, rest),
         "wasm" => wasm(root, rest),
         "init" => init(root, rest),
+        "doctor" => doctor(root, rest),
         "icons" => icons(root),
         "version" => version(root, rest),
         "verify" => verify(root),
@@ -101,13 +109,14 @@ fn run() -> Result<(), String> {
             Ok(())
         }
         other => Err(format!(
-            "未知子命令 `{other}`（cargo rune-pkg --help 看用法）"
+            "unknown subcommand `{other}` (run `cargo rune-pkg --help` for usage)"
         )),
     }
 }
 
-/// `cargo rune-pkg ...` 会把子命令名作为第一个参数传进来；直接执行
-/// `cargo-rune-pkg ...` 时没有它。两种入口共用同一套解析。
+/// `cargo rune-pkg ...` passes the subcommand name as the first argument;
+/// invoking `cargo-rune-pkg ...` directly has no such argument. Both entry
+/// points share the same parsing.
 pub(crate) fn invoke_args(mut args: Vec<String>) -> Vec<String> {
     if args.first().map(String::as_str) == Some("rune-pkg") {
         args.remove(0);
@@ -118,35 +127,40 @@ pub(crate) fn invoke_args(mut args: Vec<String>) -> Vec<String> {
 pub(crate) fn usage() {
     print!(
         "\
-cargo rune-pkg — Rune 应用多平台打包入口（转发给 Rune 官方 CLI）
+cargo rune-pkg — multi-platform packaging entry point for Rune apps (forwards to the official Rune CLI)
 
-安装：cargo install --path tools/rune-pkg，之后无需 alias 直接 `cargo rune-pkg ...`。
-在项目根运行，或加 --manifest-path <Cargo.toml>；rune 依次取 $RUNE、PATH、
-项目内按 rev 安装的副本。所有平台同一套开关：默认 release，--debug 打调试版，
---dry-run 只打印计划（不构建、不写产物），-o/--out-dir 改产物根目录
-（实际产物在 <out>/<平台>/，并写 manifest.json）。
+Install: cargo install --path tools/rune-pkg; no alias needed — just run `cargo rune-pkg ...`.
+Run from the project root, or pass --manifest-path <Cargo.toml>. rune is looked up in
+$RUNE, then PATH, then the per-rev copy installed in the project. All platforms share the
+same flags: release by default, --debug for a debug build, --dry-run to print the plan only
+(no build, no artifacts), -o/--out-dir to change the artifacts root (actual output lands in
+<out>/<platform>/ alongside manifest.json).
 
-  cargo rune-pkg mac     [--dmg] [-o DIR]          .app；--dmg 另出可拖拽 dmg
+  cargo rune-pkg mac     [--dmg] [-o DIR]          .app; --dmg also builds a draggable dmg
   cargo rune-pkg windows [--target TRIPLE] [-o DIR] exe / zip / setup.exe
-  cargo rune-pkg linux   [--target TRIPLE] [-o DIR] deb；非 Linux 主机走 zigbuild
+  cargo rune-pkg linux   [--target TRIPLE] [-o DIR] deb; non-Linux hosts build via zigbuild
   cargo rune-pkg android [--abi ABI] [-o DIR]      APK
-  cargo rune-pkg ios     [-o DIR]                  静态库 + Xcode 模板 + zip
-  cargo rune-pkg wasm    [-o DIR]                  wasm-bindgen 包
-  cargo rune-pkg all     [-o DIR]                 按 [rune-pkg] all 依次打
-  cargo rune-pkg init    [--force] [--dry-run]     生成 rune.toml 与 packaging/ 模板
-  cargo rune-pkg version [X.Y.Z]                   查版本 / 同步各平台清单
-  cargo rune-pkg icons                            重生成各平台图标（需 macOS）
-  cargo rune-pkg verify                           测试 + [rune-pkg.verify] 场景
-  cargo rune-pkg size                             报告 release profile 与产物大小
+  cargo rune-pkg ios     [-o DIR]                  static lib + Xcode template + zip
+  cargo rune-pkg wasm    [-o DIR]                  wasm-bindgen package
+  cargo rune-pkg all     [-o DIR]                  build each target in [rune-pkg] all
+  cargo rune-pkg init    [--force] [--dry-run]     generate rune.toml and packaging/ template
+  cargo rune-pkg doctor  [--platform LIST] [--strict]  read-only preflight for external tools
+  cargo rune-pkg version [X.Y.Z]                   query version / sync platform manifests
+  cargo rune-pkg icons                             regenerate platform icons (needs macOS)
+  cargo rune-pkg verify                            tests + [rune-pkg.verify] scenarios
+  cargo rune-pkg size                              report release profile and artifact sizes
 
-产物根目录默认 dist（取 [bundle] out_dir），平台子目录固定为
-mac/ windows/ linux/ android/ ios/ web/，每目录有 manifest.json。
-本仓库的 cargo pkg / cargo pkg-* 是同一二进制的本地别名。
+The artifacts root defaults to dist (from [bundle] out_dir); platform subdirectories are
+fixed: mac/ windows/ linux/ android/ ios/ web/, each with manifest.json.
+In this repo, cargo pkg / cargo pkg-* are local aliases for the same binary.
 
-平台依赖：macOS 要 Xcode 命令行工具（dmg 用 hdiutil）；iOS 要 macOS + rustup 的
-iOS 目标；Android 要 SDK/NDK + JDK；Windows 交叉编译要 cargo-xwin；Linux 在 Linux
-主机上直跑，跨平台要 zig + cargo-zigbuild（--target x86_64-unknown-linux-gnu）。
-配置在 rune.toml：[bundle] / [android] 归 Rune 官方 CLI；[rune-pkg.*] 归本工具。
+Platform prerequisites: macOS needs the Xcode command-line tools (dmg uses hdiutil); iOS
+needs macOS plus the rustup iOS targets; Android needs SDK/NDK + JDK; Windows
+cross-compilation needs cargo-xwin; Linux builds directly on Linux hosts, while
+cross-platform builds need zig + cargo-zigbuild (--target x86_64-unknown-linux-gnu).
+Run `cargo rune-pkg doctor` to check these tools without installing anything.
+Configuration lives in rune.toml: [bundle] / [android] belong to the official Rune CLI;
+[rune-pkg.*] belongs to this tool.
 
 "
     );

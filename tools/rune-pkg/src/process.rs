@@ -1,4 +1,4 @@
-//! 子进程与环境：执行、PATH 探测、rustup 目标、Kotlin 影子目录。
+//! Subprocesses and the environment: execution, PATH probing, rustup targets, and the Kotlin shadow directory.
 
 use std::env;
 use std::ffi::OsString;
@@ -9,7 +9,7 @@ use std::sync::OnceLock;
 
 use crate::prelude::*;
 
-/// cargo 的 home：环境变量优先，Windows 上通常没有 HOME，用 USERPROFILE 兜底。
+/// cargo's home: environment variables take precedence; on Windows there is usually no HOME, so fall back to USERPROFILE.
 pub(crate) fn cargo_home() -> Option<PathBuf> {
     cargo_home_from(env::var_os("CARGO_HOME"), home_dir())
 }
@@ -32,7 +32,7 @@ pub(crate) fn home_dir_from(
 }
 
 pub(crate) fn installed_rustup_targets() -> Result<Vec<String>, String> {
-    // 目标列表在一次运行内不变；`all` 里 iOS/Windows 会各问一次。
+    // The target list does not change within a single run; `all` asks once for iOS and once for Windows.
     static CACHE: OnceLock<Result<Vec<String>, String>> = OnceLock::new();
     CACHE.get_or_init(read_installed_rustup_targets).clone()
 }
@@ -41,9 +41,9 @@ fn read_installed_rustup_targets() -> Result<Vec<String>, String> {
     let out = Command::new("rustup")
         .args(["target", "list", "--installed"])
         .output()
-        .map_err(|e| format!("无法执行 rustup: {e}"))?;
+        .map_err(|e| format!("failed to run rustup: {e}"))?;
     if !out.status.success() {
-        return Err("rustup target list --installed 失败".into());
+        return Err("rustup target list --installed failed".into());
     }
     Ok(String::from_utf8_lossy(&out.stdout)
         .lines()
@@ -53,8 +53,9 @@ fn read_installed_rustup_targets() -> Result<Vec<String>, String> {
         .collect())
 }
 
-/// 只在 PATH 里找可执行文件，不执行它：sips/iconutil 都不认 `-version`（退出码 1），
-/// 用「试着跑一下」判断会误报缺失。
+/// Search only for the executable in PATH, without running it: neither sips nor
+/// iconutil accepts `-version` (exit code 1), so a "try running it" check would
+/// wrongly report them as missing.
 pub(crate) fn in_path(program: &str) -> bool {
     env::var_os("PATH").is_some_and(|paths| in_path_at(&paths, program))
 }
@@ -90,18 +91,19 @@ pub(crate) fn run_env(
     }
     let status = cmd
         .status()
-        .map_err(|e| format!("无法执行 {program}: {e}"))?;
+        .map_err(|e| format!("failed to run {program}: {e}"))?;
     if status.success() {
         Ok(())
     } else {
-        Err(format!("{program} 退出码 {status}"))
+        Err(format!("{program} exited with {status}"))
     }
 }
 
-// ---------------------------------------------------------------- Kotlin 工具链
+// ---------------------------------------------------------------- Kotlin toolchain
 
-/// Android Studio 自带的 kotlinc 没有可执行位，而 `rune android build` 直接 exec 它。
-/// 这里把 `KOTLIN_HOME` 指向一个影子目录：`bin/kotlinc` 是 `sh` 包装，`lib` 软链到真身。
+/// The kotlinc bundled with Android Studio lacks the executable bit, but `rune android
+/// build` execs it directly. Here `KOTLIN_HOME` points at a shadow directory whose
+/// `bin/kotlinc` is a `sh` wrapper and whose `lib` symlinks to the real one.
 pub(crate) fn kotlin_env(root: &Path) -> Result<Vec<(&'static str, String)>, String> {
     if env::var_os("KOTLIN_HOME").is_some() {
         return Ok(Vec::new());
@@ -138,7 +140,7 @@ pub(crate) fn kotlin_env(root: &Path) -> Result<Vec<(&'static str, String)>, Str
         }
         return Ok(vec![("KOTLIN_HOME", shim.to_string_lossy().into_owned())]);
     }
-    // 交给 rune 报错：它会提示安装 kotlinc 或设置 KOTLIN_HOME。
+    // Leave the error to rune: it prompts to install kotlinc or set KOTLIN_HOME.
     Ok(Vec::new())
 }
 
@@ -155,7 +157,7 @@ pub(crate) fn executable(_: &Path) -> bool {
     true
 }
 
-/// 递归复制目录，保留子目录布局；目标目录按需创建。
+/// Recursively copy a directory, preserving the subdirectory layout; create the destination as needed.
 pub(crate) fn copy_tree(from: &Path, to: &Path) -> Result<(), String> {
     let entries = fs::read_dir(from).map_err(|e| format!("{}: {e}", from.display()))?;
     fs::create_dir_all(to).map_err(|e| format!("{}: {e}", to.display()))?;

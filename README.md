@@ -112,6 +112,7 @@ cargo pkg-all                           # = cargo pkg all          四平台依�
 
 # 维护
 cargo pkg-init                          # 新应用：生成 rune.toml、packaging/ 与默认图标
+cargo pkg-doctor                        # 只读检查各平台外部工具与 Rust 目标，给出安装提示
 cargo pkg-version [X.Y.Z]               # 不带参数查版本；带参数同步 Cargo.toml / iOS / Android
 cargo pkg-icons                         # 从 assets/icon-1024.png 重生成各平台图标（需 macOS）
 cargo pkg-verify                        # cargo test + [rune-pkg.verify] 配置的场景快照

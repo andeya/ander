@@ -1,4 +1,5 @@
-//! 平台枚举：命令行名字、产物目录名与执行入口只有这一份映射。
+//! Platform enum: the single source of truth mapping command-line names, artifact
+//! directory names, and execution entry points.
 
 use std::path::Path;
 
@@ -65,15 +66,15 @@ impl Platform {
         SPECS
             .iter()
             .find(|spec| spec.platform == self)
-            .expect("每个 Platform 都在 SPECS 里")
+            .expect("every Platform is in SPECS")
     }
 
-    /// 命令行/配置里的规范名（与 `[rune-pkg] all` 一致）。
+    /// The canonical name in the CLI/config (matches `[rune-pkg] all`).
     pub(crate) fn id(self) -> &'static str {
         self.spec().id
     }
 
-    /// 产物子目录；Web 用 web，其余与 id 一致。
+    /// Artifact subdirectory; Web uses `web`, the rest match the id.
     pub(crate) fn dir(self) -> &'static str {
         self.spec().dir
     }
@@ -108,15 +109,16 @@ impl Platform {
     }
 }
 
-/// 配置里的平台名 → 枚举；拼错立即报错，不静默少打一个平台。
+/// Config platform names -> enums; a misspelling fails immediately instead of
+/// silently dropping a platform.
 pub(crate) fn parse_platforms(names: &[String]) -> Result<Vec<Platform>, String> {
     names
         .iter()
         .map(|name| {
             Platform::from_name(name).ok_or_else(|| {
                 format!(
-                    "rune.toml 的 [rune-pkg] all 里有未知平台 `{name}`\
-                     （可选 mac/windows/android/ios/linux/wasm）"
+                    "rune.toml: unknown platform `{name}` in [rune-pkg] all \
+                     (allowed: mac/windows/android/ios/linux/wasm)"
                 )
             })
         })

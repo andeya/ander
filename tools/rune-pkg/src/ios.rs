@@ -1,11 +1,11 @@
-//! iOS 静态库 + xcframework + zip（Rune 上游没有该命令）。
+//! iOS static library + xcframework + zip (Rune upstream has no such command).
 
 use std::fs;
 use std::path::{Path, PathBuf};
 
 use crate::prelude::*;
 
-/// iOS：上游没有对应命令，直接用 rustup 目标 + `xcodebuild -create-xcframework` 出模板。
+/// iOS: upstream has no matching command, so build the template directly from a rustup target plus `xcodebuild -create-xcframework`.
 pub(crate) fn ios(root: &Path, args: &[String]) -> Result<(), String> {
     let cfg = load_config(root)?;
     let debug = profile_of(args)? == Profile::Debug;
@@ -17,7 +17,7 @@ pub(crate) fn ios(root: &Path, args: &[String]) -> Result<(), String> {
             "--dry-run" => dry_run = true,
             other => {
                 return Err(format!(
-                    "未知参数 `{other}`（cargo rune-pkg ios --help 看用法）"
+                    "Unknown argument `{other}` (run `cargo rune-pkg ios --help` for usage)"
                 ));
             }
         }
@@ -33,8 +33,9 @@ pub(crate) fn ios(root: &Path, args: &[String]) -> Result<(), String> {
 
     let version = cargo_version(root)?;
     let code = version_code(&version)?;
-    // 两个目标共用 target/ios：host 侧的 build 脚本与 proc-macro 只编一份，device 与
-    // sim 切换时复用；分成 ios-device/ios-sim 两个 target 目录会把 host 依赖编两遍。
+    // Both targets share target/ios: host-side build scripts and proc-macros are built once
+    // and reused when switching between device and simulator. Separate ios-device/ios-sim
+    // target directories would build host dependencies twice.
     let target_dir = "target/ios";
     let targets = [
         ("aarch64-apple-ios", "iphoneos"),
@@ -42,15 +43,15 @@ pub(crate) fn ios(root: &Path, args: &[String]) -> Result<(), String> {
     ];
     let profile = if debug { "debug" } else { "release" };
     if dry_run {
-        println!("版本：{version}（{code}），profile：{profile}");
+        println!("version: {version} ({code}), profile: {profile}");
         for (target, _) in targets {
             let release_flag = if debug { "" } else { " --release" };
             println!(
-                "构建：cargo build --target {target} --lib --target-dir {target_dir}{release_flag}"
+                "build: cargo build --target {target} --lib --target-dir {target_dir}{release_flag}"
             );
         }
         println!(
-            "产物：{}/{}.xcframework（无 xcodebuild 时为 {}/lib/<sdk>/）",
+            "artifact: {}/{}.xcframework (or {}/lib/<sdk>/ without xcodebuild)",
             out.display(),
             cfg.name,
             out.display()
@@ -58,23 +59,23 @@ pub(crate) fn ios(root: &Path, args: &[String]) -> Result<(), String> {
         return Ok(());
     }
 
-    // 目标、模板与平台都只在真构建前要求：--dry-run 是给人看计划的，
-    // 不该先逼着装工具链。
+    // Targets, template, and platform are only required before an actual build:
+    // --dry-run is for previewing the plan and should not force a toolchain install.
     if !cfg!(target_os = "macos") {
-        return Err("iOS 打包需要 macOS：Apple SDK、xcodebuild 与 ditto 都不在其它平台上".into());
+        return Err("iOS packaging requires macOS: the Apple SDK, xcodebuild, and ditto are not available on other platforms".into());
     }
     let installed = installed_rustup_targets()?;
     for (target, _) in targets {
         if !installed.iter().any(|t| t == target) {
             return Err(format!(
-                "缺少 Rust 目标 {target}：rustup target add {target}"
+                "Missing Rust target {target}: run `rustup target add {target}`"
             ));
         }
     }
     let template = root.join(&cfg.ios.template);
     if !template.is_dir() {
         return Err(format!(
-            "缺少 iOS 模板目录 {}（在 rune.toml 的 [rune-pkg.ios] template 指定）",
+            "Missing iOS template directory {} (set via `template` in the [rune-pkg.ios] section of rune.toml)",
             template.display()
         ));
     }
@@ -116,7 +117,7 @@ pub(crate) fn ios(root: &Path, args: &[String]) -> Result<(), String> {
         .collect();
     for lib in &libs {
         if !lib.is_file() {
-            return Err(format!("未生成 {}", lib.display()));
+            return Err(format!("{} was not generated", lib.display()));
         }
     }
 
@@ -125,7 +126,7 @@ pub(crate) fn ios(root: &Path, args: &[String]) -> Result<(), String> {
     copy_tree(&template, &stage.join("Template"))?;
     fs::write(
         stage.join("VERSION.txt"),
-        format!("版本：{version}（{code}）\n"),
+        format!("Version: {version} ({code})\n"),
     )
     .map_err(|e| e.to_string())?;
 
@@ -152,8 +153,8 @@ pub(crate) fn ios(root: &Path, args: &[String]) -> Result<(), String> {
         }
     }
 
-    // 一个目录产物在 Finder 里点不开，也传不到别人的 Xcode 工程里：
-    // 顺手压一个 zip（保留符号链接与扩展属性）。
+    // A directory artifact cannot be opened in Finder or dropped into someone
+    // else's Xcode project, so zip it up too (preserving symlinks and extended attributes).
     let zip = stage.join(format!("{}-ios.zip", cfg.name));
     let packed = if xcframework.is_dir() {
         xcframework.clone()

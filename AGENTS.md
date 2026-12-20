@@ -21,6 +21,7 @@
 cargo run                     # 桌面运行（release 更顺）
 cargo test                    # 单元测试 + 无窗口 UI 测试
 cargo pkg init                # 新应用：生成 rune.toml + packaging/ + 默认图标
+cargo pkg doctor              # 只读预检外部工具链；加 --strict 让缺失项返回非零
 cargo pkg verify              # cargo test + 三个场景的无头快照体检
 cargo snap out.png --size 1120x736 --theme dark   # 无头出图
 cargo layout out.json --scene rent                # 无头出布局树

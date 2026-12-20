@@ -1,4 +1,4 @@
-//! 测试 + 三个场景的无头快照体检。
+//! Tests + headless snapshot checks for the configured scenes.
 
 use std::env;
 use std::fs;
@@ -7,16 +7,16 @@ use std::process::Command;
 
 use crate::prelude::*;
 
-// ---------------------------------------------------------------- 验证
+// ---------------------------------------------------------------- Verify
 
-/// 测试 + 配置里列出的无头场景；快照强制 CPU 渲染（老 macOS 的 Metal 探测会崩）。
+/// Tests + the headless scenes listed in the config; snapshots force CPU rendering (Metal detection crashes on older macOS).
 pub(crate) fn verify(root: &Path) -> Result<(), String> {
     let cfg = load_config(root)?;
     run("cargo", &["test"], root)?;
     if cfg.verify.scenes.is_empty() {
         return Ok(());
     }
-    // 多个场景共用一个二进制：`cargo run` 每种场景都要再走一遍 cargo 的锁与版本检查。
+    // The scenes share one binary: `cargo run` would re-run cargo's lock and version checks for every scene.
     run("cargo", &["build"], root)?;
     let bin = root
         .join("target/debug")
@@ -44,12 +44,12 @@ pub(crate) fn verify(root: &Path) -> Result<(), String> {
             .status()
             .map_err(|e| e.to_string())?;
         if !status.success() {
-            return Err(format!("场景 {scene} 快照失败"));
+            return Err(format!("scene {scene} snapshot failed"));
         }
         let bytes = fs::metadata(&png).map(|m| m.len()).unwrap_or(0);
         if bytes < 5_000 {
             return Err(format!(
-                "场景 {scene} 快照只有 {bytes} 字节，疑似空白：{}",
+                "scene {scene} snapshot is only {bytes} bytes, likely blank: {}",
                 png.display()
             ));
         }

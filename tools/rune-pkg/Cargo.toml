@@ -6,13 +6,18 @@ description = "Cargo subcommand for packaging Rune applications on macOS, Window
 license = "MIT"
 repository = "https://github.com/andeya/ander"
 readme = "README.md"
-# `cargo rune-pkg` 安装后直接可用：Cargo 在 PATH 里找 `cargo-rune-pkg`。
+rust-version = "1.88"
+keywords = ["rune", "packaging", "cross-platform", "cargo-subcommand"]
+categories = ["development-tools::build-utils", "command-line-utilities"]
+exclude = [".metrics/**", "target/**"]
+
+# `cargo rune-pkg` works right after install: Cargo looks up `cargo-rune-pkg` on PATH.
 [[bin]]
 name = "cargo-rune-pkg"
 path = "src/main.rs"
 
-# 独立包：不进 ander 的依赖图，`cargo build` 不会编译它。
-# 打包工具本体：`cargo pkg` 的别名指向这里。
+# Standalone package: it is not in ander's dependency graph, so `cargo build`
+# does not compile it. The `cargo pkg` alias points here.
 [workspace]
 
 [dependencies]

@@ -1,13 +1,16 @@
-//! 多平台编排：按配置顺序跑各平台，汇总失败而不中断。
+//! Multi-platform orchestration: run platforms in config order, collect failures
+//! without aborting.
 
 use std::path::Path;
 
 use crate::prelude::*;
 
-/// 全平台打包：一个平台失败不影响其余平台，最后统一报告。
+/// Package all platforms: one platform failing does not stop the rest, and the
+/// result is reported once at the end.
 ///
-/// 平台列表与顺序来自 `rune.toml` 的 `[rune-pkg] all`。产物统一落在
-/// `<out>/<platform>/`；全部结束后写根 `manifest.json`。
+/// The platform list and order come from `[rune-pkg] all` in `rune.toml`. Artifacts
+/// land uniformly under `<out>/<platform>/`; the root `manifest.json` is written when
+/// everything finishes.
 pub(crate) fn all(root: &Path, rest: &[String]) -> Result<(), String> {
     let (rest, out) = take_out(rest)?;
     let flags = all_flags(&rest)?;
@@ -37,14 +40,14 @@ pub(crate) fn all(root: &Path, rest: &[String]) -> Result<(), String> {
         match platform.run(root, &args) {
             Ok(()) => {
                 println!(
-                    "<== {label} 完成（{:.0}s）",
+                    "<== {label} done ({:.0}s)",
                     step_started.elapsed().as_secs_f64()
                 );
                 done.push((platform, profile));
             }
             Err(why) => {
                 let took = step_started.elapsed().as_secs_f64();
-                eprintln!("!! {label} 失败（{took:.0}s）：{why}");
+                eprintln!("!! {label} failed ({took:.0}s): {why}");
                 failed.push((label, why));
             }
         }
@@ -56,7 +59,7 @@ pub(crate) fn all(root: &Path, rest: &[String]) -> Result<(), String> {
         Some(why) => Err(why),
         None => {
             println!(
-                "\n全部完成（{:.0}s），产物在 {}",
+                "\nAll done ({:.0}s), artifacts in {}",
                 started.elapsed().as_secs_f64(),
                 base.display()
             );
@@ -65,16 +68,17 @@ pub(crate) fn all(root: &Path, rest: &[String]) -> Result<(), String> {
     }
 }
 
-/// `all` 只接受每个平台都认的开关；`--dmg`/`--abi`/`--target` 这类参数混进来，
-/// 别的平台那一步会把它原样交给 `rune`，直接 `unknown argument` 失败。
+/// `all` only accepts flags every platform recognizes; mixing in `--dmg`/`--abi`/
+/// `--target` etc. would be passed through verbatim to `rune` by another platform's
+/// step and fail immediately with `unknown argument`.
 pub(crate) fn all_flags(rest: &[String]) -> Result<Vec<String>, String> {
     for arg in rest {
         match arg.as_str() {
             "--release" | "--debug" | "--dry-run" => {}
             other => {
                 return Err(format!(
-                    "cargo rune-pkg all 只接受 --release / --debug / --dry-run；`{other}` 请用\
-                     对应的子命令（cargo rune-pkg mac / android / ios / windows）"
+                    "cargo rune-pkg all only accepts --release / --debug / --dry-run; use \
+                     the matching subcommand for `{other}` (cargo rune-pkg mac / android / ios / windows)"
                 ));
             }
         }
@@ -83,7 +87,8 @@ pub(crate) fn all_flags(rest: &[String]) -> Result<Vec<String>, String> {
     Ok(rest.to_vec())
 }
 
-/// macOS 那一步总带 `--dmg`；重复的 `--dmg` 会让下游收到两遍。
+/// The macOS step always adds `--dmg`; a duplicate `--dmg` would be passed downstream
+/// twice.
 pub(crate) fn with_dmg(rest: &[String]) -> Vec<String> {
     let mut args = rest.to_vec();
     if !args.iter().any(|a| a == "--dmg") {
@@ -92,18 +97,19 @@ pub(crate) fn with_dmg(rest: &[String]) -> Vec<String> {
     args
 }
 
-/// 全部成功返回 `None`，否则一行说明哪些平台失败，并带上各自的原因。
+/// Returns `None` when everything succeeded, otherwise one line naming the failed
+/// platforms and their reasons.
 pub(crate) fn failure_summary(failed: &[(&str, String)]) -> Option<String> {
     if failed.is_empty() {
         return None;
     }
     let reasons: Vec<String> = failed
         .iter()
-        .map(|(label, why)| format!("{label}（{why}）"))
+        .map(|(label, why)| format!("{label} ({why})"))
         .collect();
     Some(format!(
-        "{} 个平台打包失败：{}",
+        "{} platform(s) failed to package: {}",
         failed.len(),
-        reasons.join("、")
+        reasons.join(", ")
     ))
 }

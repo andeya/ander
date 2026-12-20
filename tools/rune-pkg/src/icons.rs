@@ -1,28 +1,30 @@
-//! 从一张 1024 PNG 派生 macOS/Windows/Android/iOS 图标。
+//! Derive macOS/Windows/Android/iOS icons from a single 1024 PNG.
 
 use std::fs;
 use std::path::Path;
 
 use crate::prelude::*;
 
-// ---------------------------------------------------------------- 图标
+// ---------------------------------------------------------------- Icons
 
 pub(crate) const ICON_SIZES: [u32; 6] = [16, 32, 64, 128, 256, 512];
 
-/// 从 `assets/icon-1024.png` 派生所有平台图标。只依赖 macOS 自带的 sips / iconutil。
+/// Derive all platform icons from `assets/icon-1024.png`. Depends only on macOS's built-in
+/// sips / iconutil.
 pub(crate) fn icons(root: &Path) -> Result<(), String> {
     let cfg = load_config(root)?;
     let src = root.join(&cfg.icons.source);
     if !src.is_file() {
         return Err(format!(
-            "缺少图标源 {}（在 rune.toml 的 [rune-pkg.icons] source 指定）",
+            "missing icon source {} (set it via source in [rune-pkg.icons] in rune.toml)",
             src.display()
         ));
     }
     if !in_path("sips") || !in_path("iconutil") {
-        return Err("重生成图标需要 macOS 自带的 sips 与 iconutil".into());
+        return Err("regenerating icons needs macOS's built-in sips and iconutil".into());
     }
-    // 带 pid：两个终端同时跑 `cargo pkg icons` 不会互删对方的中间产物。
+    // Include the pid so two terminals running `cargo pkg icons` at once don't delete each
+    // other's intermediate files.
     let tmp = std::env::temp_dir().join(format!("{}-iconset-{}", cfg.bin, std::process::id()));
     let _ = fs::remove_dir_all(&tmp);
     fs::create_dir_all(&tmp).map_err(|e| e.to_string())?;
@@ -42,7 +44,7 @@ pub(crate) fn icons(root: &Path) -> Result<(), String> {
         )
     };
 
-    // macOS .icns：16..512 各带 @2x。
+    // macOS .icns: 16..512 each with an @2x variant.
     let iconset = tmp.join("AppIcon.iconset");
     fs::create_dir_all(&iconset).map_err(|e| e.to_string())?;
     for size in ICON_SIZES {
@@ -64,10 +66,10 @@ pub(crate) fn icons(root: &Path) -> Result<(), String> {
         root,
     )?;
 
-    // 运行时 / 文档用 256。
+    // 256 for the runtime / docs.
     resize(256, &root.join(&cfg.icons.runtime))?;
 
-    // Android mipmap（mdpi..xxxhdpi）。
+    // Android mipmap (mdpi..xxxhdpi).
     for (density, size) in [
         ("mdpi", 48),
         ("hdpi", 72),
@@ -82,14 +84,14 @@ pub(crate) fn icons(root: &Path) -> Result<(), String> {
         resize(size, &dir.join("ic_launcher.png"))?;
     }
 
-    // iOS：单张 1024。
+    // iOS: a single 1024.
     let ios_icon = root.join(&cfg.icons.ios).join("icon-1024.png");
     if let Some(parent) = ios_icon.parent() {
         fs::create_dir_all(parent).map_err(|e| e.to_string())?;
     }
     fs::copy(&src, ios_icon).map_err(|e| e.to_string())?;
 
-    // Windows .ico：PNG 内嵌的多尺寸图标。
+    // Windows .ico: a multi-size icon with embedded PNGs.
     let mut images = Vec::new();
     for size in [16u32, 24, 32, 48, 64, 128, 256] {
         let png = tmp.join(format!("win-{size}.png"));
@@ -103,11 +105,11 @@ pub(crate) fn icons(root: &Path) -> Result<(), String> {
     .map_err(|e| e.to_string())?;
 
     let _ = fs::remove_dir_all(&tmp);
-    println!("图标已重生成：icns / 256 png / android mipmap / ios appiconset / windows ico");
+    println!("icons regenerated: icns / 256 png / android mipmap / ios appiconset / windows ico");
     Ok(())
 }
 
-/// 最小 ICO 写入：ICONDIR + 每张图一条 16 字节的 ICONDIRENTRY，负载是 PNG。
+/// Minimal ICO writer: ICONDIR + one 16-byte ICONDIRENTRY per image, with PNG payloads.
 pub(crate) fn ico(images: &[(u32, Vec<u8>)]) -> Vec<u8> {
     let mut out = Vec::new();
     out.extend_from_slice(&0u16.to_le_bytes());

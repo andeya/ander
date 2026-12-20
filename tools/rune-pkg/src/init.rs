@@ -1,7 +1,10 @@
-//! `cargo rune-pkg init`：在 Rune 应用 crate 根生成 `rune.toml` 与最小 `packaging/`。
+//! `cargo rune-pkg init`: generate `rune.toml` and a minimal `packaging/` at the root
+//! of a Rune app crate.
 //!
-//! 生成物是模板，不是运行时资源：用户可以直接改；再次运行只会补缺失文件，
-//! `--force` 才覆盖。默认图标由本模块直接写成 PNG/ICO/ICNS，不依赖 sips/iconutil。
+//! The generated files are templates, not runtime assets: users may edit them directly;
+//! rerunning only fills in missing files, and only `--force` overwrites. Default icons
+//! are written directly as PNG/ICO/ICNS by this module, with no dependency on
+//! sips/iconutil.
 
 use std::fs;
 use std::path::Path;
@@ -17,7 +20,7 @@ pub(crate) fn init(root: &Path, args: &[String]) -> Result<(), String> {
             "--dry-run" => dry_run = true,
             other => {
                 return Err(format!(
-                    "未知参数 `{other}`（cargo rune-pkg init [--force] [--dry-run]）"
+                    "Unknown argument `{other}` (usage: cargo rune-pkg init [--force] [--dry-run])"
                 ));
             }
         }
@@ -25,7 +28,7 @@ pub(crate) fn init(root: &Path, args: &[String]) -> Result<(), String> {
 
     let cargo = read_text(root, "Cargo.toml")?;
     let package = package_key(&cargo, "name")
-        .ok_or_else(|| "Cargo.toml 的 [package] 段里没有 name".to_string())?;
+        .ok_or_else(|| "no name field in the [package] section of Cargo.toml".to_string())?;
     let version = cargo_version(root)?;
     let lib = table_key(&cargo, "lib", "name").unwrap_or_else(|| package.clone());
     let bin = first_bin_name(&cargo).unwrap_or_else(|| package.clone());
@@ -34,8 +37,8 @@ pub(crate) fn init(root: &Path, args: &[String]) -> Result<(), String> {
 
     if !has_config && !is_rune_app(&cargo) {
         return Err(
-            "这里不像 Rune 应用 crate：Cargo.toml 的 [dependencies] 里没有 rune 或 rune-kit。\
-             请进入应用 crate 根后重试，或用 --manifest-path 指向它的 Cargo.toml"
+            "this does not look like a Rune app crate: Cargo.toml has no rune or rune-kit in [dependencies]. \
+             cd into the app crate root and retry, or point --manifest-path at its Cargo.toml"
                 .into(),
         );
     }
@@ -67,7 +70,7 @@ pub(crate) fn init(root: &Path, args: &[String]) -> Result<(), String> {
 
     let mut files = scaffold_files(&meta, code);
     if has_config && !force {
-        // 已有配置是用户资产：只补缺失模板，不重写 rune.toml。
+        // An existing config is user-owned: only fill in missing templates, never rewrite rune.toml.
         files.retain(|(path, _)| path != "rune.toml");
     }
 
@@ -80,7 +83,7 @@ pub(crate) fn init(root: &Path, args: &[String]) -> Result<(), String> {
             continue;
         }
         if dry_run {
-            println!("将写入 {relative}");
+            println!("would write {relative}");
             continue;
         }
         if let Some(parent) = path.parent() {
@@ -90,11 +93,11 @@ pub(crate) fn init(root: &Path, args: &[String]) -> Result<(), String> {
     }
     let written = total - skipped;
 
-    let action = if dry_run { "可写入" } else { "写入" };
+    let action = if dry_run { "would write" } else { "wrote" };
     println!(
-        "初始化 {}：{action} {written} 个文件，跳过 {skipped} 个已存在文件{}",
+        "initialized {}: {action} {written} files, skipped {skipped} existing files{}",
         root.display(),
-        if force { "（--force 覆盖）" } else { "" }
+        if force { " (--force overwrites)" } else { "" }
     );
     Ok(())
 }
@@ -150,7 +153,7 @@ fn scaffold_files(meta: &Meta, code: u32) -> Vec<(String, Vec<u8>)> {
         format!("1 ICON \"{bin}.ico\"\n1 24 \"{bin}.manifest\"\n"),
     );
 
-    // 默认图标：一套同源的图形，用户之后替换 assets/icon-1024.png 再跑 `icons` 即可。
+    // Default icons: one matching set; later users can replace assets/icon-1024.png and rerun `icons`.
     let source = png(1024);
     files.push(("assets/icon-1024.png".into(), source.clone()));
     files.push(("assets/icon-256.png".into(), png(256)));
@@ -215,7 +218,7 @@ fn ios_plist(meta: &Meta, code: u32) -> String {
     render_meta(IOS_PLIST, meta, code)
 }
 
-/// 两份平台清单共享同一组转义值：name、id、version、versionCode、lib、min iOS。
+/// Both platform manifests share one set of escaped values: name, id, version, versionCode, lib, min iOS.
 fn render_meta(template: &str, meta: &Meta, code: u32) -> String {
     let name = xml_escape(&meta.name);
     let id = xml_escape(&meta.id);
@@ -251,8 +254,8 @@ fn render(template: &str, values: &[&str]) -> String {
     out
 }
 
-const RUNE_TOML: &str = r#"# Rune 官方 CLI 的打包配置。cargo rune-pkg 只转发，不重复这里的一切。
-# 读取者：rune bundle（[bundle]）与 rune android build（[android]）。
+const RUNE_TOML: &str = r#"# Packaging config for the official Rune CLI. cargo rune-pkg only forwards to it and does not duplicate it.
+# Read by: rune bundle ([bundle]) and rune android build ([android]).
 
 [bundle]
 bin = "{0}"
@@ -263,7 +266,7 @@ category = "public.app-category.utilities"
 copyright = "© {1}"
 formats = ["app", "dmg"]
 out_dir = "dist"
-# 默认 13.0 会被 LaunchServices 挡在 12.x 之外；Rune 在 12.x 上自动退到 CPU 渲染器。
+# A default of 13.0 would lock out 12.x via LaunchServices; Rune falls back to the CPU renderer on 12.x automatically.
 min_macos = "12.0"
 
 [android]
@@ -272,7 +275,7 @@ res = "packaging/android/res"
 abis = ["arm64-v8a"]
 out_dir = "dist"
 
-# rune-pkg 自己的项目 glue（Rune 官方 CLI 不读这段）；未写的项用工具默认值。
+# rune-pkg's own project glue (the official Rune CLI does not read this section); omitted entries use tool defaults.
 [rune-pkg]
 all = ["mac", "windows", "android", "ios"]
 
@@ -388,11 +391,11 @@ const IOS_PLIST: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
 </plist>
 "#;
 
-const IOS_VIEW: &str = r#"// iOS 宿主视图：把 Rune 的 UIView 嵌进 SwiftUI。
+const IOS_VIEW: &str = r#"// iOS host view: embed Rune's UIView in SwiftUI.
 //
-// 用法：把本文件加入 Xcode 工程（与 lib{0}.a / {0}.xcframework 一起），
-// 在 ContentView 里 `AnderView()`。应用需导出 `{1}_create_view`，
-// 返回 +1 retain 的 UIView*，例如：
+// Usage: add this file to your Xcode project (alongside lib{0}.a / {0}.xcframework),
+// then call `AnderView()` in ContentView. The app must export `{1}_create_view`,
+// returning a UIView* with a +1 retain count, for example:
 //
 //   #[cfg(target_os = "ios")]
 //   #[unsafe(no_mangle)]
@@ -438,7 +441,7 @@ const APPSET_JSON: &str = r#"{
 "#;
 
 const WINDOWS_MANIFEST: &str = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<!-- {0} 的应用程序清单：TaskDialog 需要 comctl32 v6，并声明支持的 Windows 版本。 -->
+<!-- Application manifest for {0}: TaskDialog needs comctl32 v6, and this declares the supported Windows versions. -->
 <assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
   <assemblyIdentity type="win32" name="{0}" version="1.0.0.0"/>
   <dependency>
@@ -460,7 +463,7 @@ const ICON_SVG: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" width="256" h
 </svg>
 "##;
 
-// ---------------------------------------------------------------- 项目探测
+// ---------------------------------------------------------------- Project detection
 
 pub(crate) fn is_rune_app(cargo: &str) -> bool {
     let mut section = "";
@@ -584,11 +587,11 @@ pub(crate) fn json_escape(text: &str) -> String {
     replace_pairs(text, &[("\\", "\\\\"), ("\"", "\\\""), ("\n", "\\n")])
 }
 
-// ---------------------------------------------------------------- 默认图标
+// ---------------------------------------------------------------- Default icons
 
-/// 默认图的几何：蓝色底 + 白色圆。1-bit 索引 PNG 让默认图标保持几百 KB。
+/// Geometry of the default icon: blue background + white circle. The 1-bit indexed PNG keeps the default icons to a few hundred KB.
 pub(crate) fn in_circle(x: u32, y: u32, size: u32) -> bool {
-    // 1px 白边让图标在深色 Dock/任务栏上有轮廓，也让默认图的两个字节可验证。
+    // A 1px white border gives the icon an outline on dark Docks/taskbars and keeps two bytes of the default icon verifiable.
     if x == 0 || y == 0 || x + 1 == size || y + 1 == size {
         return true;
     }
@@ -603,16 +606,14 @@ pub(crate) fn png_scanlines(size: u32) -> Vec<u8> {
     let mut raw = Vec::new();
     for y in 0..size {
         raw.push(0);
-        let mut byte = 0u8;
-        for x in 0..size {
-            byte = (byte << 1) | u8::from(in_circle(x, y, size));
-            if x % 8 == 7 {
-                raw.push(byte);
-                byte = 0;
+        let mut x = 0;
+        while x < size {
+            let mut byte = 0u8;
+            for _ in 0..8 {
+                byte = (byte << 1) | u8::from(x < size && in_circle(x, y, size));
+                x += 1;
             }
-        }
-        if !size.is_multiple_of(8) {
-            raw.push(byte << (8 - size % 8));
+            raw.push(byte);
         }
     }
     raw
