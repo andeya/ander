@@ -28,9 +28,10 @@ fn main() {
         usage();
         return;
     }
+    // 不带子命令时给用法，不当错误：开发者敲 `cargo pkg` 就是在找入口。
     let Some((cmd, rest)) = args.split_first() else {
         usage();
-        std::process::exit(2);
+        return;
     };
 
     let result = match cmd.as_str() {
@@ -60,19 +61,27 @@ fn usage() {
         "\
 cargo pkg — Ander 的打包入口（转发给 Rune 官方 CLI）
 
-所有命令默认 release：要调试版加 --debug；加 --dry-run 只打印计划，不构建、不写文件。
+所有平台同一套开关：默认 release，--debug 打调试版，--dry-run 只打印计划
+（不构建、不读产物、不查工具链），-o/--out-dir 改输出目录（默认 dist/）。
 
-  cargo pkg all     [--dry-run]               依次打 macOS(dmg) / Windows / Android / iOS
-  cargo pkg mac     [--dmg] [--out-dir DIR]   macOS .app；--dmg 组装可拖拽安装的 dmg
-  cargo pkg windows [--target TRIPLE]         exe / zip / setup.exe（默认 x86_64-pc-windows-msvc）
-  cargo pkg android [--abi ABI]               APK（清单/资源/ABI 来自 rune.toml）
-  cargo pkg ios     [--out DIR]               iOS 静态库 + Xcode 模板 + zip
-  cargo pkg icons                             从 assets/icon-1024.png 重生成各平台图标（需 macOS）
-  cargo pkg version [X.Y.Z]                   不带参数打印当前版本，带参数同步各平台清单
-  cargo pkg verify                            跑测试 + 三个场景的无头快照
+  cargo pkg mac     [--dmg] [-o DIR]             .app；--dmg 另出拖拽安装的 dmg
+  cargo pkg windows [--target TRIPLE] [-o DIR]   exe / zip / setup.exe
+  cargo pkg android [--abi ABI] [-o DIR]         APK（ABI 等默认取 rune.toml）
+  cargo pkg ios     [-o DIR]                     静态库 + Xcode 模板 + zip
+  cargo pkg all                                  依次打四个平台，一个失败不影响其余
+  cargo pkg version [X.Y.Z]                      不带参数查版本，带参数同步各平台清单
+  cargo pkg icons                                重生成各平台图标（需 macOS）
+  cargo pkg verify                               跑测试 + 三个场景的无头快照
 
-平台依赖：macOS 打包要 Xcode 命令行工具；iOS 要 rustup 的 iOS 目标；Android 要 SDK/NDK 与 kotlinc；
-Windows 交叉编译见 README（cargo-xwin）。打包配置在 rune.toml（[bundle] / [android]）。
+日常用快捷命令，等价于上面的参数组合：
+  cargo pkg-mac        cargo pkg mac --dmg
+  cargo pkg-win        cargo pkg windows
+  cargo pkg-android    cargo pkg android
+  cargo pkg-ios        cargo pkg ios
+
+平台依赖：macOS 要 Xcode 命令行工具（dmg 用 hdiutil）；iOS 要 macOS + rustup 的
+iOS 目标；Android 要 SDK/NDK + JDK；Windows 交叉编译用 cargo-xwin（见 README）。
+打包配置在 rune.toml（[bundle] / [android]）。
 "
     );
 }
@@ -474,7 +483,7 @@ fn ios(root: &Path, args: &[String]) -> Result<(), String> {
         match args[i].as_str() {
             "--release" | "--debug" => {}
             "--dry-run" => dry_run = true,
-            "--out" | "--out-dir" => {
+            "--out" | "--out-dir" | "-o" => {
                 i += 1;
                 let dir = args.get(i).ok_or("--out 需要一个目录")?;
                 out = root.join(dir);
@@ -1005,10 +1014,9 @@ fn sync_cargo_version(
     next: &str,
     changed: &mut Vec<&'static str>,
 ) -> Result<(), String> {
-    let path = root.join("Cargo.toml");
-    let text = fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
-    let text = set_cargo_version(&text, next)?;
-    write_if_changed(&path, &text, "Cargo.toml", changed)
+    sync_file(root, "Cargo.toml", changed, |text| {
+        set_cargo_version(text, next)
+    })
 }
 
 fn sync_plist_version(
@@ -1017,11 +1025,14 @@ fn sync_plist_version(
     code: &u32,
     changed: &mut Vec<&'static str>,
 ) -> Result<(), String> {
-    let path = root.join("packaging/ios/Info.plist");
-    let text = fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
-    let text = set_plist_string(&text, "CFBundleShortVersionString", next);
-    let text = set_plist_string(&text, "CFBundleVersion", &code.to_string());
-    write_if_changed(&path, &text, "packaging/ios/Info.plist", changed)
+    sync_file(root, "packaging/ios/Info.plist", changed, |text| {
+        let text = set_plist_string(text, "CFBundleShortVersionString", next);
+        Ok(set_plist_string(
+            &text,
+            "CFBundleVersion",
+            &code.to_string(),
+        ))
+    })
 }
 
 fn sync_android_version(
@@ -1030,16 +1041,28 @@ fn sync_android_version(
     code: &u32,
     changed: &mut Vec<&'static str>,
 ) -> Result<(), String> {
-    let path = root.join("packaging/android/AndroidManifest.xml");
-    let text = fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
-    let text = set_xml_attr(&text, "android:versionCode", &code.to_string())?;
-    let text = set_xml_attr(&text, "android:versionName", next)?;
-    write_if_changed(
-        &path,
-        &text,
+    sync_file(
+        root,
         "packaging/android/AndroidManifest.xml",
         changed,
+        |text| {
+            let text = set_xml_attr(text, "android:versionCode", &code.to_string())?;
+            set_xml_attr(&text, "android:versionName", next)
+        },
     )
+}
+
+/// 读清单 → 改文本 → 内容变了才写回；三个清单只在「改哪几行」上不同。
+fn sync_file(
+    root: &Path,
+    file: &'static str,
+    changed: &mut Vec<&'static str>,
+    transform: impl FnOnce(&str) -> Result<String, String>,
+) -> Result<(), String> {
+    let path = root.join(file);
+    let text = fs::read_to_string(&path).map_err(|err| format!("{file}: {err}"))?;
+    let text = transform(&text)?;
+    write_if_changed(&path, &text, file, changed)
 }
 
 /// 内容没变就不写：重写未变的文件会把 mtime 推新，下一次 `cargo build` 整棵重编。
@@ -1472,6 +1495,14 @@ mod tests {
             "[package]\nname = \"ander\"\nversion = \"1.2.3\"\nedition = \"2024\"\n\n[dependencies]\nander = { version = \"9.9.9\" }\n"
         );
         assert_eq!(package_key(&next, "version").as_deref(), Some("1.2.3"));
+    }
+
+    #[test]
+    fn version_bump_skips_version_outside_package() {
+        let text = "[workspace.package]\nversion = \"9.9.9\"\n\n[package]\nname = \"ander\"\nversion = \"0.1.0\"\n";
+        let next = set_cargo_version(text, "2.0.0").expect("包段里有 version");
+        assert!(next.contains("version = \"9.9.9\""));
+        assert!(next.contains("version = \"2.0.0\""));
     }
 
     #[test]

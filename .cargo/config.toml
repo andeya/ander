@@ -1,11 +1,18 @@
 [target.x86_64-pc-windows-msvc]
-# Windows 11 干净系统未必装了 VC++ 运行库；静态链接 CRT，避免双击安装包就缺 VCRUNTIME140.dll。
+# 静态 CRT：干净的 Windows 11 没有 VCRUNTIME140.dll。实测 hello 世界：
+# 动态 CRT 导入 VCRUNTIME140.dll + api-ms-win-crt-*（125 KB）；
+# 静态 CRT 只导入 KERNEL32.dll（226 KB）。安装包必须自带运行时，否则双击就是 0xC0000135。
 rustflags = ["-C", "target-feature=+crt-static"]
 
 [alias]
 # `cargo pkg <mac|android|ios|windows|icons|version|verify> [args]`
 # 等同于 package.json 的 scripts：入口是 tools/xtask（无第三方依赖）。
 pkg = "run --quiet --manifest-path tools/xtask/Cargo.toml --"
+# 平台快捷命令：把日常参数组合固定下来，不用记开关。
+pkg-mac = "pkg mac --dmg"
+pkg-win = "pkg windows"
+pkg-android = "pkg android"
+pkg-ios = "pkg ios"
 # 无头渲染的三个常用入口。`tree` 会撞 cargo 内置命令，别名用 `layout`。
 snap = "run -- --snap"
 layout = "run -- --tree"
