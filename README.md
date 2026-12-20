@@ -130,6 +130,9 @@ cargo pkg ios     [-o DIR]
 （配置在 `rune.toml`）。`cargo pkg` 只负责定位/安装与 `Cargo.toml` 同 rev 的 `rune`（装进 `target/rune-cli`，
 按 rev 记账、不依赖 PATH）、补齐本机工具链环境、维护版本号唯一来源。首次打包会多花 1–2 分钟编译这个 CLI。
 
+“哪些能力该进 Rune、哪些留作项目 glue、通用化怎么切片”的边界与依赖预算见
+[`docs/packaging-tool.md`](docs/packaging-tool.md)。
+
 ## 打包
 
 | 平台 | 命令 | 产物（`dist/`） | 主机要求 |
