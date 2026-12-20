@@ -149,7 +149,7 @@ cargo pkg ios     [-o DIR]
 ### 打包耗时
 
 打包不另起构建：`cargo pkg mac` 就是 `cargo build --release` + 组装。
-热缓存实测：`mac` 10 s、`windows` 11 s、`android` 45 s、`ios` 20 s，`cargo pkg all` 共 89 s。
+热缓存实测：`mac` 8 s、`windows` 12 s、`android` 42 s、`ios` 21 s，`cargo pkg all` 共 83 s。
 全量重编只在构建输入真的变了时发生，而输入不止源码：
 
 - **`CARGO_HOME` 必须固定**。Rune 是 git 依赖，换一个 `CARGO_HOME` 后 Rune 依赖链会重建：
