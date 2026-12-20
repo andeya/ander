@@ -27,6 +27,12 @@ pub fn clipboard_offer(png: Vec<u8>) -> Option<rune::ClipboardOffer> {
 /// 把 PNG 字节写进临时文件，返回它的路径。
 ///
 /// `label` 进文件名：分享出去后，接收方先看到的是这个文件名。
+#[cfg(target_arch = "wasm32")]
+pub fn save(_label: &str, _png: &[u8]) -> Result<PathBuf, String> {
+    Err("浏览器里没有临时目录，请用系统截图".to_owned())
+}
+
+#[cfg(not(target_arch = "wasm32"))]
 pub fn save(label: &str, png: &[u8]) -> Result<PathBuf, String> {
     let stamp = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -82,6 +88,7 @@ fn sweep_dir(dir: &Path, now: SystemTime, max_age: Duration) {
 }
 
 /// 截图里有房租和收入：文件只给当前用户读写，同机的其他账号不该看得到。
+#[cfg(not(target_arch = "wasm32"))]
 fn write_private(path: &std::path::Path, png: &[u8]) -> std::io::Result<()> {
     #[cfg(unix)]
     {
@@ -111,6 +118,7 @@ fn write_private(path: &std::path::Path, png: &[u8]) -> std::io::Result<()> {
 
 /// 临时文件名：`Ander-<label>-<stamp>.png`；标签里的路径分隔符与冒号换成 `-`，
 /// 不让一个页面标题拼出子目录或 macOS 不接受的字符。
+#[cfg(not(target_arch = "wasm32"))]
 fn file_name(label: &str, stamp: u128) -> String {
     let clean: String = label
         .chars()

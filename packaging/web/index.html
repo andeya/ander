@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ander</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #111; color: #ddd;
+    font: 14px/1.5 -apple-system, "Segoe UI", sans-serif; }
+</style>
+</head>
+<body>
+<!-- Rune 的 web 宿主尚未接：页面能把 wasm 加载起来，但还没有 canvas / 应用入口。 -->
+<script type="module">
+  import init from "./ander.js";
+  init().catch((err) => {
+    document.body.textContent = String(err);
+    console.error(err);
+  });
+</script>
+</body>
+</html>

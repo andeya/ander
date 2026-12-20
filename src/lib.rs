@@ -30,7 +30,12 @@ pub fn start() {
 #[cfg(target_arch = "wasm32")]
 #[wasm_bindgen::prelude::wasm_bindgen(start)]
 pub fn wasm_start() {
-    start();
+    // 桌面上的 `run()` 在 wasm 出错时直接 panic（页面只会看到 `unreachable`）；
+    // 先把 panic 原因打到 console，再用 `try_run` 把启动错误抛给 JS。
+    console_error_panic_hook::set_once();
+    if let Err(err) = app::app().try_run() {
+        wasm_bindgen::throw_str(&err);
+    }
 }
 
 #[cfg(target_os = "android")]

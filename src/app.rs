@@ -751,7 +751,8 @@ fn localize_labels() {
 
 /// 构造应用（桌面 `run` 与 iOS `view_app` 共用同一份配置）。
 pub fn app() -> App<AppState> {
-    // 成功分享的临时 PNG 留给系统服务读，启动时再清掉过期残留。
+    // 成功分享的临时 PNG 留给系统服务读，启动时再清掉过期残留；浏览器里没有临时目录。
+    #[cfg(not(target_arch = "wasm32"))]
     crate::screenshot::sweep_old();
     localize_labels();
     // 运行时图标：Dock / 任务栏 / 窗口。打包成 .app 后以 Info.plist 的 icns 为准，无头运行不设置。

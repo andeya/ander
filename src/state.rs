@@ -143,7 +143,14 @@ pub(crate) fn init() -> AppState {
 }
 
 /// 命令行里出现无头工具参数时，本次运行必须可复现。
+///
+/// wasm 上没有命令行（`std::env::args` 会 panic）；浏览器里也不存在无头工具运行。
 fn is_tooling_run() -> bool {
+    #[cfg(target_arch = "wasm32")]
+    {
+        return false;
+    }
+    #[cfg(not(target_arch = "wasm32"))]
     std::env::args().skip(1).any(|arg| {
         matches!(
             arg.as_str(),
