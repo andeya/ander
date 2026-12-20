@@ -112,45 +112,77 @@ fn pe_with_rsrc(rsrc: Vec<u8>) -> Vec<u8> {
     pe
 }
 
-/// An `.rsrc` section with RT_ICON frames laid out exactly like `build.rs`: root -> type ->
-/// name -> language -> data entry. Each frame becomes icon resource 1..=n.
-fn icons_rsrc(frames: &[&[u8]]) -> Vec<u8> {
+/// An `.rsrc` section whose types are laid out exactly like `build.rs`: root -> type ->
+/// name -> language -> data entry. Every frame of a type becomes resource 1..=n.
+fn rsrc_section(types: &[(u32, &[&[u8]])]) -> Vec<u8> {
     fn put(bytes: &mut [u8], at: usize, value: u32) {
         bytes[at..at + 4].copy_from_slice(&value.to_le_bytes());
     }
-    let n = frames.len();
-    let type_dir = 16 + 8 * n;
-    let first_name = type_dir + 16 + 8 * n;
-    let name_dirs: Vec<usize> = (0..n).map(|i| first_name + 24 * i).collect();
-    let leaf_base = first_name + 24 * n;
-    let mut cursor = (leaf_base + 16 * n + 3) & !3;
-    let mut blobs = Vec::with_capacity(n);
-    for frame in frames {
-        blobs.push(cursor);
-        cursor = (cursor + frame.len() + 3) & !3;
+    fn align4(at: usize) -> usize {
+        (at + 3) & !3
     }
+
+    fn take(cursor: &mut usize, size: usize) -> usize {
+        let at = *cursor;
+        *cursor = align4(*cursor + size);
+        at
+    }
+
+    let mut cursor = 16 + 8 * types.len();
+    let type_dirs: Vec<usize> = types
+        .iter()
+        .map(|(_, frames)| take(&mut cursor, 16 + 8 * frames.len()))
+        .collect();
+    let mut name_dirs = Vec::with_capacity(types.len());
+    let mut data_entries = Vec::with_capacity(types.len());
+    let mut blobs = Vec::with_capacity(types.len());
+    for (_, frames) in types {
+        let mut names = Vec::with_capacity(frames.len());
+        let mut data = Vec::with_capacity(frames.len());
+        let mut blob = Vec::with_capacity(frames.len());
+        for frame in *frames {
+            names.push(take(&mut cursor, 24));
+            data.push(take(&mut cursor, 16));
+            blob.push(take(&mut cursor, frame.len()));
+        }
+        name_dirs.push(names);
+        data_entries.push(data);
+        blobs.push(blob);
+    }
+
     let mut rsrc = vec![0u8; cursor];
-    rsrc[14..16].copy_from_slice(&(n as u16).to_le_bytes());
-    put(&mut rsrc, 16, 3);
-    put(&mut rsrc, 20, 0x8000_0000 | type_dir as u32);
-    rsrc[type_dir + 14..type_dir + 16].copy_from_slice(&(n as u16).to_le_bytes());
-    for i in 0..n {
-        put(&mut rsrc, type_dir + 16 + 8 * i, i as u32 + 1);
-        put(
-            &mut rsrc,
-            type_dir + 20 + 8 * i,
-            0x8000_0000 | name_dirs[i] as u32,
-        );
-        let name = name_dirs[i];
-        rsrc[name + 14..name + 16].copy_from_slice(&1u16.to_le_bytes());
-        put(&mut rsrc, name + 16, 1033);
-        put(&mut rsrc, name + 20, (leaf_base + 16 * i) as u32);
-        let leaf = leaf_base + 16 * i;
-        put(&mut rsrc, leaf, 0x1000 + blobs[i] as u32);
-        put(&mut rsrc, leaf + 4, frames[i].len() as u32);
-        rsrc[blobs[i]..blobs[i] + frames[i].len()].copy_from_slice(frames[i]);
+    rsrc[14..16].copy_from_slice(&(types.len() as u16).to_le_bytes());
+    for (ti, (kind, frames)) in types.iter().enumerate() {
+        put(&mut rsrc, 16 + 8 * ti, *kind);
+        put(&mut rsrc, 20 + 8 * ti, 0x8000_0000 | type_dirs[ti] as u32);
+        let type_dir = type_dirs[ti];
+        rsrc[type_dir + 14..type_dir + 16].copy_from_slice(&(frames.len() as u16).to_le_bytes());
+        for i in 0..frames.len() {
+            put(&mut rsrc, type_dir + 16 + 8 * i, i as u32 + 1);
+            put(
+                &mut rsrc,
+                type_dir + 20 + 8 * i,
+                0x8000_0000 | name_dirs[ti][i] as u32,
+            );
+            let name = name_dirs[ti][i];
+            rsrc[name + 14..name + 16].copy_from_slice(&1u16.to_le_bytes());
+            put(&mut rsrc, name + 16, 1033);
+            // The name directory's language entry points straight at the data entry, which is
+            // the shape `embedded_manifest` and the real `.rsrc` share.
+            put(&mut rsrc, name + 20, data_entries[ti][i] as u32);
+            let data = data_entries[ti][i];
+            put(&mut rsrc, data, 0x1000 + blobs[ti][i] as u32);
+            put(&mut rsrc, data + 4, frames[i].len() as u32);
+            rsrc[blobs[ti][i]..blobs[ti][i] + frames[i].len()].copy_from_slice(frames[i]);
+        }
     }
     rsrc
+}
+
+/// A PE carrying both the manifest (`RT_MANIFEST`) and the icon frames (`RT_ICON`), like the
+/// exe `build.rs` produces.
+fn exe_with_resources(manifest: &[u8], frames: &[&[u8]]) -> Vec<u8> {
+    pe_with_rsrc(rsrc_section(&[(3, frames), (24, &[manifest])]))
 }
 
 /// Minimal ICO directory with PNG-ish payloads; only the offsets and sizes matter here.
@@ -230,21 +262,46 @@ fn windows_manifest_is_read_through_the_language_level() {
 }
 
 #[test]
-fn windows_icon_resources_are_compared_with_the_ico() {
+fn resource_issue_decides_rebuilds_and_packaging_errors() {
     let old = [b"old-16".as_slice(), b"old-256".as_slice()];
     let new = [b"new-16".as_slice(), b"new-256".as_slice()];
-    let ico_file = ico_bytes(&new);
-    let ico = ico_payloads(&ico_file).unwrap();
-    assert_eq!(ico, vec![new[0], new[1]]);
-    // The resource walk only finds icons if the high bit is read from the target, and if the
-    // language level is descended into: this is the shape `build.rs` writes.
-    let fresh = pe_with_rsrc(icons_rsrc(&new));
-    assert_eq!(embedded_icon_payloads(&fresh), Some(ico.clone()));
-    // The regression being guarded: an exe built before the icon restyle carries the old
-    // frames, so packaging must not treat it as fresh.
-    let stale = pe_with_rsrc(icons_rsrc(&old));
-    assert_ne!(embedded_icon_payloads(&stale), Some(ico));
-    assert_eq!(embedded_icon_payloads(&pe_with_manifest(b"x", true)), None);
+    let manifest = b"<assembly/>".as_slice();
+    let ico = ico_bytes(&new);
+
+    let fresh = exe_with_resources(manifest, &new);
+    assert_eq!(resource_issue(&fresh, Some(manifest), Some(&ico)), Ok(None));
+    // Resource IDs and ICO directory order must not matter, only the payloads.
+    let reordered = ico_bytes(&[new[1], new[0]]);
+    assert_eq!(
+        resource_issue(&fresh, Some(manifest), Some(&reordered)),
+        Ok(None)
+    );
+    // An unconfigured icon source is not a reason to rebuild.
+    assert_eq!(resource_issue(&fresh, Some(manifest), None), Ok(None));
+
+    // The regression: a pre-restyle exe under the current ICO.
+    let stale = exe_with_resources(manifest, &old);
+    assert_eq!(
+        resource_issue(&stale, Some(manifest), Some(&ico)),
+        Ok(Some(ResourceIssue::IconsDiffer))
+    );
+    // The manifest changed after the exe was built.
+    assert_eq!(
+        resource_issue(&fresh, Some(b"other"), Some(&ico)),
+        Ok(Some(ResourceIssue::ManifestDiffers))
+    );
+    // No icon resources at all: Explorer would fall back to the generic icon.
+    let no_icons = pe_with_manifest(manifest, true);
+    assert_eq!(
+        resource_issue(&no_icons, Some(manifest), Some(&ico)),
+        Ok(Some(ResourceIssue::MissingIcons))
+    );
+    // A two-level tree has no language table, so Windows cannot find the manifest.
+    let no_language = pe_with_manifest(manifest, false);
+    assert_eq!(
+        resource_issue(&no_language, Some(manifest), None),
+        Ok(Some(ResourceIssue::MissingManifest))
+    );
     assert!(ico_payloads(&[0u8; 4]).is_err());
 }
 

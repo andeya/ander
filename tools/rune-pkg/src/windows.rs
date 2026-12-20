@@ -66,8 +66,12 @@ pub(crate) fn windows(root: &Path, args: &[String]) -> Result<(), String> {
     if explicit_bin.is_none()
         && !dry_run
         && let Some(bin) = &bundled
-        && windows_resources_stale(root, bin, &cfg)?
+        && inspect_exe(root, bin, &cfg)?.is_some()
     {
+        println!(
+            "Windows resources in {} are stale; rebuilding (this can take minutes)",
+            bin.display()
+        );
         bundled = None;
     }
     // Fallback path: build in place once when the exe is missing or its resources are stale
@@ -87,7 +91,7 @@ pub(crate) fn windows(root: &Path, args: &[String]) -> Result<(), String> {
         // `--dry-run` only prints the plan: it doesn't read the 33 MB exe, nor fail when the
         // artifact is missing.
         if !dry_run {
-            check_windows_bin(root, bin)?;
+            check_windows_bin(root, bin, &cfg, profile)?;
         }
         if explicit_bin.is_none() {
             argv.push("--bin-path".to_string());
@@ -132,88 +136,126 @@ pub(crate) fn windows_build_plan(profile: &str, triple: &str) -> (String, Vec<St
     }
 }
 
-/// Validate the exe before packaging: the resource tree must yield `RT_MANIFEST/1` and an
-/// `RT_ICON` set, and both must match the source files byte for byte. Without the language-level
-/// resource tree (older `.rsrc` generators only wrote the type -> name -> data two levels),
-/// Windows can't find the icons or the manifest; when the manifest doesn't take effect, the
-/// static import of `TaskDialogIndirect` makes the process fail at load time (0xC0000139),
-/// and stale icon payloads make Explorer, the taskbar, and the installer show old artwork.
-pub(crate) fn check_windows_bin(root: &Path, bin: &Path) -> Result<(), String> {
-    let bytes = fs::read(bin).map_err(|err| format!("{}: {err}", bin.display()))?;
-    let manifest = embedded_manifest(&bytes).ok_or_else(|| {
-        format!(
-            "no RT_MANIFEST/1 in {} (without a language-level resource tree, Windows can't find \
-             the manifest or icons): rerun `cargo xwin build --release --target {WINDOWS_TRIPLE}`",
-            bin.display()
-        )
-    })?;
-    let cfg = load_config(root)?;
-    let path = win_asset(root, &cfg.windows.manifest, &cfg.bin, "manifest");
-    if path.is_file() {
-        let manifest_path = path.display().to_string();
-        let expected = fs::read(&path).map_err(|err| format!("{manifest_path}: {err}"))?;
-        if manifest != expected.as_slice() {
-            return Err(format!(
-                "the manifest in {} differs from {manifest_path}: comctl32 v6 won't take effect, \
-                 rerun `cargo xwin build --release --target {WINDOWS_TRIPLE}`",
-                bin.display()
-            ));
-        }
-    }
-    let icon = win_asset(root, &cfg.windows.icon, &cfg.bin, "ico");
-    if icon.is_file() {
-        let icon_path = icon.display().to_string();
-        let icon_bytes = fs::read(&icon).map_err(|err| format!("{icon_path}: {err}"))?;
-        let expected = ico_payloads(&icon_bytes)?;
-        let found = embedded_icon_payloads(&bytes).ok_or_else(|| {
-            format!(
-                "no RT_ICON group in {} (Explorer and the taskbar would fall back to a generic \
-                 icon): rerun `cargo xwin build --release --target {WINDOWS_TRIPLE}`",
-                bin.display()
-            )
-        })?;
-        if found != expected {
-            return Err(format!(
-                "the icons in {} differ from {icon_path}: Explorer, the taskbar, and the \
-                 installer would show stale artwork, rerun `cargo xwin build --release --target \
-                 {WINDOWS_TRIPLE}`",
-                bin.display()
-            ));
-        }
-    }
-    Ok(())
+/// Why the exe's embedded resources no longer match the packaging sources.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ResourceIssue {
+    MissingManifest,
+    ManifestDiffers,
+    MissingIcons,
+    IconsDiffer,
 }
 
-/// Whether the exe's baked-in Windows resources no longer match the packaging sources.
-/// `cargo pkg windows` reuses an existing exe instead of rebuilding, so an icon restyle that
-/// was only picked up by `cargo pkg icons` would otherwise ship the previous artwork forever.
-fn windows_resources_stale(root: &Path, bin: &Path, cfg: &Config) -> Result<bool, String> {
+/// Compare the exe's embedded resources with the source bytes. `manifest` and `icon` are `None`
+/// when the source file is absent, so an unconfigured asset never counts as stale. The manifest
+/// is mandatory regardless: without a language-level resource tree Windows cannot load the
+/// controls, and the static import of `TaskDialogIndirect` fails the process with 0xC0000139.
+pub(crate) fn resource_issue(
+    bytes: &[u8],
+    manifest: Option<&[u8]>,
+    icon: Option<&[u8]>,
+) -> Result<Option<ResourceIssue>, String> {
+    let Some(embedded) = embedded_manifest(bytes) else {
+        return Ok(Some(ResourceIssue::MissingManifest));
+    };
+    if let Some(expected) = manifest
+        && embedded != expected
+    {
+        return Ok(Some(ResourceIssue::ManifestDiffers));
+    }
+    let Some(icon) = icon else {
+        return Ok(None);
+    };
+    let expected = ico_payloads(icon)?;
+    match embedded_icon_payloads(bytes) {
+        None => Ok(Some(ResourceIssue::MissingIcons)),
+        Some(found) if found != expected => Ok(Some(ResourceIssue::IconsDiffer)),
+        Some(_) => Ok(None),
+    }
+}
+
+/// Read the exe and its packaging sources, then classify the mismatch. `None` means the exe
+/// carries exactly the configured resources.
+fn inspect_exe(root: &Path, bin: &Path, cfg: &Config) -> Result<Option<ResourceIssue>, String> {
     let bytes = fs::read(bin).map_err(|err| format!("{}: {err}", bin.display()))?;
     let manifest = win_asset(root, &cfg.windows.manifest, &cfg.bin, "manifest");
-    if manifest.is_file() {
-        let manifest_path = manifest.display().to_string();
-        let expected = fs::read(&manifest).map_err(|err| format!("{manifest_path}: {err}"))?;
-        if embedded_manifest(&bytes) != Some(expected.as_slice()) {
-            return Ok(true);
-        }
-    }
     let icon = win_asset(root, &cfg.windows.icon, &cfg.bin, "ico");
-    if icon.is_file() {
-        let icon_path = icon.display().to_string();
-        let icon_bytes = fs::read(&icon).map_err(|err| format!("{icon_path}: {err}"))?;
-        let expected = ico_payloads(&icon_bytes)?;
-        return Ok(embedded_icon_payloads(&bytes).as_deref() != Some(expected.as_slice()));
-    }
-    Ok(false)
+    let manifest = read_if_file(&manifest)?;
+    let icon = read_if_file(&icon)?;
+    resource_issue(&bytes, manifest.as_deref(), icon.as_deref())
 }
 
-/// Manifest payload inside a resource section data entry: only the standard
-/// type -> name -> language -> data four-level tree. In a resource directory entry, the high
-/// bit set to 1 points to a subdirectory; otherwise it points directly to data.
+fn read_if_file(path: &Path) -> Result<Option<Vec<u8>>, String> {
+    if !path.is_file() {
+        return Ok(None);
+    }
+    fs::read(path)
+        .map(Some)
+        .map_err(|err| format!("{}: {err}", path.display()))
+}
+
+/// The command that refreshes the exe on this host and profile, so the error is copy-pasteable.
+fn rebuild_hint(profile: &str) -> String {
+    let (program, args) = windows_build_plan(profile, WINDOWS_TRIPLE);
+    format!("rerun `{program} {}`", args.join(" "))
+}
+
+fn resource_error(
+    issue: ResourceIssue,
+    bin: &Path,
+    manifest: &Path,
+    icon: &Path,
+    hint: &str,
+) -> String {
+    match issue {
+        ResourceIssue::MissingManifest => format!(
+            "no RT_MANIFEST/1 in {} (without a language-level resource tree, Windows can't find \
+             the manifest or icons): {hint}",
+            bin.display()
+        ),
+        ResourceIssue::ManifestDiffers => format!(
+            "the manifest in {} differs from {}: comctl32 v6 won't take effect, {hint}",
+            bin.display(),
+            manifest.display()
+        ),
+        ResourceIssue::MissingIcons => format!(
+            "no RT_ICON group in {} (Explorer and the taskbar would fall back to a generic \
+             icon): {hint}",
+            bin.display()
+        ),
+        ResourceIssue::IconsDiffer => format!(
+            "the icons in {} differ from {}: Explorer, the taskbar, and the installer would show \
+             stale artwork, {hint}",
+            bin.display(),
+            icon.display()
+        ),
+    }
+}
+
+/// Validate the exe before packaging: the resource tree must yield `RT_MANIFEST/1` and an
+/// `RT_ICON` set, and both must match the source files byte for byte. `profile` selects the
+/// rebuild command named in the error.
+fn check_windows_bin(root: &Path, bin: &Path, cfg: &Config, profile: &str) -> Result<(), String> {
+    let Some(issue) = inspect_exe(root, bin, cfg)? else {
+        return Ok(());
+    };
+    let manifest = win_asset(root, &cfg.windows.manifest, &cfg.bin, "manifest");
+    let icon = win_asset(root, &cfg.windows.icon, &cfg.bin, "ico");
+    Err(resource_error(
+        issue,
+        bin,
+        &manifest,
+        &icon,
+        &rebuild_hint(profile),
+    ))
+}
+
+/// Whether a resource directory entry points at a subdirectory (high bit of the target).
 pub(crate) fn entry_is_dir(target: u32) -> bool {
     target & 0x8000_0000 != 0
 }
 
+/// Manifest payload inside a resource section data entry: only the standard
+/// type -> name -> language -> data four-level tree.
 pub(crate) fn embedded_manifest(bytes: &[u8]) -> Option<&[u8]> {
     let (sections, rsrc_rva) = pe_layout(bytes)?;
     let rsrc = rva_to_offset(&sections, rsrc_rva)?;
@@ -291,6 +333,9 @@ pub(crate) fn embedded_icon_payloads(bytes: &[u8]) -> Option<Vec<&[u8]>> {
     Some(payloads)
 }
 
+/// A real `.ico` has a handful of frames; this only bounds crafted resource trees.
+const MAX_ICON_PAYLOADS: usize = 256;
+
 /// Walk from a directory entry down to its data entries. A generator that omits the language
 /// level points straight at the data entry; both shapes are accepted.
 fn collect_payloads<'a>(
@@ -301,8 +346,9 @@ fn collect_payloads<'a>(
     depth: u8,
     out: &mut Vec<&'a [u8]>,
 ) -> Option<()> {
-    // A malformed directory that points at itself must not recurse forever.
-    if depth > 8 {
+    // A malformed directory that points at itself must not recurse forever, and a crafted tree
+    // must not make packaging walk millions of entries.
+    if depth > 8 || out.len() >= MAX_ICON_PAYLOADS {
         return None;
     }
     if !entry_is_dir(target) {
