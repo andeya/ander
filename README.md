@@ -53,7 +53,7 @@
   不带文字——微信的分享扩展只收图片，附一段摘要会让它从面板里消失，QQ 则会只发文字。结果不再挤进
   页面：右下角浮出一条小提示（复制成功是绿色对勾，截图或分享失败是红色圆叉），3 秒后自动消失；
   鼠标停在上面或键盘焦点留在提示里时暂停倒计时。设置里可以把停留时间改成 10 秒 / 30 秒，或选“手动”
-  一直留到点 ×；手动档下悬停不再计时。
+  一直留到点 ×；手动档下悬停不再计时复制成功、分享完成是绿色对勾。
 - **交付物只有代码**：release 二进制 `strip` 掉符号、`panic = "abort"`，`.app` 从 43 MB 降到 32 MB；
   比 Tauri 同款大是正常的——Tauri 复用系统 WebView，Rune 自带渲染器与排版栈，不依赖系统控件。
 - **没有前端工具链**：不需要 `npm`、`make`、Gradle；`cargo run` 即跑，`cargo pkg` 即出包。
@@ -105,9 +105,9 @@ cargo pkg all     [--dry-run]           # 依次打 macOS(dmg)/Windows/Android/i
 cargo pkg mac     [--dmg] [--out-dir DIR]  # macOS .app；--dmg 另出可拖拽安装的 dmg
 cargo pkg android [--abi arm64-v8a]     # APK（清单/资源/ABI 来自 rune.toml）
 cargo pkg ios     [--out DIR]           # iOS 静态库 + Xcode 模板 + zip
-cargo pkg windows [--target TRIPLE]     # exe + zip + setup.exe（默认 x86_64-pc-windows-msvc）
-cargo pkg icons                         # 从 assets/icon-1024.png 重生成各平台图标（需 macOS）
-cargo pkg version [X.Y.Z]               # 不带参数打印当前版本；带参数同步 Cargo.toml / iOS / Android
+cargo pkg windows [--target TRIPLE]      [--target TRIPLE]     # exe + zip + setup.exe（默认默认 x86_64-pc-windows-msvcx86_64-pc-windows-msvc）
+cargo pkg icons                         # 从 assets/icon-1024.png 重生成各平台图标（需 macOS）重生成各平台图标（需 macOS）
+cargo pkg version [X[X.YY.Z]               Z]               # 不带参数打印当前版本；带参数同步不带参数打印当前版本；带参数同步 Cargo.toml / iOS / AndroidAndroid
 cargo pkg verify                        # cargo test + 三个场景的快照体检
 ```
 

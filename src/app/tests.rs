@@ -573,9 +573,9 @@ fn share_failure_shows_a_toast() {
     assert!(rt.find("share-shot").is_some(), "分享按钮每个平台都有");
 }
 
-/// 分享面板收工（含用户取消）要删掉临时 PNG；只有真的出错才弹提示。
+/// 分享面板收工要删临时 PNG；取消不报成功，真的分享或出错才弹提示。
 #[test]
-fn sharing_cleans_its_temp_file_and_reports_only_failures() {
+fn sharing_cleans_its_temp_file_and_reports_the_outcome() {
     use rune::{Env, Runtime};
 
     let path = std::env::temp_dir().join(format!("ander-share-test-{}.png", std::process::id()));
@@ -593,6 +593,15 @@ fn sharing_cleans_its_temp_file_and_reports_only_failures() {
     rt.frame(0.0);
     assert!(!path.exists(), "取消分享后临时文件也要删");
     assert!(!a11y_says(&rt, "分享失败"), "取消不是失败");
+    assert!(!a11y_says(&rt, "截图已分享"), "取消不是成功");
+
+    // macOS/iOS 的系统面板走完可能没有任何反馈：分享成功要补一条提示。
+    std::fs::write(&path, b"png").unwrap();
+    let shared = path.clone();
+    rt.update(|s, tx| finish_share(shared, Ok(Some("AirDrop".into())), s, tx));
+    rt.frame(0.0);
+    assert!(!path.exists(), "分享成功后临时文件要删");
+    assert!(a11y_says(&rt, "截图已分享"), "分享成功要确认");
 
     std::fs::write(&path, b"png").unwrap();
     let shared = path.clone();

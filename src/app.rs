@@ -331,7 +331,7 @@ fn capture_page(s: &AppState) -> Result<Vec<u8>, String> {
 }
 
 /// 分享面板收工后删掉临时 PNG：房租/收入这类截图不该留在 `/tmp` 里被别的进程翻到。
-/// 用户取消也算收工；只有出错才额外弹提示。
+/// 用户主动关掉面板不算分享成功，不弹提示；真的发出去了才确认，出错则说明原因。
 fn finish_share(
     path: std::path::PathBuf,
     result: rune::ShareResult,
@@ -339,9 +339,17 @@ fn finish_share(
     tx: &mut Tx,
 ) {
     let _ = std::fs::remove_file(&path);
-    if let Err(err) = result {
-        s.toasts
-            .show_with(ToastLevel::Error, "分享失败", share_error_text(err), tx);
+    match result {
+        // 系统分享面板可能走完也不给任何界面反馈，补一条提示让用户知道图已经发出。
+        Ok(Some(_)) => {
+            s.toasts.show(ToastLevel::Success, "截图已分享", tx);
+        }
+        // 用户主动关掉面板：没有动作，不要报成功。
+        Ok(None) => {}
+        Err(err) => {
+            s.toasts
+                .show_with(ToastLevel::Error, "分享失败", share_error_text(err), tx);
+        }
     }
 }
 
