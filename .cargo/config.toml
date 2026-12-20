@@ -1,3 +1,7 @@
+[target.x86_64-pc-windows-msvc]
+# Windows 11 干净系统未必装了 VC++ 运行库；静态链接 CRT，避免双击安装包就缺 VCRUNTIME140.dll。
+rustflags = ["-C", "target-feature=+crt-static"]
+
 [alias]
 # `cargo pkg <mac|android|ios|windows|icons|version|verify> [args]`
 # 等同于 package.json 的 scripts：入口是 tools/xtask（无第三方依赖）。
