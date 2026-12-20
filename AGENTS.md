@@ -30,18 +30,40 @@ cargo scenes                                      # 列出快照场景
 
 ## Rust 代码规范
 
-Rust 代码以 [Google Rust Style Guide](https://google.github.io/styleguide/rustguide.html) 为审查基准，
-并同时遵循其引用的官方 [Rust Style Guide](https://doc.rust-lang.org/nightly/style-guide/) 与
-[Rust API Guidelines](https://rust-lang.github.io/api-guidelines/)。Google 指南中 Chrome 专属的
+Rust 改动以仓库内置的 [Beautiful Rust](https://github.com/morganlinton/BeautifulRust) skills 为工作流，
+并以其汇集的 [Google Rust Style Guide](https://google.github.io/styleguide/rustguide.html)、
+[Rust API Guidelines](https://rust-lang.github.io/api-guidelines/)、Effective Rust、
+Rust Design Patterns、Microsoft Pragmatic Rust Guidelines 为审查基准。Google 指南中 Chrome 专属的
 布局规则（例如单目录 flat layout）不适用于本 Cargo 项目；与本文不变量冲突时，以不变量为准。
 
+- 写、改、重构、调试 Rust 前先读 `.agents/skills/rust-best-practices/SKILL.md`；
+  需要原始论证时查它的 `references/`。
+- 评审文件、crate 或 diff 时用 `.agents/skills/rust-review/SKILL.md`，输出按
+  must fix / should fix / consider 分级，每条给出 `file:line`、规则来源和最小修复。
+- 从 C/C++/Python/Go/JavaScript 迁移时用 `.agents/skills/rust-port/SKILL.md`：
+  先移植测试，再设计 Rust API，最后写 `PORTING.md` 记录行为差异。
+- skills 同时安装在系统 `~/.agents/skills/` 与项目 `.agents/skills/`；项目里的
+  `.claude/skills`、`.cursor/skills`、`.github/skills`、`.gemini/skills` 是指向
+  `.agents/skills` 的相对符号链接，供不同 agent 读取。来源版本记录在
+  `.agents/skills/BeautifulRust-VERSION`（MIT，见 `BeautifulRust-LICENSE`）。
+- 交付前跑 `cargo fmt --all -- --check`、
+  `cargo clippy --all-targets --all-features -- -D warnings`、`cargo test`；
+  公开 API 或文档改动再跑 `cargo doc --no-deps`。CI 用 `-D warnings`，不在源码里写
+  `#![deny(warnings)]`。
 - 格式以 `rustfmt --edition 2024` 为准，不手工规避；不使用 unstable feature。
-- `use` 按模块组织，一条 `use` 只从一个模块导入；不新增 glob import（现有 `prelude` 入口除外）。
-- 生产代码用 `?` / `expect` 携带失败上下文，不用 `unwrap()` 控制正常路径；测试代码可省略。
+- `use` 按模块组织，一条 `use` 只从一个模块导入；不新增 glob import（现有
+  `tools/rune-pkg` 的 `prelude` 是历史例外，新增代码直接导入具体项）。
+- 生产代码用 `?` / `expect("原因")` 携带失败上下文，不用 `unwrap()` 控制正常路径；
+  测试代码可省略。每个 `expect` / `assert!` / `panic!` 的文案带上出错的输入或值。
 - 不可变数据优先借用（`&str` / `&[T]` / `impl AsRef`），避免不必要的 `clone`、`Rc`、`Arc`。
-- API 设计优先用 `enum` 代替 bool、具名字段代替元组；需要时使用 `#[must_use]` / `#[non_exhaustive]`。
-- 错误用 `Result` 表达，不用 `panic!` / `catch_unwind` 控制流程；`unsafe` 仍只允许 `src/lib.rs` 的 C 入口。
+- API 设计优先用 `enum` 代替 bool、具名字段代替元组；需要时使用 `#[must_use]` /
+  `#[non_exhaustive]`。公开的 `Result` 文档写 `# Errors`，可触发的 panic 写 `# Panics`。
+- 错误用 `Result` 表达，不用 `panic!` / `catch_unwind` 控制流程。抑制 lint 用
+  `#[expect(lint, reason = "...")]`，不用裸 `#[allow]`；`unsafe` 只允许 `src/lib.rs` 的
+  C 入口与 `src/install_ui.rs` 的 TaskDialog 消息封装，每个 `unsafe` 块写 `// SAFETY:`。
 - 注释解释「为什么」与不变量，不复述代码；性能/体积结论必须给出前后可复现的数字。
+- Beautiful Rust 的 `lints/` 是可选强化项，当前未全量启用；若要启用，单独提交并先清理
+  所有告警。现有硬门槛是上面的 `clippy -D warnings`。
 
 ## 不变量
 
@@ -54,7 +76,9 @@ Rust 代码以 [Google Rust Style Guide](https://google.github.io/styleguide/rus
    空闲帧不重绘。
 5. **无头路径必须可复现**：带 `--snap` / `--tree` / `--script` 等工具参数时用内存偏好，
    不读写用户真实设置；输出只由 `--scene` / `--theme` / `--size` 决定。
-6. `unsafe` 只允许出现在 `src/lib.rs` 的 C 入口，并带 `#[allow(unsafe_code)]` 与安全注释。
+6. `unsafe` 只允许出现在 `src/lib.rs` 的 C 入口与 `src/install_ui.rs` 的 Windows TaskDialog
+   消息封装，并带 `#[expect(unsafe_code, reason = "...")]` 与每个块前的 `// SAFETY:` 注释；
+   其他位置由 `#![deny(unsafe_code)]` 挡住。
 7. 不引入前端工具链（npm/make/Gradle），不给 `tools/rune-pkg` 增加第三方依赖。
 8. 新工具照现有插件模式：`TOOL` 静态 + `State` + `render`，纯计算放 `calc.rs` 并用普通单元测试覆盖；
    注册表与 `load` / `save` 同步更新。
