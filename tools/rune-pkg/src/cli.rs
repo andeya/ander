@@ -19,9 +19,14 @@ impl Profile {
     }
 }
 
+#[must_use]
+pub(crate) fn has_exact_flag(args: &[String], flag: &str) -> bool {
+    args.iter().any(|arg| arg == flag)
+}
+
 pub(crate) fn profile_of(args: &[String]) -> Result<Profile, String> {
-    let release = args.iter().any(|a| a == "--release");
-    let debug = args.iter().any(|a| a == "--debug");
+    let release = has_exact_flag(args, "--release");
+    let debug = has_exact_flag(args, "--debug");
     match (release, debug) {
         (true, true) => Err("--release and --debug are mutually exclusive".into()),
         (false, true) => Ok(Profile::Debug),

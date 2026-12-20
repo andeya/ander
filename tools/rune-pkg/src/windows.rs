@@ -24,7 +24,7 @@ pub(crate) fn windows(root: &Path, args: &[String]) -> Result<(), String> {
     let profile = profile_of(args)?.dir();
     let (args, out) = take_out(args)?;
     let layout = Layout::new(root, &cfg, Platform::Windows, out.as_deref(), profile);
-    let dry_run = args.iter().any(|a| a == "--dry-run");
+    let dry_run = has_exact_flag(&args, "--dry-run");
     let triple = required_value(&args, "--target")?.unwrap_or(WINDOWS_TRIPLE);
     let exe = target_dir(root)
         .join(triple)

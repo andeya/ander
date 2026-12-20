@@ -56,7 +56,7 @@ pub(crate) fn linux(root: &Path, args: &[String]) -> Result<(), String> {
         .and_then(target_arch)
         .or_else(|| Some(std::env::consts::ARCH).filter(|a| deb_arch(a).is_some()))
         .ok_or_else(|| "Rune deb packages only support x86_64 / aarch64".to_string())?;
-    if args.iter().any(|a| a == "--dry-run") {
+    if has_exact_flag(args, "--dry-run") {
         println!("command: rune {}", argv.join(" "));
         if cross {
             println!(

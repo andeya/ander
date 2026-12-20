@@ -14,7 +14,7 @@ use crate::prelude::*;
 pub(crate) fn all(root: &Path, rest: &[String]) -> Result<(), String> {
     let (rest, out) = take_out(rest)?;
     let flags = all_flags(&rest)?;
-    let dry_run = flags.iter().any(|a| a == "--dry-run");
+    let dry_run = has_exact_flag(&flags, "--dry-run");
     let profile = profile_of(&flags)?.dir();
     let cfg = load_config(root)?;
     let platforms = parse_platforms(&cfg.all)?;
@@ -89,7 +89,7 @@ pub(crate) fn all_flags(rest: &[String]) -> Result<Vec<String>, String> {
 /// twice.
 pub(crate) fn with_dmg(rest: &[String]) -> Vec<String> {
     let mut args = rest.to_vec();
-    if !args.iter().any(|a| a == "--dmg") {
+    if !has_exact_flag(&args, "--dmg") {
         args.push("--dmg".to_owned());
     }
     args

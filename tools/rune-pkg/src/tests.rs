@@ -131,6 +131,18 @@ fn rva_mapping_rejects_overflowing_sections() {
 }
 
 #[test]
+fn rva_mapping_stops_at_the_section_end() {
+    let sections = [(0x1000, 0x10, 0, 0)];
+    assert_eq!(rva_to_offset(&sections, 0x1000), Some(0));
+    assert_eq!(rva_to_offset(&sections, 0x100f), Some(0xf));
+    assert_eq!(rva_to_offset(&sections, 0x1010), None);
+    // The raw extent can exceed the virtual size; the larger one is the limit.
+    let raw = [(0x2000, 0x10, 0, 0x20)];
+    assert_eq!(rva_to_offset(&raw, 0x201f), Some(0x1f));
+    assert_eq!(rva_to_offset(&raw, 0x2020), None);
+}
+
+#[test]
 fn windows_manifest_is_read_through_the_language_level() {
     let manifest = br#"<assembly xmlns="urn:schemas-microsoft-com:asm.v1">
         <assemblyIdentity name="Microsoft.Windows.Common-Controls"/>
@@ -371,6 +383,15 @@ fn mac_dmg_follows_out_dir() {
     );
     assert!(parse_mac(&root, &["--out-dir".into()]).is_err());
     let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn exact_flags_do_not_match_prefixes_or_values() {
+    let args = ["--dry-run".to_string(), "--debug".to_string()];
+    assert!(has_exact_flag(&args, "--dry-run"));
+    assert!(has_exact_flag(&args, "--debug"));
+    assert!(!has_exact_flag(&args, "--dmg"));
+    assert!(!has_exact_flag(&["--dry-run=1".to_string()], "--dry-run"));
 }
 
 #[test]
@@ -1226,6 +1247,42 @@ offline = true
 }
 
 #[test]
+fn init_adds_rustflags_to_an_existing_target_table() {
+    let root = rune_project("init-cargo-config-no-flags");
+    fs::create_dir_all(root.join(".cargo")).unwrap();
+    let path = root.join(".cargo/config.toml");
+    fs::write(
+        &path,
+        "[build]\njobs = 1\n\n[target.x86_64-pc-windows-msvc]\n# keep\n\n[net]\noffline = true\n",
+    )
+    .unwrap();
+    init(&root, &[]).unwrap();
+    let merged = fs::read_to_string(&path).unwrap();
+    let target = merged.find("[target.x86_64-pc-windows-msvc]").unwrap();
+    let flags = merged.find("rustflags = [\"-C\"").unwrap();
+    let net = merged.find("[net]").unwrap();
+    assert!(target < flags && flags < net, "{merged}");
+}
+
+#[test]
+fn init_adds_rustflags_to_an_empty_target_table() {
+    let root = rune_project("init-cargo-config-empty-target");
+    fs::create_dir_all(root.join(".cargo")).unwrap();
+    let path = root.join(".cargo/config.toml");
+    fs::write(
+        &path,
+        "[target.x86_64-pc-windows-msvc]\n\n[net]\noffline = true\n",
+    )
+    .unwrap();
+    init(&root, &[]).unwrap();
+    let merged = fs::read_to_string(&path).unwrap();
+    let target = merged.find("[target.x86_64-pc-windows-msvc]").unwrap();
+    let flags = merged.find("rustflags = [\"-C\"").unwrap();
+    let net = merged.find("[net]").unwrap();
+    assert!(target < flags && flags < net, "{merged}");
+}
+
+#[test]
 fn init_dry_run_leaves_existing_cargo_config_untouched() {
     let root = rune_project("init-cargo-config-dry");
     fs::create_dir_all(root.join(".cargo")).unwrap();
@@ -1300,6 +1357,16 @@ fn init_dry_run_writes_nothing_and_rejects_non_rune_crates() {
     assert!(init(&plain, &["--nope".into()]).is_err());
     let _ = fs::remove_dir_all(&root);
     let _ = fs::remove_dir_all(&plain);
+}
+
+#[test]
+fn ico_encodes_large_dimensions_as_zero() {
+    let out = ico(&[(256, vec![1, 2, 3])]);
+    assert_eq!(u16::from_le_bytes([out[4], out[5]]), 1);
+    // ICONDIRENTRY width/height are bytes; 256 is the conventional zero.
+    assert_eq!(&out[6..8], &[0, 0]);
+    let small = ico(&[(32, vec![1, 2, 3])]);
+    assert_eq!(&small[6..8], &[32, 32]);
 }
 
 #[test]

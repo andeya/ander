@@ -74,12 +74,12 @@ fn run() -> Result<(), String> {
     );
     let cwd = env::current_dir().map_err(|e| format!("failed to get current directory: {e}"))?;
     let (args, manifest) = extract_global_args(&args, &cwd)?;
-    if args.iter().any(|a| a == "-V" || a == "--version") {
+    if has_exact_flag(&args, "-V") || has_exact_flag(&args, "--version") {
         println!("{} {}", env!("CARGO_PKG_NAME"), env!("CARGO_PKG_VERSION"));
         return Ok(());
     }
     // Any subcommand followed by -h/--help prints this help instead of passing --help downstream.
-    if args.iter().any(|a| a == "-h" || a == "--help") {
+    if has_exact_flag(&args, "-h") || has_exact_flag(&args, "--help") {
         usage();
         return Ok(());
     }
