@@ -11,6 +11,8 @@ how this repository wires it in.
 cargo install --path tools/rune-pkg     # afterwards, use `cargo rune-pkg ...` in any project
 cargo pkg                               # repo alias: cargo run --manifest-path tools/rune-pkg/Cargo.toml --
 cargo pkg mac --dmg
+cargo pkg linux             # Linux deb; native or automatic zigbuild
+cargo pkg wasm              # Web (wasm32) package under dist/web/
 cargo pkg init              # new app: generate rune.toml + packaging/ + .cargo/config.toml + icons
 ```
 
@@ -18,6 +20,11 @@ cargo pkg init              # new app: generate rune.toml + packaging/ + .cargo/
 passes `rune-pkg` as an argument, and the tool strips it off. The `cargo pkg*`
 aliases in this repository are only a development-time shortcut; they are not part
 of the installed invocation.
+
+`cargo pkg wasm` produces a loadable wasm-bindgen package. The checked-in
+`packaging/web/index.html` only boots the wasm module and does not create a canvas
+or application entry yet, so `dist/web/` is not a runnable UI until a Web host is
+wired in.
 
 `cargo rune-pkg init` is scaffolding, not a packaging step: it generates a minimal
 `rune.toml`, a `packaging/` directory, `.cargo/config.toml` (Windows static CRT plus
@@ -49,6 +56,7 @@ bin = "ander"
 out_dir = "dist"
 
 [rune-pkg]
+# Linux and Web are opt-in: add "linux" / "wasm" when their toolchains are available.
 all = ["mac", "windows", "android", "ios"]
 
 [rune-pkg.icons]
@@ -75,8 +83,8 @@ dist/
   mac/      Ander.app, ander-macos-x86_64.dmg, manifest.json
   windows/  ander-windows-x86_64.zip, ...-setup.exe, manifest.json
   linux/    ander_0.1.0_amd64.deb, manifest.json
-  android/  ander-arm64-v8a.apk, manifest.json
   ios/      Ander.xcframework, Template, Ander-ios.zip, manifest.json
+  android/  ander-arm64-v8a.apk, manifest.json
   web/      index.html, ander.js, ander_bg.wasm, fonts/, manifest.json
 ```
 

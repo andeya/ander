@@ -5,9 +5,9 @@ use std::path::Path;
 
 use crate::prelude::*;
 
-/// Web: this Rune rev has no app-level web host, so this only produces a loadable
-/// wasm-bindgen package under `dist/web` for a future host; the page does not render
-/// content yet (see the "Web" section of the README).
+/// Web: this only assembles the wasm-bindgen package under `dist/web`; the HTML
+/// template boots the module but supplies no canvas/application entry, so wire a
+/// Web host before treating the output as a runnable UI.
 pub(crate) fn wasm(root: &Path, args: &[String]) -> Result<(), String> {
     let cfg = load_config(root)?;
     let profile = profile_of(args)?.dir();

@@ -1,12 +1,28 @@
 # cargo-rune-pkg
 
-Cargo subcommand for packaging Rune apps: it folds the cases that `rune bundle` /
+Cargo subcommand for packaging Rune apps across macOS, Windows, Linux,
+Android, iOS, and Web (wasm32). It folds the cases that `rune bundle` /
 `rune android build` do not cover — the macOS drag-to-install dmg, the iOS
-xcframework, the Web wasm-bindgen package, cross-target toolchains, and icon and
-version sync — into a single entry point, and gives every platform a uniform
-artifact directory and manifest.
+xcframework, the Web wasm-bindgen package, cross-target toolchains, Android and
+Linux orchestration, and icon/version sync — into one entry point, and gives every
+platform a uniform artifact directory and manifest.
 
 Zero third-party dependencies (no serde/clap/anyhow), single-file binary.
+
+## Platform coverage
+
+| Platform | Command | Artifacts under `<out>/` | Host and prerequisites |
+|---|---|---|---|
+| macOS | `mac [--dmg]` | `mac/<Name>.app`; `--dmg` adds the drag-to-install image | macOS; Xcode command line tools for the dmg |
+| Windows | `windows [--target TRIPLE]` | `windows/*.zip`, `windows/*-setup.exe` | Windows, or any host with `cargo-xwin` and the rustup target |
+| Linux | `linux [--target TRIPLE] [--format FMT]` | `linux/*.deb` by default; other formats pass through to Rune | Linux natively; elsewhere `cargo-zigbuild` plus zig from `ZIG`, PATH, or Python `ziglang` |
+| iOS | `ios` | `ios/<Name>.xcframework` (or `lib/`), `Template/`, `.zip` | macOS, rustup iOS targets, and Xcode for the xcframework |
+| Android | `android [--abi ABI]` | `android/*.apk` | SDK/NDK/JDK, rustup Android targets, and Kotlin from `KOTLIN_HOME` or Android Studio |
+| Web (wasm32) | `wasm` (config alias `web`) | `web/index.html`, `<lib>.js`, `<lib>_bg.wasm`, optional `fonts/` | rustup `wasm32-unknown-unknown` and a `wasm-bindgen-cli` matching `Cargo.lock` |
+
+The Web command produces a loadable wasm-bindgen package; the host page must provide
+the canvas/application entry. The default template only boots the wasm module, so
+check your app's Web host before treating `dist/web` as a runnable app.
 
 ## Install and invoke
 
@@ -96,7 +112,7 @@ are fixed by table:
 
 | Key | Default | Meaning |
 |---|---|---|
-| `all` | `["mac","windows","android","ios"]` | the platforms and order for `cargo rune-pkg all`; accepts `mac/windows/android/ios/linux/wasm` (`web` is an alias of `wasm`) |
+| `all` | `["mac","windows","android","ios"]` | the platforms and order for `cargo rune-pkg all`; accepts `mac/windows/android/ios/linux/wasm` (`web` is an alias of `wasm`). Linux and Web are opt-in because they need extra toolchains and the wasm build is slow |
 
 ### `[rune-pkg.ios]`
 
@@ -167,15 +183,15 @@ own subdirectory and never overwrites another:
 │   ├── <Name>.app
 │   ├── <bin>-macos-<arch>.dmg
 │   └── manifest.json
-├── windows/
-├── linux/
-├── android/
+├── windows/                 # zip + setup.exe
+├── linux/                   # deb
 ├── ios/
 │   ├── <Name>.xcframework      # without xcodebuild: lib/<sdk>/
 │   ├── Template/               # a full-directory copy of the [rune-pkg.ios] template
 │   ├── VERSION.txt
 │   ├── <Name>-ios.zip
 │   └── manifest.json
+├── android/
 └── web/
     ├── index.html
     ├── <lib>.js
@@ -252,26 +268,23 @@ nothing and never quietly changes the profile.
 
 | Platform | release (default) | `--debug` |
 |---|---|---|
-| mac/windows/linux | `rune bundle` | `rune bundle --debug` |
-| android | `rune android build --release` | omit `--release` (upstream has no `--debug`) |
+| macOS / Windows / Linux | `rune bundle` | `rune bundle --debug` |
 | ios | `cargo build --release` | `cargo build` (directory switches to `debug/`) |
-| wasm | `cargo build --release` | `cargo build` |
+| android | `rune android build --release` | omit `--release` (upstream has no `--debug`) |
+| web (wasm) | `cargo build --release` | `cargo build` |
 
 Passing both `--release` and `--debug` in the same command is an error.
 `--dry-run` only prints the commands and paths that would run; it creates no
 directories and writes no manifests. It still loads the project config, and
 Android's upstream dry-run also validates `kotlinc`.
 
-## Commands
+## Project commands
+
+Platform commands and their artifacts are in [Platform coverage](#platform-coverage).
+The remaining commands operate on the project as a whole:
 
 | Command | Description |
 |---|---|
-| `mac [--dmg]` | `.app`; `--dmg` also produces the drag-to-install image |
-| `windows [--target TRIPLE]` | zip + setup.exe; cross-compiles when the exe is missing or its embedded resources are stale |
-| `linux [--target TRIPLE]` | deb; native on a Linux host, `cargo zigbuild` otherwise; zig is found via `ZIG`, PATH, or Python `ziglang` |
-| `android [--abi ABI]` | APK |
-| `ios` | static library, xcframework, Xcode template, zip |
-| `wasm` | wasm-bindgen package |
 | `all` | runs `[rune-pkg] all` in order; a single failure does not block the rest |
 | `init [--force] [--dry-run]` | generates `rune.toml`, `packaging/`, and default icons in the app crate root; existing files are skipped by default |
 | `icons` | generates per-platform icons from `[rune-pkg.icons] source` (needs macOS tools; takes no arguments) |
@@ -284,20 +297,7 @@ Platform commands accept `[-o DIR] [--debug] [--dry-run]`; `size` accepts only
 `-o/--out-dir`, and `icons` / `verify` reject arguments. Exit code `0` on
 success, `1` on any failure; errors are written to stderr.
 
-## Platform requirements
-
-- macOS: Xcode command line tools (`hdiutil` for the dmg).
-- iOS: macOS plus rustup's `aarch64-apple-ios` / `aarch64-apple-ios-sim`;
-  install as prompted when missing.
-- Android: SDK/NDK + JDK; Kotlin comes from Android Studio or `KOTLIN_HOME`.
-- Windows: `cargo-xwin` cross-compilation (on non-Windows hosts).
-- Linux: built natively on a Linux host; cross-platform builds use `zig` +
-  `cargo-zigbuild`. Zig is auto-discovered from `ZIG`, PATH, or the compiler
-  bundled with Python's `ziglang` package (`pip install ziglang`).
-- Web: `rustup target add wasm32-unknown-unknown`, with a `wasm-bindgen-cli`
-  whose version matches the dependency in `Cargo.lock` exactly.
-
-### Preflight
+## Preflight
 
 ```sh
 cargo rune-pkg doctor

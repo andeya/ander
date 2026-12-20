@@ -8,11 +8,11 @@
 
 <p align="center">
 一套 Rust 代码，用 <a href="https://github.com/anomalyco/rune">Rune</a> 原生 GPU 渲染，<br>
-同源跑在 macOS / Windows / Linux / iOS / Android 上，工具以插件方式加入。
+同源构建到 macOS / Windows / Linux / iOS / Android / Web，工具以插件方式加入。
 </p>
 
 <p align="center">
-  <img alt="platforms" src="https://img.shields.io/badge/macOS%20%7C%20Windows%20%7C%20Linux%20%7C%20iOS%20%7C%20Android-6D5DFC">
+  <img alt="platforms" src="https://img.shields.io/badge/macOS%20%7C%20Windows%20%7C%20Linux%20%7C%20iOS%20%7C%20Android%20%7C%20Web-6D5DFC">
   <img alt="rust" src="https://img.shields.io/badge/Rust-1.99.1-DEA584?logo=rust&logoColor=black">
   <img alt="rune rev" src="https://img.shields.io/badge/Rune-rev%2012d3a1c-4B5563">
   <img alt="tests" src="https://img.shields.io/badge/tests-60%20passed-2EA043">
@@ -42,11 +42,11 @@
 
 ## 特性
 
-- **同一套代码，六个平台**：桌面走 Rune 的平台后端（macOS Metal、Windows DX12、Linux Vulkan/X11/Wayland），移动端走各自的原生宿主，浏览器走 wasm32；已实机验证的是 macOS / Android / iOS，Web 在 Chromium 实测。
+- **同一套代码，六个平台目标**：桌面走 Rune 的平台后端（macOS Metal、Windows DX12、Linux Vulkan/X11/Wayland），移动端走各自的原生宿主，浏览器走 wasm32；已实机验证的是 macOS / Android / iOS。Web 能构建并加载 wasm，但当前模板还没有 canvas / 应用入口，页面暂不渲染内容。
 - **工具即插件**：`src/plugins/` 里每个工具一个自包含模块，导出 `Tool` 静态、状态与 `render`，注册表加一行即可上线。
 - **唯一状态源**：界面是保留模式，`AppState` 是唯一可变状态；派生数据每次现算，不会出现两份真相。
 - **可无头验证**：`--snap` / `--tree` 走真实布局与渲染管线但不出窗口，`cargo pkg verify` 对三个场景的出图做空白体检（像素基线比对见 `AGENTS.md` 的升级流程）。
-- **打包只补缺口**：`.app`/Windows 包/Android APK 交给 Rune 官方 CLI；dmg 的拖拽安装盘与 iOS 的 zip 由 `cargo pkg` 补齐。
+- **打包只补缺口**：macOS `.app`、Windows 包、Linux deb 与 Android APK 交给 Rune 官方 CLI；dmg 安装盘、iOS xcframework/zip、Web wasm 包与跨目标工具链由 `cargo pkg` 补齐。
 - **一键整页截图分享**：工具栏的分享按钮把当前页面**整页**渲染成 PNG（页面再长也完整，与滚动位置、
   窗口大小无关）。出口按平台走：macOS/iOS 交给系统分享面板；Windows/Linux/Android/Web
   把位图放进剪贴板，到需要的地方粘贴即可发送。分享的内容只有那张图，
@@ -69,8 +69,8 @@
 | Linux (x11 / Wayland) | 🧪 交叉构建 deb 实测（macOS + zig，amd64），未在 Linux 实机启动 | Rune 的 Vulkan 后端；`cargo pkg-linux` 出 deb，自动判断本机构建或 zigbuild，并自动发现 `ZIG` / PATH / Python `ziglang` 中的 zig |
 | iOS 16+ | ✅ `aarch64-apple-ios` 静态库交叉编译已验证 | `cargo pkg ios` 产出静态库 + Xcode 模板（`packaging/ios/`） |
 | Android 8.0+ (API 26) | ✅ `arm64-v8a` 交叉编译 + 签名 APK 已验证 | 需 NDK、SDK build-tools ≥ 35、kotlinc（自动找 Android Studio 自带的） |
+| Web (wasm32) | 🧪 可构建，wasm 可加载；模板尚未接 canvas | `cargo pkg-wasm` 产出 `dist/web`（页面 + wasm + 字体）；当前 `packaging/web/index.html` 只启动 wasm，没有 canvas / 应用入口，页面暂不渲染 |
 | HarmonyOS NEXT | ❌ 暂不支持 | Rune 没有 OHOS 后端（见下文「鸿蒙」） |
-| Web (wasm32) | 🧪 可构建，Chromium 实测能跑 | `cargo pkg-wasm` 产出 `dist/web`（页面 + wasm + 字体），实测渲染首页、切换主题；截图分享等桌面能力不可用 |
 
 ## 快速开始
 
@@ -108,7 +108,7 @@ cargo pkg-linux                         # = cargo pkg linux        deb（自动�
 cargo pkg-android                       # = cargo pkg android      APK（ABI 等取自 rune.toml）
 cargo pkg-ios                           # = cargo pkg ios          静态库 + Xcode 模板 + zip
 cargo pkg-wasm                          # = cargo pkg wasm         dist/web（wasm-bindgen 包）
-cargo pkg-all                           # = cargo pkg all          四平台依次打包（不含 wasm）
+cargo pkg-all                           # = cargo pkg all          默认四平台（不含 Linux / Web）
 
 # 维护
 cargo pkg init                          # 新应用：生成 rune.toml、packaging/、.cargo/config.toml 与默认图标
@@ -118,12 +118,13 @@ cargo pkg-icons                         # 从 assets/icon-1024.png 重生成各�
 cargo pkg-verify                        # cargo test + [rune-pkg.verify] 配置的场景快照
 cargo pkg size                          # release profile 与 dist/ 产物体积
 
-# 需要单次改参数时用完整命令（五平台开关形状一致：[-o DIR] [--debug] [--dry-run]）
+# 需要单次改参数时用完整命令（六平台开关形状一致：[-o DIR] [--debug] [--dry-run]）
 cargo pkg mac     [--dmg] [-o DIR]
 cargo pkg windows [--target TRIPLE] [-o DIR]
 cargo pkg linux   [--format FMT] [-o DIR]
-cargo pkg android [--abi ABI] [-o DIR]
 cargo pkg ios     [-o DIR]
+cargo pkg android [--abi ABI] [-o DIR]
+cargo pkg wasm    [-o DIR]
 ```
 
 `tools/rune-pkg` 是标准 Cargo 子命令 crate（package/binary 均为 `cargo-rune-pkg`）：
@@ -134,14 +135,15 @@ cargo pkg ios     [-o DIR]
 `cargo run --quiet --manifest-path tools/rune-pkg/Cargo.toml --`。在其它目录打包时加
 `--manifest-path <Cargo.toml>`。
 
-产物按平台分目录：`dist/mac/`、`dist/windows/`、`dist/linux/`、`dist/android/`、`dist/ios/`、
+产物按平台分目录：`dist/mac/`、`dist/windows/`、`dist/linux/`、`dist/ios/`、`dist/android/`、
 `dist/web/`；每个平台目录和 `dist/` 根都有确定性 `manifest.json`（文件、字节数、profile）。
 平台内文件名保持上游/安装器约定，不做重命名。
 
-打包本体不自研：macOS / Windows / Linux 交给 Rune 官方 CLI 的 `rune bundle`，Android 交给 `rune android build`
-（配置在 `rune.toml` 的 `[bundle]` / `[android]`）。`cargo rune-pkg` 只负责编排与项目 glue：`rune` 依次取
-`$RUNE`、`PATH`（先比对项目 pin 的 rev）、项目内 `target/rune-cli` 缓存、按 rev 安装；iOS/Web 模板、
-图标源、verify 场景与 `all` 平台列表放在 `rune.toml` 的 `[rune-pkg.*]`，未知键会在加载时报错。
+格式组装优先交给上游：macOS / Windows / Linux 用 `rune bundle`，Android 用 `rune android build`
+（配置在 `rune.toml` 的 `[bundle]` / `[android]`）。iOS 的静态库/xcframework 与 Web 的 wasm-bindgen 包
+由 `cargo rune-pkg` 直接构建；`rune` 依次取 `$RUNE`、`PATH`（先比对项目 pin 的 rev）、项目内
+`target/rune-cli` 缓存、按 rev 安装。iOS/Web 模板、图标源、verify 场景与 `all` 平台列表放在
+`rune.toml` 的 `[rune-pkg.*]`，未知键会在加载时报错。
 
 `cargo pkg size` 报告 `[profile.release]` 与 `dist/` 各产物体积；完整规范见
 [tools/rune-pkg/README.md](tools/rune-pkg/README.md)，本仓库接入示例见
@@ -157,10 +159,10 @@ cargo pkg ios     [-o DIR]
 | macOS | `cargo pkg-mac` | `mac/Ander.app`、`mac/ander-macos-<arch>.dmg` | macOS |
 | Windows | `cargo pkg-win` | `windows/ander-windows-<arch>.zip`、`windows/...-setup.exe` | Windows，或任意主机（自动 cargo-xwin） |
 | Linux | `cargo pkg-linux` | `linux/ander_<version>_amd64.deb`（或 `arm64`） | 任意主机：Linux 同架构本机构建，其余自动 zigbuild；自动发现 zig（`ZIG` / PATH / Python `ziglang`） |
-| Android | `cargo pkg-android` | `android/ander-<abi>.apk` | SDK/NDK/JDK，任意主机 |
 | iOS | `cargo pkg-ios` | `ios/Ander.xcframework`（或 `lib/`）、`ios/Ander-ios.zip` | macOS + Xcode |
+| Android | `cargo pkg-android` | `android/ander-<abi>.apk` | SDK/NDK/JDK，任意主机 |
 | Web | `cargo pkg-wasm` | `web/index.html`、`web/ander.js`、`web/ander_bg.wasm`、`web/*.ttf` | 任意主机 + rustup 的 wasm32 目标 + 同版本的 wasm-bindgen-cli |
-| macOS + Windows + Android + iOS | `cargo pkg-all` | 上述四项 | 上述条件的并集（Linux / Web 需单独跑） |
+| macOS + Windows + iOS + Android | `cargo pkg-all` | 上述四项 | 默认四平台；Linux / Web 加入 `[rune-pkg] all` 后也会包含 |
 
 配置在 `rune.toml`：`[bundle]`（macOS / Windows 的名称、id、图标、类别、版权、输出目录）与
 `[android]`（清单、资源、ABI、输出目录）。命令行只覆盖本次需要的项。
@@ -175,7 +177,8 @@ cargo pkg ios     [-o DIR]
 ### 打包耗时
 
 打包不另起构建：`cargo pkg mac` 就是 `cargo build --release` + 组装。
-热缓存实测：`mac` 8 s、`windows` 12 s、`android` 42 s、`ios` 21 s，`cargo pkg all` 共 83 s。
+热缓存实测：`mac` 8 s、`windows` 12 s、`ios` 21 s、`android` 42 s，`cargo pkg all` 共 83 s；
+Linux 在 zigbuild 缓存命中后约 7 s。Web 的 wasm 冷编译约 15 分钟，且默认不包含在 `all` 里。
 全量重编只在构建输入真的变了时发生，而输入不止源码：
 
 - **`CARGO_HOME` 必须固定**。Rune 是 git 依赖，换一个 `CARGO_HOME` 后 Rune 依赖链会重建：
@@ -255,6 +258,58 @@ cargo pkg windows
   `cargo pkg windows --target aarch64-pc-windows-msvc`，编译与打包都按这个 triple 走。
 - `cargo pkg windows` 打包前会读 exe 的段表与资源：缺 `.rsrc`（图标不生效）或缺应用程序清单（TaskDialog 会加载失败）都直接报错。
 
+### Linux
+
+```sh
+cargo pkg-linux                     # → dist/linux/ander_0.1.0_amd64.deb（默认只出 deb）
+cargo pkg linux --format appimage   # AppImage（需要 appimagetool 在 PATH）
+cargo pkg-linux --dry-run           # 任意主机可看计划与预计路径
+```
+
+产物根取 `rune.toml` 的 `[bundle] out_dir = "dist"`，实际落在 `dist/linux/`；
+`-o/--out-dir` 可单次覆盖根目录。deb 名是 `<包名>_<版本>_<deb 架构>.deb`（x86_64 → `amd64`，aarch64 → `arm64`）。
+Linux 桌面的图标与分类由 `cargo pkg` 覆盖成 `assets/icon.svg` 与 FreeDesktop 的 `Utility`
+（`rune.toml` 里的 `.icns` 和 UTI 只适合 macOS）。
+
+没有 Linux 机器也能直接打（本仓库在 macOS x86_64 实测）：
+
+```sh
+cargo install cargo-zigbuild --locked
+rustup target add x86_64-unknown-linux-gnu
+cargo pkg-linux                       # → dist/linux/ander_0.1.0_amd64.deb
+```
+
+`rune-pkg` 自动判断构建方式：Linux 主机上的同架构目标直接本机打包；非 Linux 主机或
+跨架构目标先 `cargo zigbuild`。zig 的查找顺序是 `ZIG`、PATH、`python -m ziglang`——
+用 `pip install ziglang` 安装后无需再把 zig 放进 PATH；也可以 `brew install zig`。
+非 Linux 主机默认交叉到与宿主机同架构的 Linux 目标（x86_64 → x86_64-unknown-linux-gnu，
+arm64 → aarch64-unknown-linux-gnu）；要显式指定时用 `--target`。
+
+跨平台时 `rune-pkg` 先 `cargo zigbuild` 出 Linux ELF，再用 `--bin-path` 让 `rune bundle`
+直接打包，避免在非 Linux 主机上重新跑一次链接不上的 cargo build。
+
+### iOS
+
+```sh
+rustup target add aarch64-apple-ios aarch64-apple-ios-sim
+cargo pkg ios
+# → dist/ios/Ander.xcframework（有 xcodebuild 时）+ dist/ios/Template/（Info.plist、AppIcon、AnderView.swift）+ VERSION.txt
+# → dist/ios/Ander-ios.zip（上一条的压缩包，直接拖进 Xcode 工程或发给别人）
+# 没有 xcodebuild 时：dist/ios/lib/{iphoneos,iphonesimulator}/libander.a，同样压进 Ander-ios.zip
+```
+
+`cargo pkg ios` 直接构建两个目标（`IPHONEOS_DEPLOYMENT_TARGET=16.0`，模拟器用 `iphonesimulator` SDK），
+不依赖 shell 脚本；缺目标或缺模板时报出可执行的修复命令。
+
+Rust 侧只产出静态库（`xcframework` 是库的集合，不是能双击运行的 app）：要装到手机上，得用
+`dist/ios/Template/` 在 Xcode 里建一个 iOS App 工程、链接它、Archive 出 `.ipa`。
+`Ander-ios.zip` 只是让这个库能拷走/传出去——Finder 里点得开，不会再是一团目录。
+
+Xcode 里新建 iOS App，链接上面的静态库与系统框架 `UIKit`、`QuartzCore`、`Metal`、`CoreText`、
+`CoreGraphics`、`CoreFoundation`，然后把 `Template/AnderView.swift` 与 `Template/AppIcon.appiconset`
+拖进工程（`AnderView` 内部调 `ander_create_view()`，见 `src/lib.rs`）。仓库里的 `unsafe` 只剩这个 C 入口
+一处，带 `#[allow(unsafe_code)]` 与安全注释。
+
 ### Android
 
 先决条件：`ANDROID_HOME`（SDK，含 `build-tools` ≥ 35 与至少一个 `platforms/android-*`）、NDK、JDK（`keytool`）、
@@ -290,58 +345,6 @@ cargo pkg android --abi arm64-v8a --release
 手机上的返回（Android 返回键 / 侧滑、iOS 边缘侧滑）由应用接管：不在工作台时回到工作台，
 在工作台上把手势交还系统（Android 退到后台，保留界面状态）。
 
-### iOS
-
-```sh
-rustup target add aarch64-apple-ios aarch64-apple-ios-sim
-cargo pkg ios
-# → dist/ios/Ander.xcframework（有 xcodebuild 时）+ dist/ios/Template/（Info.plist、AppIcon、AnderView.swift）+ VERSION.txt
-# → dist/ios/Ander-ios.zip（上一条的压缩包，直接拖进 Xcode 工程或发给别人）
-# 没有 xcodebuild 时：dist/ios/lib/{iphoneos,iphonesimulator}/libander.a，同样压进 Ander-ios.zip
-```
-
-`cargo pkg ios` 直接构建两个目标（`IPHONEOS_DEPLOYMENT_TARGET=16.0`，模拟器用 `iphonesimulator` SDK），
-不依赖 shell 脚本；缺目标或缺模板时报出可执行的修复命令。
-
-Rust 侧只产出静态库（`xcframework` 是库的集合，不是能双击运行的 app）：要装到手机上，得用
-`dist/ios/Template/` 在 Xcode 里建一个 iOS App 工程、链接它、Archive 出 `.ipa`。
-`Ander-ios.zip` 只是让这个库能拷走/传出去——Finder 里点得开，不会再是一团目录。
-
-Xcode 里新建 iOS App，链接上面的静态库与系统框架 `UIKit`、`QuartzCore`、`Metal`、`CoreText`、
-`CoreGraphics`、`CoreFoundation`，然后把 `Template/AnderView.swift` 与 `Template/AppIcon.appiconset`
-拖进工程（`AnderView` 内部调 `ander_create_view()`，见 `src/lib.rs`）。仓库里的 `unsafe` 只剩这个 C 入口
-一处，带 `#[allow(unsafe_code)]` 与安全注释。
-
-### Linux
-
-```sh
-cargo pkg-linux                     # → dist/linux/ander_0.1.0_amd64.deb（默认只出 deb）
-cargo pkg linux --format appimage   # AppImage（需要 appimagetool 在 PATH）
-cargo pkg-linux --dry-run           # 任意主机可看计划与预计路径
-```
-
-产物根取 `rune.toml` 的 `[bundle] out_dir = "dist"`，实际落在 `dist/linux/`；
-`-o/--out-dir` 可单次覆盖根目录。deb 名是 `<包名>_<版本>_<deb 架构>.deb`（x86_64 → `amd64`，aarch64 → `arm64`）。
-Linux 桌面的图标与分类由 `cargo pkg` 覆盖成 `assets/icon.svg` 与 FreeDesktop 的 `Utility`
-（`rune.toml` 里的 `.icns` 和 UTI 只适合 macOS）。
-
-没有 Linux 机器也能直接打（本仓库在 macOS x86_64 实测）：
-
-```sh
-cargo install cargo-zigbuild --locked
-rustup target add x86_64-unknown-linux-gnu
-cargo pkg-linux                       # → dist/linux/ander_0.1.0_amd64.deb
-```
-
-`rune-pkg` 自动判断构建方式：Linux 主机上的同架构目标直接本机打包；非 Linux 主机或
-跨架构目标先 `cargo zigbuild`。zig 的查找顺序是 `ZIG`、PATH、`python -m ziglang`——
-用 `pip install ziglang` 安装后无需再把 zig 放进 PATH；也可以 `brew install zig`。
-非 Linux 主机默认交叉到与宿主机同架构的 Linux 目标（x86_64 → x86_64-unknown-linux-gnu，
-arm64 → aarch64-unknown-linux-gnu）；要显式指定时用 `--target`。
-
-跨平台时 `rune-pkg` 先 `cargo zigbuild` 出 Linux ELF，再用 `--bin-path` 让 `rune bundle`
-直接打包，避免在非 Linux 主机上重新跑一次链接不上的 cargo build。
-
 ### Web（wasm32）
 
 ```sh
@@ -359,9 +362,11 @@ cargo pkg-wasm                                              # → dist/web
 cd dist/web && python3 -m http.server 8000    # 打开 http://127.0.0.1:8000/
 ```
 
-Chromium 实测：canvas `1706×960`，首页、工具卡片、主题切换都正常渲染，控制台无报错。
-浏览器里没有临时目录与系统分享，点「截图分享」会提示改用系统截图；托盘、窗口按钮、全局快捷键
-等桌面能力不存在。wasm 冷编译约 15 分钟，所以 `cargo pkg all` 不包含它。
+Chromium 实测：ES module、`ander_bg.wasm` 与 Rune 的 JS bridge 都能加载，控制台无报错；
+但当前模板只调用 `init()`，没有 canvas / 应用入口（见 `packaging/web/index.html` 注释），
+所以页面暂不渲染内容。接上 Rune 的 Web 宿主后，再补首页与主题切换的实机截图。
+浏览器里没有临时目录与系统分享，截图分享、托盘、窗口按钮、全局快捷键等桌面能力也不存在。
+wasm 冷编译约 15 分钟，所以 `cargo pkg all` 默认不包含它。
 
 ### 鸿蒙（HarmonyOS NEXT）
 
@@ -421,6 +426,7 @@ packaging/
   android/        AndroidManifest.xml、res/mipmap-*
   ios/            Info.plist、AnderView.swift、AppIcon.appiconset
   windows/        ander.ico、ander.rc（图标经 build.rs 编进 exe 的 .rsrc 段）
+  web/            index.html、fonts/（Rune 的浏览器宿主模板）
 tools/rune-pkg/   cargo rune-pkg 的实现与产物规范（含上游没有的 iOS 打包）
 rune.toml         rune bundle / rune android build 的配置
 build.rs          仅 windows 目标：把图标编进 exe 的 .rsrc 段（rc 缺失时内置生成器兜底）
@@ -441,8 +447,10 @@ build.rs          仅 windows 目标：把图标编进 exe 的 .rsrc 段（rc �
 | macOS（Dock / Finder） | `packaging/macos/AppIcon.icns` | `rune bundle --icon` 复制进 `Contents/Resources/` 并写进 Info.plist 的 `CFBundleIconFile` |
 | 运行时窗口 / 任务栏 | `assets/icon-256.png` | `app()` 里 `rune::set_app_icon(include_bytes!(..))` |
 | Windows 可执行文件 | `packaging/windows/ander.ico` | `build.rs` 编进 exe 的 `.rsrc` 段（`ander.rc`，缺 `rc` 时内置生成器） |
-| Android | `packaging/android/res/mipmap-*/ic_launcher.png` | 清单 `android:icon="@mipmap/ic_launcher"` |
+| Linux（桌面） | `assets/icon.svg` | `cargo pkg linux` 默认覆盖 `--icon`，由 `rune bundle` 写进 deb |
 | iOS | `packaging/ios/AppIcon.appiconset/` | `cargo pkg ios` 把整个 appiconset 拷进 Xcode 模板 |
+| Android | `packaging/android/res/mipmap-*/ic_launcher.png` | 清单 `android:icon="@mipmap/ic_launcher"` |
+| Web (wasm32) | 无独立图标 | 当前模板只启动 wasm；接入 Web 宿主后再补 favicon |
 
 改图标只需重画 `assets/icon.svg`，导出为 `assets/icon-1024.png`（透明背景），然后：
 
@@ -482,23 +490,34 @@ cargo pkg version 0.2.0
 # 2. 全绿再出包
 cargo pkg verify
 cargo pkg mac --release --dmg
+cargo pkg windows --release
+cargo pkg linux --release
+cargo pkg ios --release
 cargo pkg android --abi arm64-v8a --release
+cargo pkg wasm --release
 # 3. 打 tag 并上传产物（校验和见 dist/<平台>/ander.bundle.json）
 git tag -a v0.2.0 -m "Ander 0.2.0" && git push origin v0.2.0
-gh release create v0.2.0 dist/mac/ander-macos-x86_64.dmg dist/android/ander-arm64-v8a.apk \
+gh release create v0.2.0 \
+  dist/mac/ander-macos-x86_64.dmg \
+  dist/windows/ander-windows-x86_64.zip dist/windows/ander-windows-x86_64-setup.exe \
+  dist/linux/ander_0.2.0_amd64.deb dist/ios/Ander-ios.zip dist/android/ander-arm64-v8a.apk \
   --title "Ander 0.2.0" --notes "…"
+# Web: 把 dist/web/ 整目录上传静态托管
 ```
 
 | 产物 | 位置 |
 | --- | --- |
 | macOS | `dist/mac/Ander.app`、`dist/mac/ander-macos-x86_64.dmg` |
 | Windows | `dist/windows/ander-windows-x86_64.zip`、`dist/windows/ander-windows-x86_64-setup.exe` |
-| Android | `dist/android/ander-<abi>.apk`（多 ABI 时是 universal APK） |
+| Linux | `dist/linux/ander_<version>_amd64.deb`（或 `arm64`） |
 | iOS | `dist/ios/Ander-ios.zip`（内含 `Ander.xcframework` 或 `lib/`）+ `dist/ios/Template/`，Xcode Archive → TestFlight |
+| Android | `dist/android/ander-<abi>.apk`（多 ABI 时是 universal APK） |
+| Web | `dist/web/index.html`、`dist/web/ander.js`、`dist/web/ander_bg.wasm`、`dist/web/fonts/`；静态托管，当前模板仅加载 wasm，页面需补 canvas 宿主 |
 | 收据 | `dist/<平台>/ander.bundle.json`（macOS/Windows/Linux）：bytes / sha256 / blake3 |
 
 发布检查单：`cargo pkg verify` 全绿、`cargo clippy` 无新增告警、`cargo pkg version` 后各清单一致、
-macOS 已公证并 staple、Android 用正式 keystore（debug keystore 不能上架）、iOS 用 Distribution 证书 Archive。
+macOS 已公证并 staple、Android 用正式 keystore（debug keystore 不能上架）、iOS 用 Distribution 证书 Archive；
+Web 把 `dist/web/` 整目录上传到静态托管，并让 `.wasm` 以 `application/wasm` 返回。
 
 ## 许可
 

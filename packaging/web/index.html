@@ -10,7 +10,7 @@
 </style>
 </head>
 <body>
-<!-- Rune 的 web 宿主尚未接：页面能把 wasm 加载起来，但还没有 canvas / 应用入口。 -->
+<!-- 本模板只启动 wasm：要渲染界面，需要在页面里给 Rune 提供 canvas / 应用入口。 -->
 <script type="module">
   import init from "./ander.js";
   init().catch((err) => {
