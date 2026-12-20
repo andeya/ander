@@ -20,13 +20,83 @@ pub const fn share_sheet() -> bool {
     cfg!(any(target_os = "macos", target_os = "ios"))
 }
 
-/// 整页 PNG 的剪贴板载荷：一个 `image/png` 位图。
+/// 整页 PNG 的剪贴板载荷。
 ///
-/// 图片按 PNG 存，粘贴时由接收方解码；超过剪贴板位图上限的截图返回 `None`。
+/// 正常 Linux 桌面用 `image/png`，粘贴时由接收方解码。WSLg 的剪贴板桥只支持
+/// `image/bmp`（Weston 把它映射成 Windows 的 `CF_DIB`），所以 Linux 上同时给一份 BMP；
+/// 不支持 BMP 的接收方仍会选 PNG。超过剪贴板位图上限的截图返回 `None`。
 #[must_use]
 pub fn clipboard_offer(png: Vec<u8>) -> Option<rune::ClipboardOffer> {
     let image = rune::ClipboardImage::from_png(png)?;
-    Some(rune::ClipboardOffer::new().image(&image))
+    let offer = rune::ClipboardOffer::new().image(&image);
+    #[cfg(target_os = "linux")]
+    let offer = match bmp_from_image(&image) {
+        Some(bmp) => offer.mime("image/bmp", bmp),
+        None => offer,
+    };
+    Some(offer)
+}
+
+/// WSLg/Weston 只桥接 `image/bmp`：把剪贴板图像解成 RGBA 再编码成 24 位 BMP。
+#[cfg(target_os = "linux")]
+fn bmp_from_image(image: &rune::ClipboardImage) -> Option<Vec<u8>> {
+    let rgba = image.to_rgba()?;
+    bmp_from_rgba(rgba.width(), rgba.height(), rgba.as_raw())
+}
+
+/// 24 位、BI_RGB、自下而上的 BMP（含 `BITMAPFILEHEADER`）。
+///
+/// WSLg 的 Weston 桥接 24 位 BMP；32 位带 alpha 的 DIB 在某些粘贴目标里会变黑。
+/// 超过 Rune 的 32 MiB 单个格式上限时返回 `None`，避免白白分配后又被静默丢弃。
+#[cfg(any(target_os = "linux", test))]
+fn bmp_from_rgba(width: u32, height: u32, rgba: &[u8]) -> Option<Vec<u8>> {
+    const FILE_HEADER: usize = 14;
+    const INFO_HEADER: usize = 40;
+    const MAX_BMP_BYTES: usize = 32 * 1024 * 1024;
+
+    if width == 0 || height == 0 {
+        return None;
+    }
+    let width = usize::try_from(width).ok()?;
+    let height = usize::try_from(height).ok()?;
+    if width > i32::MAX as usize || height > i32::MAX as usize {
+        return None;
+    }
+    let row = width.checked_mul(3)?;
+    let stride = row.checked_add(3)? & !3;
+    let pixels = stride.checked_mul(height)?;
+    let file_size = FILE_HEADER.checked_add(INFO_HEADER)?.checked_add(pixels)?;
+    if file_size > MAX_BMP_BYTES || rgba.len() != width.checked_mul(height)?.checked_mul(4)? {
+        return None;
+    }
+
+    let mut out = Vec::with_capacity(file_size);
+    out.extend_from_slice(b"BM");
+    out.extend_from_slice(&u32::try_from(file_size).ok()?.to_le_bytes());
+    out.extend_from_slice(&[0; 4]);
+    out.extend_from_slice(&u32::try_from(FILE_HEADER + INFO_HEADER).ok()?.to_le_bytes());
+    let info = |value: u32| value.to_le_bytes();
+    out.extend_from_slice(&info(INFO_HEADER as u32));
+    out.extend_from_slice(&(width as i32).to_le_bytes());
+    out.extend_from_slice(&(height as i32).to_le_bytes());
+    out.extend_from_slice(&1u16.to_le_bytes());
+    out.extend_from_slice(&24u16.to_le_bytes());
+    out.extend_from_slice(&info(0)); // BI_RGB
+    out.extend_from_slice(&u32::try_from(pixels).ok()?.to_le_bytes());
+    out.extend_from_slice(&info(0)); // 横向 DPI
+    out.extend_from_slice(&info(0)); // 纵向 DPI
+    out.extend_from_slice(&info(0)); // 调色板
+    out.extend_from_slice(&info(0)); // 重要颜色
+
+    // BMP 的行自下而上；每行按 4 字节对齐，剩下的补零。
+    for y in (0..height).rev() {
+        let start = y * width * 4;
+        for px in rgba[start..start + width * 4].as_chunks::<4>().0 {
+            out.extend_from_slice(&[px[2], px[1], px[0]]);
+        }
+        out.resize(out.len() + (stride - row), 0);
+    }
+    Some(out)
 }
 
 /// 把 PNG 字节写进临时文件，返回它的路径。
@@ -160,7 +230,7 @@ fn file_name(label: &str, stamp: u128) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{clipboard_offer, file_name, save, sweep_dir, write_private};
+    use super::{bmp_from_rgba, clipboard_offer, file_name, save, sweep_dir, write_private};
     use std::time::{Duration, SystemTime};
 
     #[test]
@@ -178,6 +248,40 @@ mod tests {
         let offer = clipboard_offer(png.clone()).expect("1×1 PNG is a valid clipboard image");
         assert!(offer.formats().contains(&"image/png"));
         assert_eq!(offer.resolve("image/png").as_deref(), Some(png.as_slice()));
+    }
+
+    /// WSLg 只桥接 `image/bmp`：BMP 必须是 24 位、BI_RGB、自下而上，并保留 BITMAPFILEHEADER。
+    #[test]
+    fn bmp_is_a_bottom_up_24_bit_dib() {
+        // 2×2：上行红绿，下行蓝白。
+        let rgba = [
+            255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 255, 255, 255, 255,
+        ];
+        let bmp = bmp_from_rgba(2, 2, &rgba).expect("2×2 fits in one BMP format");
+        assert_eq!(&bmp[..2], b"BM");
+        let u32_at = |at: usize| u32::from_le_bytes(bmp[at..at + 4].try_into().unwrap());
+        let i32_at = |at: usize| i32::from_le_bytes(bmp[at..at + 4].try_into().unwrap());
+        assert_eq!(u32_at(2) as usize, bmp.len(), "bfSize 必须等于实际字节数");
+        assert_eq!(
+            u32_at(10),
+            54,
+            "像素从 BITMAPFILEHEADER + BITMAPINFOHEADER 之后开始"
+        );
+        assert_eq!(u32_at(14), 40, "BITMAPINFOHEADER 是 40 字节");
+        assert_eq!(i32_at(18), 2);
+        assert_eq!(i32_at(22), 2, "正高度表示自下而上");
+        assert_eq!(u32_at(30), 0, "BI_RGB");
+        assert_eq!(u32_at(34) as usize, 16, "2×2、24 位、每行 4 字节对齐");
+        // 每行 8 字节（6 字节像素 + 2 字节补齐）。第一行是图像底行：蓝、白；BMP 像素是 BGR。
+        assert_eq!(&bmp[54..60], &[255, 0, 0, 255, 255, 255]);
+        assert_eq!(&bmp[60..62], &[0, 0], "2×2 每行尾部补 2 字节");
+        // 第二行是顶行：红、绿。
+        assert_eq!(&bmp[62..68], &[0, 0, 255, 0, 255, 0]);
+
+        // 宽度 1 时每行补齐到 4 字节，不能把补零当作像素。
+        let bmp = bmp_from_rgba(1, 1, &[1, 2, 3, 255]).expect("1×1 fits");
+        assert_eq!(bmp.len(), 58);
+        assert_eq!(&bmp[54..], &[3, 2, 1, 0]);
     }
 
     /// 启动清理只动本应用前缀且超过一天的普通文件，最近分享与用户自己的图片不能误删。

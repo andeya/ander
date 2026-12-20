@@ -49,7 +49,8 @@
 - **打包只补缺口**：macOS `.app`、Windows 包、Linux deb 与 Android APK 交给 Rune 官方 CLI；dmg 安装盘、iOS xcframework/zip、Web wasm 包与跨目标工具链由 `cargo pkg` 补齐。
 - **一键整页截图分享**：工具栏的分享按钮把当前页面**整页**渲染成 PNG（页面再长也完整，与滚动位置、
   窗口大小无关）。出口按平台走：macOS/iOS 交给系统分享面板；Windows/Linux/Android/Web
-  把位图放进剪贴板，到需要的地方粘贴即可发送。分享的内容只有那张图，
+  把位图放进剪贴板，到需要的地方粘贴即可发送（Linux 同时提供 `image/png` 与 WSLg 剪贴板桥
+  只认的 `image/bmp`）。分享的内容只有那张图，
   不带文字——微信的分享扩展只收图片，附一段摘要会让它从面板里消失，QQ 则会只发文字。结果不再挤进
   页面：右下角浮出一条小提示（复制成功是绿色对勾，截图或分享失败是红色圆叉）。选中分享服务后会把
   截图复制一份并提示“截图已复制”，服务没发出去也能直接粘贴；分享失败则提示“分享失败，截图已复制”。
@@ -66,7 +67,7 @@
 | --- | --- | --- |
 | macOS 12+ | ✅ 构建、`.app` 打包、安装到 `/Applications`、ad-hoc 签名已验证 | `LSMinimumSystemVersion` 默认写 12.0，12.x 也能双击启动；GPU（Metal）仍要求 13+，12.x 自动走 CPU 渲染器 |
 | Windows 10 / 11 (x64) | ✅ 走 `win32` + DX12 后端 | Windows 原生构建，或任意主机 `cargo pkg-win` 自动用 cargo-xwin 交叉；本仓库未在 Windows 实机验证 |
-| Linux (x11 / Wayland) | 🧪 交叉构建 deb 实测（macOS + zig，amd64），未在 Linux 实机启动 | Rune 的 Vulkan 后端；`cargo pkg-linux` 出 deb，自动判断本机构建或 zigbuild，并自动发现 `ZIG` / PATH / Python `ziglang` 中的 zig |
+| Linux (x11 / Wayland) | 🧪 WSL2 + WSLg 实机安装运行（用户反馈）；原生 Linux 桌面未实机验证 | Rune 的 Vulkan 后端；`cargo pkg-linux` 出 deb，自动判断本机构建或 zigbuild，并自动发现 `ZIG` / PATH / Python `ziglang` 中的 zig |
 | iOS 16+ | ✅ `aarch64-apple-ios` 静态库交叉编译已验证 | `cargo pkg ios` 产出静态库 + Xcode 模板（`packaging/ios/`） |
 | Android 8.0+ (API 26) | ✅ `arm64-v8a` 交叉编译 + 签名 APK 已验证 | 需 NDK、SDK build-tools ≥ 35、kotlinc（自动找 Android Studio 自带的） |
 | Web (wasm32) | 🧪 可构建，wasm 可加载；模板尚未接 canvas | `cargo pkg-wasm` 产出 `dist/web`（页面 + wasm + 字体）；当前 `packaging/web/index.html` 只启动 wasm，没有 canvas / 应用入口，页面暂不渲染 |
@@ -268,8 +269,10 @@ cargo pkg-linux --dry-run           # 任意主机可看计划与预计路径
 
 产物根取 `rune.toml` 的 `[bundle] out_dir = "dist"`，实际落在 `dist/linux/`；
 `-o/--out-dir` 可单次覆盖根目录。deb 名是 `<包名>_<版本>_<deb 架构>.deb`（x86_64 → `amd64`，aarch64 → `arm64`）。
-Linux 桌面的图标与分类由 `cargo pkg` 覆盖成 `assets/icon.svg` 与 FreeDesktop 的 `Utility`
-（`rune.toml` 里的 `.icns` 和 UTI 只适合 macOS）。
+Linux 桌面的图标与分类由 `rune.toml` 的 `[rune-pkg.linux]` 指定：`assets/icon-256.png` 与
+FreeDesktop 的 `Utility`（`rune.toml` 里的 `.icns` 和 UTI 只适合 macOS；WSLg 不渲染 SVG）。
+窗口的 Wayland `app_id` / X11 `WM_CLASS` 由 `app()` 设为 `dev.ander.app`，与 `.desktop`
+文件名一致，WSLg 靠它把任务栏窗口匹配到图标；截图剪贴板同时提供 `image/png` 与 `image/bmp`。
 
 没有 Linux 机器也能直接打（本仓库在 macOS x86_64 实测）：
 
@@ -445,9 +448,9 @@ build.rs          仅 windows 目标：把图标编进 exe 的 .rsrc 段（rc �
 | 平台 | 文件 | 接线 |
 | --- | --- | --- |
 | macOS（Dock / Finder） | `packaging/macos/AppIcon.icns` | `rune bundle --icon` 复制进 `Contents/Resources/` 并写进 Info.plist 的 `CFBundleIconFile` |
-| 运行时窗口 / 任务栏 | `assets/icon-256.png` | `app()` 里 `rune::set_app_icon(include_bytes!(..))` |
+| 运行时窗口 / 任务栏（macOS / Windows） | `assets/icon-256.png` | `app()` 里 `rune::set_app_icon(include_bytes!(..))` |
 | Windows 可执行文件 | `packaging/windows/ander.ico` | `build.rs` 编进 exe 的 `.rsrc` 段（`ander.rc`，缺 `rc` 时内置生成器） |
-| Linux（桌面） | `assets/icon.svg` | `cargo pkg linux` 默认覆盖 `--icon`，由 `rune bundle` 写进 deb |
+| Linux（桌面） | `assets/icon-256.png` | `rune.toml` 的 `[rune-pkg.linux]` 指定 256px PNG，由 `rune bundle` 写进 deb；WSLg 不渲染 SVG |
 | iOS | `packaging/ios/AppIcon.appiconset/` | `cargo pkg ios` 把整个 appiconset 拷进 Xcode 模板 |
 | Android | `packaging/android/res/mipmap-*/ic_launcher.png` | 清单 `android:icon="@mipmap/ic_launcher"` |
 | Web (wasm32) | 无独立图标 | 当前模板只启动 wasm；接入 Web 宿主后再补 favicon |
