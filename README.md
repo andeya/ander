@@ -179,9 +179,10 @@ cargo pkg windows --release
   所以 `setup.exe` 双击即可自解压安装，并写入 HKCU 的卸载项。
 - 签名不需要 Windows：`WINDOWS_SIGN_TOOL=osslsigncode`（或 `jsign`）+ `WINDOWS_SIGN_PFX` +
   `WINDOWS_SIGN_PFX_PASS` 可在 macOS/Linux 上签 Windows 产物；也可以用 `WINDOWS_SIGN_CMD` 给任意命令行签名器。
-- 从 macOS/Linux 交叉编译：`rustup target add x86_64-pc-windows-msvc` + `cargo xwin build --target x86_64-pc-windows-msvc`，
+- 从 macOS/Linux 交叉编译（`cargo pkg all` 不替你跑这一步）：`cargo install cargo-xwin --locked` +
+  `rustup target add x86_64-pc-windows-msvc` + `cargo xwin build --release --target x86_64-pc-windows-msvc`，
   然后把得到的 exe 交给 `cargo pkg windows`（存在 `target/x86_64-pc-windows-msvc/<profile>/ander.exe` 时自动用它打包，
-  不再要求 Windows 主机）。
+  不再要求 Windows 主机；缺 exe 时 `cargo pkg all` 的 Windows 一步会失败并给出这条命令）。
 
 ### Android
 
