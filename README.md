@@ -175,17 +175,25 @@ cargo pkg windows
 # → dist/ander.bundle.json
 ```
 
-- exe 图标由 `build.rs` 编进 `.rsrc` 段：有资源编译器（Windows 自带 `rc.exe`，或装了 `llvm-rc` 的交叉环境）时用 `packaging/windows/ander.rc`，
-  否则用 `build.rs` 内置的 `.rsrc` 生成器（macOS 上的 `cargo xwin` 只带 clang-cl/lld-link，没有 `llvm-rc`）；exe 是 GUI 子系统（不会多一个控制台窗口）。
+- exe 图标与应用程序清单由 `build.rs` 编进 `.rsrc` 段：图标来自 `packaging/windows/ander.ico`，清单是
+  `packaging/windows/ander.manifest`（comctl32 v6 + Windows 10/11）。有资源编译器（Windows 自带 `rc.exe`，
+  或装了 `llvm-rc` 的交叉环境）时用 `packaging/windows/ander.rc`，否则用 `build.rs` 内置的 `.rsrc` 生成器
+  （macOS 上的 `cargo xwin` 只带 clang-cl/lld-link，没有 `llvm-rc`）；exe 是 GUI 子系统（不会多一个控制台窗口）。
+- 双击 `setup.exe`（无参数）弹原生 TaskDialog 向导：默认勾选「创建桌面快捷方式」，安装期间显示不确定进度条，
+  结束弹出完成框（默认按钮「启动 Ander」，但不自动启动；失败框给出上游的错误原因）。
+  安装本体仍由同一个 exe 的子进程 `--install-windows --no-launch [--desktop-shortcut]` 完成；
+  脚本/更新器显式传 `--install-windows` 时不弹界面。
 - exe 启动时先处理 `--install-windows` / `--uninstall`（`rune-update` 的 `win-install`，带 `RNWININSTALL_V1` 标记），
   所以 `setup.exe` 双击即可自解压安装，并写入 HKCU 的卸载项。
+- TaskDialog 依赖 comctl32 v6：缺清单时 `TaskDialogIndirect` 的导入会让进程在加载阶段失败（`0xC0000139`），
+  清单必须与 exe 一起打包，不能只放侧车文件。
 - 签名不需要 Windows：`WINDOWS_SIGN_TOOL=osslsigncode`（或 `jsign`）+ `WINDOWS_SIGN_PFX` +
   `WINDOWS_SIGN_PFX_PASS` 可在 macOS/Linux 上签 Windows 产物；也可以用 `WINDOWS_SIGN_CMD` 给任意命令行签名器。
 - 从 macOS/Linux 交叉编译（`cargo pkg all` 不替你跑这一步）：`cargo install cargo-xwin --locked` +
   `rustup target add x86_64-pc-windows-msvc` + `cargo xwin build --release --target x86_64-pc-windows-msvc`，
   然后把得到的 exe 交给 `cargo pkg windows`（存在 `target/x86_64-pc-windows-msvc/<profile>/ander.exe` 时自动用它打包，
   不再要求 Windows 主机；缺 exe 时 `cargo pkg all` 的 Windows 一步会失败并给出这条命令）。
-- `cargo pkg windows` 打包前会读 exe 的段表，缺 `.rsrc` 直接报错——没有资源段的 exe 在资源管理器/任务栏里只会显示默认图标。
+- `cargo pkg windows` 打包前会读 exe 的段表与资源：缺 `.rsrc`（图标不生效）或缺应用程序清单（TaskDialog 会加载失败）都直接报错。
 
 ### Android
 

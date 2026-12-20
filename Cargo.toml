@@ -25,6 +25,8 @@ wasm-bindgen = "0.2"
 # `rune bundle --format win-setup` 产出的是自解压安装器：exe 必须带 RNWININSTALL_V1 标记，
 # 并在任何 UI/存储初始化之前处理 --install-windows / --uninstall。
 rune-update = { git = "https://github.com/anomalyco/rune", rev = "9fefff12d6a5ec87f38cf9fec4c519b3ecc1730a", default-features = false, features = ["win-install"] }
+# 安装向导的原生 TaskDialog：safe Rust 封装（comctl32 v6，需 packaging/windows/ander.manifest）。
+winsafe = { version = "0.0.29", default-features = false, features = ["comctl"] }
 
 [build-dependencies]
 # 仅 windows 目标使用：把 packaging/windows/ander.rc（图标）编进 exe。

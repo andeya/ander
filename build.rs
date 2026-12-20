@@ -1,4 +1,5 @@
-// Windows 目标的 exe 图标：把 packaging/windows/ander.ico 编进二进制。
+// Windows 目标的 exe 资源：图标（packaging/windows/ander.ico）与应用程序清单
+// （packaging/windows/ander.manifest：comctl32 v6 + 支持的 Windows 版本）。
 // 其他平台（含 macOS 上交叉编译到 Windows 的宿主编译器）不做任何事。
 //
 // 两步：有资源编译器时交给 embed-resource（Windows 原生 rc.exe、或装了 llvm-rc 的
@@ -11,10 +12,12 @@ use std::path::{Path, PathBuf};
 
 const RT_ICON: u32 = 3;
 const RT_GROUP_ICON: u32 = 14;
+const RT_MANIFEST: u32 = 24;
 
 fn main() {
     println!("cargo:rerun-if-changed=packaging/windows/ander.rc");
     println!("cargo:rerun-if-changed=packaging/windows/ander.ico");
+    println!("cargo:rerun-if-changed=packaging/windows/ander.manifest");
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows") {
         return;
     }
@@ -43,9 +46,21 @@ fn builtin_rsrc() -> Result<PathBuf, String> {
     let ico = fs::read("packaging/windows/ander.ico")
         .map_err(|e| format!("读不到 packaging/windows/ander.ico: {e}"))?;
     let icons = parse_ico(&ico)?;
+    let manifest = fs::read("packaging/windows/ander.manifest")
+        .map_err(|e| format!("读不到 packaging/windows/ander.manifest: {e}"))?;
+
+    let mut entries: Vec<(u32, u32, Vec<u8>)> = icons
+        .iter()
+        .enumerate()
+        .map(|(i, icon)| (RT_ICON, i as u32 + 1, icon.png.to_vec()))
+        .collect();
+    entries.push((RT_GROUP_ICON, 1, group_icon(&icons)));
+    entries.push((RT_MANIFEST, 1, manifest));
+    entries.sort_by_key(|(kind, id, _)| (*kind, *id));
+
     let out_dir = std::env::var("OUT_DIR").map_err(|e| format!("没有 OUT_DIR: {e}"))?;
     let path = Path::new(&out_dir).join("ander-rsrc.o");
-    fs::write(&path, icon_object(&icons)).map_err(|e| format!("{}: {e}", path.display()))?;
+    fs::write(&path, resource_object(&entries)).map_err(|e| format!("{}: {e}", path.display()))?;
     Ok(path)
 }
 
@@ -97,25 +112,12 @@ fn le32(v: u32) -> [u8; 4] {
     v.to_le_bytes()
 }
 
-/// `.rsrc` 布局：根目录 → RT_ICON 目录（每张图一个数据条目）+ RT_GROUP_ICON 目录，
-/// 随后是各图 PNG 与 GRPICONDIR。目录/条目 id 升序，偏移相对段起点。
-fn icon_object(icons: &[Icon<'_>]) -> Vec<u8> {
-    let n = icons.len();
-    let root = 0;
-    let icon_dir = 16 + 2 * 8;
-    let group_dir = icon_dir + 16 + 8 * n;
-    let leaf_base = group_dir + 16 + 8;
-    let mut cursor = align4(leaf_base + 16 * (n + 1));
-    let mut icon_blobs = Vec::with_capacity(n);
-    for icon in icons {
-        icon_blobs.push(cursor);
-        cursor = align4(cursor + icon.png.len());
-    }
-    let group_blob = cursor;
-    let mut group = Vec::with_capacity(6 + 14 * n);
+/// GRPICONDIR：把 RT_ICON 的各尺寸登记成一组，资源管理器据此挑尺寸。
+fn group_icon(icons: &[Icon<'_>]) -> Vec<u8> {
+    let mut group = Vec::with_capacity(6 + 14 * icons.len());
     group.extend(le16(0));
     group.extend(le16(1));
-    group.extend(le16(n as u16));
+    group.extend(le16(icons.len() as u16));
     for (i, icon) in icons.iter().enumerate() {
         group.push(icon.width);
         group.push(icon.height);
@@ -126,51 +128,71 @@ fn icon_object(icons: &[Icon<'_>]) -> Vec<u8> {
         group.extend(le32(icon.png.len() as u32));
         group.extend(le16(i as u16 + 1));
     }
-    let total = align4(group_blob + group.len());
-    let mut data = vec![0u8; total];
+    group
+}
 
-    let dir_header = |data: &mut [u8], at: usize, count: u16| {
-        data[at + 14..at + 16].copy_from_slice(&le16(count));
+/// `.rsrc` 布局：根目录 → 每个资源类型一个目录 → 每个资源 id 一个数据条目，随后是各资源
+/// 负载。类型/条目 id 升序（调用方排好序），偏移相对段起点。
+fn resource_object(entries: &[(u32, u32, Vec<u8>)]) -> Vec<u8> {
+    let mut types: Vec<(u32, usize, usize)> = Vec::new(); // (类型, 起始下标, 条目数)
+    for (i, (kind, _, _)) in entries.iter().enumerate() {
+        match types.last_mut() {
+            Some((current, _, count)) if current == kind => *count += 1,
+            _ => types.push((*kind, i, 1)),
+        }
+    }
+
+    let mut type_dirs = Vec::with_capacity(types.len());
+    let mut cursor = 16 + 8 * types.len();
+    for (_, _, count) in &types {
+        type_dirs.push(cursor);
+        cursor += 16 + 8 * count;
+    }
+    let leaf_base = cursor;
+    let mut blobs = Vec::with_capacity(entries.len());
+    cursor = align4(leaf_base + 16 * entries.len());
+    for (_, _, payload) in entries {
+        blobs.push(cursor);
+        cursor = align4(cursor + payload.len());
+    }
+    let mut data = vec![0u8; cursor];
+
+    let dir_header = |data: &mut [u8], at: usize, count: usize| {
+        data[at + 14..at + 16].copy_from_slice(&le16(count as u16));
     };
     let dir_entry = |data: &mut [u8], at: usize, id: u32, offset: usize, is_dir: bool| {
         data[at..at + 4].copy_from_slice(&le32(id));
         let encoded = offset as u32 | if is_dir { 0x8000_0000 } else { 0 };
         data[at + 4..at + 8].copy_from_slice(&le32(encoded));
     };
-    dir_header(&mut data, root, 2);
-    dir_entry(&mut data, root + 16, RT_ICON, icon_dir, true);
-    dir_entry(&mut data, root + 24, RT_GROUP_ICON, group_dir, true);
 
-    dir_header(&mut data, icon_dir, n as u16);
-    for i in 0..n {
-        dir_entry(
-            &mut data,
-            icon_dir + 16 + 8 * i,
-            i as u32 + 1,
-            leaf_base + 16 * i,
-            false,
-        );
+    dir_header(&mut data, 0, types.len());
+    for (i, (kind, _, _)) in types.iter().enumerate() {
+        dir_entry(&mut data, 16 + 8 * i, *kind, type_dirs[i], true);
     }
-    dir_header(&mut data, group_dir, 1);
-    dir_entry(&mut data, group_dir + 16, 1, leaf_base + 16 * n, false);
+    for (i, (_, start, count)) in types.iter().enumerate() {
+        let at = type_dirs[i];
+        dir_header(&mut data, at, *count);
+        for j in 0..*count {
+            dir_entry(
+                &mut data,
+                at + 16 + 8 * j,
+                entries[start + j].1,
+                leaf_base + 16 * (start + j),
+                false,
+            );
+        }
+    }
 
-    let mut leaves = Vec::with_capacity(n + 1);
-    for i in 0..n {
+    let mut leaves = Vec::with_capacity(entries.len());
+    for (i, (_, _, payload)) in entries.iter().enumerate() {
         let leaf = leaf_base + 16 * i;
         leaves.push(leaf);
-        data[leaf..leaf + 4].copy_from_slice(&le32(icon_blobs[i] as u32));
-        data[leaf + 4..leaf + 8].copy_from_slice(&le32(icons[i].png.len() as u32));
+        data[leaf..leaf + 4].copy_from_slice(&le32(blobs[i] as u32));
+        data[leaf + 4..leaf + 8].copy_from_slice(&le32(payload.len() as u32));
+        let at = blobs[i];
+        data[at..at + payload.len()].copy_from_slice(payload);
     }
-    let group_leaf = leaf_base + 16 * n;
-    leaves.push(group_leaf);
-    data[group_leaf..group_leaf + 4].copy_from_slice(&le32(group_blob as u32));
-    data[group_leaf + 4..group_leaf + 8].copy_from_slice(&le32(group.len() as u32));
-
-    for (i, icon) in icons.iter().enumerate() {
-        let at = icon_blobs[i];
-        data[at..at + icon.png.len()].copy_from_slice(icon.png);
-    }
-    data[group_blob..group_blob + group.len()].copy_from_slice(&group);
 
     coffer_section(".rsrc", &data, &leaves)
 }

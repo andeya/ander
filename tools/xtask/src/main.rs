@@ -660,6 +660,16 @@ fn windows(root: &Path, args: &[String]) -> Result<(), String> {
                 bin.display()
             ));
         }
+        // 缺 comctl32 v6 清单时 TaskDialogIndirect 的导入会让进程加载失败（0xC0000139）：
+        // 安装向导和已安装的应用都会起不来，打包前必须拦住。
+        let bytes = fs::read(bin).map_err(|err| format!("{}: {err}", bin.display()))?;
+        if !has_manifest(&bytes) {
+            return Err(format!(
+                "{} 缺少应用程序清单（comctl32 v6，TaskDialog 会加载失败）：重新 \
+                 cargo xwin build --release --target x86_64-pc-windows-msvc",
+                bin.display()
+            ));
+        }
     }
     if explicit_bin.is_none() {
         if exe.is_file() {
@@ -719,6 +729,13 @@ fn has_rsrc_section(bytes: &[u8]) -> bool {
             .get(table + 40 * i..table + 40 * i + 8)
             .is_some_and(|name| name.starts_with(b".rsrc"))
     })
+}
+
+/// exe 里是否嵌入了 `packaging/windows/ander.manifest`：清单以原始 XML 存进资源段，
+/// 按公共控件依赖那条固定字符串认。
+fn has_manifest(bytes: &[u8]) -> bool {
+    const NEEDLE: &[u8] = b"Microsoft.Windows.Common-Controls";
+    bytes.windows(NEEDLE.len()).any(|window| window == NEEDLE)
 }
 
 fn run(program: &str, args: &[&str], cwd: &Path) -> Result<(), String> {
@@ -1156,6 +1173,16 @@ mod tests {
         assert!(has_rsrc_section(&pe(&[text, rsrc])));
         // 缺资源段的 exe 正是图标不生效的产物：不是 PE 也不能放行。
         assert!(!has_rsrc_section(b"MZ"));
+    }
+
+    #[test]
+    fn windows_packaging_requires_the_app_manifest() {
+        let manifest = br#"<assembly><dependency><dependentAssembly>
+            <assemblyIdentity name="Microsoft.Windows.Common-Controls" version="6.0.0.0"/>
+        </dependentAssembly></dependency></assembly>"#;
+        assert!(has_manifest(manifest));
+        // 只有图标资源的旧产物不能被放行。
+        assert!(!has_manifest(b"MZ\x90\0.rsrc"));
     }
 
     #[test]

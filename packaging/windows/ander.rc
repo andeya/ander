@@ -1,3 +1,6 @@
 // Ander 的 Windows 资源脚本：由 build.rs 在 windows 目标上用 rc.exe / windres 编译。
-// 图标路径相对于本文件所在目录（embed-resource 以 .rc 所在目录为工作目录）。
+// 路径相对于本文件所在目录（embed-resource 以 .rc 所在目录为工作目录）。
 1 ICON "ander.ico"
+
+// 应用程序清单：TaskDialog 需要 comctl32 v6，缺清单时进程加载阶段就失败。
+1 24 "ander.manifest"
