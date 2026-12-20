@@ -123,15 +123,12 @@ fn pe_layout_reads_each_section_entry() {
 }
 
 #[test]
-fn rva_mapping_rejects_overflowing_sections() {
+fn rva_mapping_checks_overflow_and_section_bounds() {
     // `va + size` overflows u32; a malformed PE must not panic in debug builds.
-    let sections = [(0xffff_fff0, 0x20, 0, 0x20)];
-    assert_eq!(rva_to_offset(&sections, 0xffff_fff8), Some(8));
-    assert_eq!(rva_to_offset(&sections, 0xffff_ffef), None);
-}
+    let overflow = [(0xffff_fff0, 0x20, 0, 0x20)];
+    assert_eq!(rva_to_offset(&overflow, 0xffff_fff8), Some(8));
+    assert_eq!(rva_to_offset(&overflow, 0xffff_ffef), None);
 
-#[test]
-fn rva_mapping_stops_at_the_section_end() {
     let sections = [(0x1000, 0x10, 0, 0)];
     assert_eq!(rva_to_offset(&sections, 0x1000), Some(0));
     assert_eq!(rva_to_offset(&sections, 0x100f), Some(0xf));
@@ -322,14 +319,16 @@ fn windows_plan_matches_host_and_profile() {
 
 #[test]
 fn version_bump_skips_version_outside_package() {
+    let bump =
+        |text: &str| set_cargo_version(text, "2.0.0").expect("the package section has a version");
     let text = "[workspace.package]\nversion = \"9.9.9\"\n\n[package]\nname = \"ander\"\nversion = \"0.1.0\"\n";
-    let next = set_cargo_version(text, "2.0.0").expect("the package section has a version");
+    let next = bump(text);
     assert!(next.contains("version = \"9.9.9\""));
     assert!(next.contains("version = \"2.0.0\""));
 
     // A version may also appear before any table header; it does not belong to [package].
     let text = "version = \"9.9.9\"\n[package]\nname = \"ander\"\nversion = \"0.1.0\"\n";
-    let next = set_cargo_version(text, "2.0.0").expect("the package section has a version");
+    let next = bump(text);
     assert!(next.starts_with("version = \"9.9.9\"\n"));
     assert!(next.contains("[package]\nname = \"ander\"\nversion = \"2.0.0\""));
 }
@@ -567,16 +566,13 @@ fn load_config_defaults_to_cargo_and_reads_rune_toml() {
 }
 
 #[test]
-fn table_key_ignores_other_tables_and_unquoted_values() {
+fn table_key_handles_tables_and_escaped_values() {
     let text = "name = \"top\"\n[bundle]\nname = \"App\"\nbin = demo\n[android]\nbin = \"x\"\n";
     assert_eq!(table_key(text, "bundle", "name").as_deref(), Some("App"));
     assert_eq!(table_key(text, "bundle", "bin"), None);
     assert_eq!(table_key(text, "android", "bin").as_deref(), Some("x"));
     assert_eq!(table_key(text, "bundle", "missing"), None);
-}
 
-#[test]
-fn table_key_recovers_from_malformed_and_escaped_values() {
     let text = "[bundle]\nname = \"unterminated\nbin = \"a\\\"b\"\n";
     // The malformed `name` must not hide the later valid `bin`, and an escaped quote
     // belongs to the value instead of ending it.
@@ -1247,39 +1243,29 @@ offline = true
 }
 
 #[test]
-fn init_adds_rustflags_to_an_existing_target_table() {
-    let root = rune_project("init-cargo-config-no-flags");
-    fs::create_dir_all(root.join(".cargo")).unwrap();
-    let path = root.join(".cargo/config.toml");
-    fs::write(
-        &path,
-        "[build]\njobs = 1\n\n[target.x86_64-pc-windows-msvc]\n# keep\n\n[net]\noffline = true\n",
-    )
-    .unwrap();
-    init(&root, &[]).unwrap();
-    let merged = fs::read_to_string(&path).unwrap();
-    let target = merged.find("[target.x86_64-pc-windows-msvc]").unwrap();
-    let flags = merged.find("rustflags = [\"-C\"").unwrap();
-    let net = merged.find("[net]").unwrap();
-    assert!(target < flags && flags < net, "{merged}");
-}
-
-#[test]
-fn init_adds_rustflags_to_an_empty_target_table() {
-    let root = rune_project("init-cargo-config-empty-target");
-    fs::create_dir_all(root.join(".cargo")).unwrap();
-    let path = root.join(".cargo/config.toml");
-    fs::write(
-        &path,
-        "[target.x86_64-pc-windows-msvc]\n\n[net]\noffline = true\n",
-    )
-    .unwrap();
-    init(&root, &[]).unwrap();
-    let merged = fs::read_to_string(&path).unwrap();
-    let target = merged.find("[target.x86_64-pc-windows-msvc]").unwrap();
-    let flags = merged.find("rustflags = [\"-C\"").unwrap();
-    let net = merged.find("[net]").unwrap();
-    assert!(target < flags && flags < net, "{merged}");
+fn init_adds_rustflags_to_existing_and_empty_target_tables() {
+    for (tag, config) in [
+        (
+            "init-cargo-config-no-flags",
+            "[build]\njobs = 1\n\n[target.x86_64-pc-windows-msvc]\n# keep\n\n[net]\noffline = true\n",
+        ),
+        (
+            "init-cargo-config-empty-target",
+            "[target.x86_64-pc-windows-msvc]\n\n[net]\noffline = true\n",
+        ),
+    ] {
+        let root = rune_project(tag);
+        fs::create_dir_all(root.join(".cargo")).unwrap();
+        let path = root.join(".cargo/config.toml");
+        fs::write(&path, config).unwrap();
+        init(&root, &[]).unwrap();
+        let merged = fs::read_to_string(&path).unwrap();
+        let target = merged.find("[target.x86_64-pc-windows-msvc]").unwrap();
+        let flags = merged.find("rustflags = [\"-C\"").unwrap();
+        let net = merged.find("[net]").unwrap();
+        assert!(target < flags && flags < net, "{merged}");
+        let _ = fs::remove_dir_all(&root);
+    }
 }
 
 #[test]
