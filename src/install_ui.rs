@@ -12,8 +12,8 @@
 //! `TaskDialogIndirect` 的导入在进程加载阶段就会失败（0xC0000139），所以清单和资源段
 //! 一起由 `build.rs` 编进 exe。
 //!
-//! 本模块是唯一的 `unsafe` 例外：TaskDialog 消息常量与窗口消息投递必须直接调用
-//! Win32；每处都限定在同一次回调内，并保留安全注释。
+//! 不安全代码只出现在本模块与 `lib.rs` 的 iOS C 入口：TaskDialog 消息常量与窗口消息
+//! 投递必须直接调用 Win32；每处都限定在同一次回调内，并保留安全注释。
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};

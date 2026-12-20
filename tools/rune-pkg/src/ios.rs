@@ -137,7 +137,7 @@ pub(crate) fn ios(root: &Path, args: &[String]) -> Result<(), String> {
     }
 
     let stage = out;
-    let _ = fs::remove_dir_all(stage);
+    layout.prepare()?;
     copy_tree(&template, &stage.join("Template"))?;
     fs::write(
         stage.join("VERSION.txt"),

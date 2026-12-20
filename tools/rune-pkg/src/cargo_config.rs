@@ -250,7 +250,7 @@ fn section_headers(lines: &[String]) -> Vec<(String, usize)> {
             continue;
         }
         if trimmed.starts_with('[') && !trimmed.starts_with("[[") {
-            headers.push((section_of(trimmed).to_string(), line));
+            headers.push((section_of(trimmed), line));
             continue;
         }
         if let Some((_, value)) = trimmed.split_once('=')
@@ -509,4 +509,22 @@ pub(crate) fn bare_key(key: &str) -> &str {
         }
     }
     key
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn quoted_target_table_is_updated_not_duplicated() {
+        let text =
+            "[target.'x86_64-pc-windows-msvc']\nrustflags = [\"-C\", \"target-feature=+sse2\"]\n";
+        let merged = merge(text, "rune-pkg").expect("quoted table is valid TOML");
+        assert_eq!(
+            merged.matches("[target").count(),
+            1,
+            "a quoted key names the same table; appending it again would break cargo: {merged}"
+        );
+        assert!(merged.contains("target-feature=+crt-static"), "{merged}");
+    }
 }

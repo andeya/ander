@@ -139,13 +139,14 @@ pub(crate) fn pinned_rev(root: &Path) -> Result<String, String> {
         .find("anomalyco/rune")
         .ok_or_else(|| "Cargo.toml has no anomalyco/rune dependency".to_string())?;
     let rest = &text[anchor..];
-    let key = "rev = \"";
-    let start = rest
-        .find(key)
-        .ok_or_else(|| "Rune dependency has no `rev = \"...\"`".to_string())?
-        + key.len();
+    // Cargo accepts both quote styles; keep the search textual rather than pulling in a
+    // TOML parser, but accept either spelling of the value.
+    let (start, quote) = [("rev = \"", '"'), ("rev = '", '\'')]
+        .into_iter()
+        .find_map(|(key, quote)| rest.find(key).map(|at| (at + key.len(), quote)))
+        .ok_or_else(|| "Rune dependency has no `rev = \"...\"`".to_string())?;
     let len = rest[start..]
-        .find('"')
+        .find(quote)
         .ok_or_else(|| "rev value has no closing quote".to_string())?;
     Ok(rest[start..start + len].to_string())
 }

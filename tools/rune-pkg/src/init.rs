@@ -40,7 +40,7 @@ pub(crate) fn init_report(root: &Path, args: &[String]) -> Result<String, String
     let package = package_key(&cargo, "name")
         .ok_or_else(|| "no name field in the [package] section of Cargo.toml".to_string())?;
     let version = cargo_version(root)?;
-    let lib = table_key(&cargo, "lib", "name").unwrap_or_else(|| package.clone());
+    let lib = table_key(&cargo, "lib", "name").unwrap_or_else(|| package.replace('-', "_"));
     let bin = first_bin_name(&cargo).unwrap_or_else(|| package.clone());
     let config_path = root.join("rune.toml");
     let has_config = config_path.is_file();
@@ -300,11 +300,18 @@ const ICON_SVG: &str = include_str!("../templates/icon.svg");
 // ---------------------------------------------------------------- Project detection
 
 pub(crate) fn is_rune_app(cargo: &str) -> bool {
-    let mut section = "";
+    let mut section = String::new();
     for line in cargo.lines() {
         let trimmed = line.trim();
         if trimmed.starts_with('[') {
             section = section_of(trimmed);
+            // `[dependencies.rune]` is Cargo's table form of `rune = { ... }`.
+            if let Some((table, dep)) = section.rsplit_once('.')
+                && table.ends_with("dependencies")
+                && matches!(dep, "rune" | "rune-kit")
+            {
+                return true;
+            }
             continue;
         }
         if section != "dependencies" && !section.ends_with(".dependencies") {

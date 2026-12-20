@@ -5,8 +5,14 @@ use std::path::Path;
 
 use crate::prelude::*;
 
-pub(crate) fn size(root: &Path) -> Result<(), String> {
+pub(crate) fn size(root: &Path, args: &[String]) -> Result<(), String> {
     let cfg = load_config(root)?;
+    let (rest, out) = take_out(args)?;
+    if let Some(arg) = rest.first() {
+        return Err(format!(
+            "size only accepts -o/--out-dir, got `{arg}` (run `cargo rune-pkg --help` for usage)"
+        ));
+    }
     let keys = release_profile_keys(&read_text(root, "Cargo.toml")?);
     if keys.is_empty() {
         println!(
@@ -18,7 +24,7 @@ pub(crate) fn size(root: &Path) -> Result<(), String> {
     if !keys.iter().any(|k| k.starts_with("strip")) {
         println!("! no strip: release keeps the symbol table (stripping commonly saves 30%+)");
     }
-    let out = root.join(&cfg.out_dir);
+    let out = root.join(out.as_deref().unwrap_or(&cfg.out_dir));
     if !out.is_dir() {
         println!("no artifacts under {} yet", out.display());
         return Ok(());

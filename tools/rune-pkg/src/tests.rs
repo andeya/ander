@@ -342,6 +342,20 @@ fn version_bump_accepts_a_comment_after_the_table_header() {
 }
 
 #[test]
+fn version_bump_preserves_comments_crlf_and_rejects_non_literals() {
+    let text = "[package]\nname = \"ander\"\nversion = \"0.1.0\" # keep in sync\r\n";
+    let next = set_cargo_version(text, "2.0.0").expect("string version");
+    assert!(
+        next.contains("version = \"2.0.0\" # keep in sync\r\n"),
+        "{next:?}"
+    );
+    assert!(next.ends_with("\r\n"), "CRLF must survive");
+
+    let workspace = "[package]\nname = \"ander\"\nversion = { workspace = true }\n";
+    assert!(set_cargo_version(workspace, "2.0.0").is_err());
+}
+
+#[test]
 fn version_bump_is_idempotent() {
     let once = set_cargo_version(MANIFEST, "0.1.0").expect("the package section has a version");
     assert_eq!(once, MANIFEST);
@@ -419,6 +433,9 @@ fn flag_values_never_dangle() {
     );
     let dangling = required_value(&["--bin-path".into()], "--bin-path").expect_err("missing value");
     assert!(dangling.contains("--bin-path"), "{dangling}");
+    let swallowed = required_value(&["--target".into(), "--release".into()], "--target")
+        .expect_err("next flag must not be a value");
+    assert!(swallowed.contains("--target"), "{swallowed}");
 }
 
 #[test]
@@ -495,6 +512,14 @@ fn version_codes_match_the_store_formula() {
 fn version_code_rejects_overflow_instead_of_panicking() {
     assert!(version_code("429497.0.0").is_err());
     assert_eq!(version_code("0.0.0"), Ok(0), "zero is a valid version code");
+    assert!(
+        version_code("1.100.0").is_err(),
+        "minor must stay below 100"
+    );
+    assert!(
+        version_code("1.2.100").is_err(),
+        "patch must stay below 100"
+    );
 }
 
 #[test]
@@ -591,6 +616,16 @@ fn table_key_handles_tables_and_escaped_values() {
 }
 
 #[test]
+fn section_names_ignore_key_quoting() {
+    assert_eq!(
+        section_of("[target.'x86_64-pc-windows-msvc']"),
+        "target.x86_64-pc-windows-msvc"
+    );
+    assert_eq!(section_of("[\"alias\"]"), "alias");
+    assert_eq!(section_of("[[bin]]"), "bin");
+}
+
+#[test]
 fn table_array_ignores_keys_inside_another_multiline_array() {
     let text = "[rune-pkg.verify]\nother = [\nscenes = [\"wrong\"]\n]\nscenes = [\"right\"]\n";
     assert_eq!(
@@ -611,6 +646,17 @@ fn table_array_keeps_commas_and_hashes_inside_strings() {
     assert_eq!(
         table_array(text, "rune-pkg.verify", "scenes"),
         Some(vec!["a=b".into()])
+    );
+    assert!(validate_rune_pkg(text).is_ok());
+}
+
+#[test]
+fn table_array_treats_backslash_as_data_in_literal_strings() {
+    // TOML literal strings have no escapes: a trailing backslash is data, not an escaped quote.
+    let text = "[rune-pkg.verify]\nscenes = ['C:\\']\n";
+    assert_eq!(
+        table_array(text, "rune-pkg.verify", "scenes"),
+        Some(vec!["C:\\".to_string()])
     );
     assert!(validate_rune_pkg(text).is_ok());
 }
@@ -657,6 +703,29 @@ fn project_paths_come_from_rune_pkg_table_with_sane_defaults() {
     assert_eq!(cfg.all, ["mac", "linux"]);
 
     let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn config_defaults_follow_cargo_target_names() {
+    let root = std::env::temp_dir().join(format!("ander-rune-pkg-names-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    fs::create_dir_all(&root).unwrap();
+    fs::write(
+        root.join("Cargo.toml"),
+        "[package]\nname = \"demo-app\"\nversion = \"1.0.0\"\n\n[[bin]]\nname = \"demo\"\npath = \"src/main.rs\"\n",
+    )
+    .unwrap();
+
+    let cfg = load_config(&root).expect("package metadata is enough");
+    assert_eq!(
+        cfg.lib, "demo_app",
+        "Cargo replaces hyphens in library targets"
+    );
+    assert_eq!(cfg.bin, "demo", "the binary defaults to the [[bin]] target");
+
+    fs::write(root.join("rune.toml"), "[bundle]\nbin = \"custom\"\n").unwrap();
+    assert_eq!(load_config(&root).expect("override").bin, "custom");
+    let _ = fs::remove_dir_all(root);
 }
 
 #[test]
@@ -728,6 +797,31 @@ fn global_args_are_stripped_before_the_subcommand() {
     assert_eq!(manifest.as_deref(), Some(Path::new("/repo/app/Cargo.toml")));
 
     assert!(extract_global_args(&["mac".into(), "--manifest-path".into()], cwd).is_err());
+    assert!(
+        extract_global_args(&["--manifest-path".into(), "--debug".into()], cwd).is_err(),
+        "another flag must not become the manifest path"
+    );
+    assert!(extract_global_args(&["--manifest-path=".into()], cwd).is_err());
+}
+
+#[test]
+fn pinned_rev_accepts_both_quote_styles() {
+    let root = std::env::temp_dir().join(format!("ander-rune-pkg-rev-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    fs::create_dir_all(&root).unwrap();
+    fs::write(
+        root.join("Cargo.toml"),
+        "[dependencies]\nrune = { git = 'https://github.com/anomalyco/rune', rev = 'abc123' }\n",
+    )
+    .unwrap();
+    assert_eq!(pinned_rev(&root).unwrap(), "abc123");
+    fs::write(
+        root.join("Cargo.toml"),
+        "[dependencies]\nrune = { git = 'https://github.com/anomalyco/rune' }\n",
+    )
+    .unwrap();
+    assert!(pinned_rev(&root).is_err());
+    let _ = fs::remove_dir_all(root);
 }
 
 #[test]
@@ -954,6 +1048,7 @@ fn doctor_platform_selection_defaults_to_config_and_rejects_typos() {
     assert!(doctor_args(&["--platform=nope".into()], &cfg).is_err());
     assert!(doctor_args(&["--platform=".into()], &cfg).is_err());
     assert!(doctor_args(&["--platform".into()], &cfg).is_err());
+    assert!(doctor_args(&["--platform".into(), "--strict".into()], &cfg).is_err());
     assert!(doctor_args(&["--bogus".into()], &cfg).is_err());
     let mut names = Vec::new();
     push_platform_names("mac, web", &mut names).unwrap();
@@ -978,6 +1073,58 @@ fn take_out_normalizes_all_spellings() {
     assert_eq!(out.as_deref(), Some("artifacts"));
     assert!(take_out(&["--out-dir".into()]).is_err());
     assert!(take_out(&["-o".into(), "a".into(), "--out".into(), "b".into()]).is_err());
+    assert!(take_out(&["-o".into(), "--debug".into()]).is_err());
+    assert!(take_out(&["--out-dir=".into()]).is_err());
+}
+
+#[test]
+fn rune_app_detection_accepts_cargo_table_dependencies() {
+    assert!(is_rune_app(
+        "[dependencies.rune]\ngit = \"https://example.invalid/rune\"\n"
+    ));
+    assert!(is_rune_app(
+        "[target.'cfg(unix)'.dependencies.rune-kit]\npath = \"../rune-kit\"\n"
+    ));
+    assert!(!is_rune_app("[dependencies]\nserde = \"1\"\n"));
+}
+
+#[test]
+fn commands_without_arguments_reject_them() {
+    assert!(crate::no_args("icons", &[]).is_ok());
+    assert!(crate::no_args("icons", &["--dry-run".into()]).is_err());
+    assert!(crate::no_args("verify", &["--debug".into()]).is_err());
+}
+
+#[test]
+fn layout_refuses_to_clobber_a_foreign_directory() {
+    let root = std::env::temp_dir().join(format!(
+        "ander-rune-pkg-layout-guard-{}",
+        std::process::id()
+    ));
+    let _ = fs::remove_dir_all(&root);
+    fs::create_dir_all(&root).unwrap();
+    fs::write(
+        root.join("Cargo.toml"),
+        "[package]\nname = \"demo\"\nversion = \"1.0.0\"\n",
+    )
+    .unwrap();
+    let cfg = load_config(&root).unwrap();
+    let layout = Layout::new(&root, &cfg, Platform::Ios, Some("out"), "debug");
+    fs::create_dir_all(layout.dir()).unwrap();
+    fs::write(layout.dir().join("keep.txt"), "user data").unwrap();
+    assert!(
+        layout.prepare().is_err(),
+        "no manifest means the directory is not ours"
+    );
+    assert!(layout.dir().join("keep.txt").is_file());
+
+    fs::write(layout.dir().join("manifest.json"), "{}").unwrap();
+    layout
+        .prepare()
+        .expect("a previous rune-pkg manifest is safe to replace");
+    assert!(!layout.dir().join("keep.txt").exists());
+    assert!(layout.dir().is_dir());
+    let _ = fs::remove_dir_all(root);
 }
 
 #[test]

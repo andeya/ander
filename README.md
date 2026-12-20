@@ -15,7 +15,7 @@
   <img alt="platforms" src="https://img.shields.io/badge/macOS%20%7C%20Windows%20%7C%20Linux%20%7C%20iOS%20%7C%20Android-6D5DFC">
   <img alt="rust" src="https://img.shields.io/badge/Rust-1.99.1-DEA584?logo=rust&logoColor=black">
   <img alt="rune rev" src="https://img.shields.io/badge/Rune-rev%2012d3a1c-4B5563">
-  <img alt="tests" src="https://img.shields.io/badge/tests-57%20passed-2EA043">
+  <img alt="tests" src="https://img.shields.io/badge/tests-60%20passed-2EA043">
   <img alt="license" src="https://img.shields.io/badge/license-MIT-2EA043">
 </p>
 
@@ -93,7 +93,7 @@ cargo run
 ```sh
 # 日常
 cargo run                                  # 桌面运行
-cargo test                                 # 单元测试 + 无窗口 UI 测试（57 个）
+cargo test                                 # 单元测试 + 无窗口 UI 测试（60 个）
 cargo run --release                        # 日常使用建议这个，渲染更顺
 
 # 无头工具（无窗口 / 无显卡）

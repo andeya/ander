@@ -39,6 +39,27 @@ impl Layout {
         &self.dir
     }
 
+    /// Recreate this platform's directory for a fresh run. A directory without a
+    /// previous rune-pkg manifest is not ours to delete: `-o .` would otherwise wipe
+    /// a user's own `ios/` or `web/` directory.
+    pub(crate) fn prepare(&self) -> Result<(), String> {
+        if self.dir.is_dir() {
+            let ours = self.dir.join("manifest.json").is_file();
+            let non_empty = fs::read_dir(&self.dir)
+                .map_err(|e| format!("{}: {e}", self.dir.display()))?
+                .next()
+                .is_some();
+            if non_empty && !ours {
+                return Err(format!(
+                    "refusing to delete {}: it has no rune-pkg manifest (choose a fresh --out-dir)",
+                    self.dir.display()
+                ));
+            }
+            fs::remove_dir_all(&self.dir).map_err(|e| format!("{}: {e}", self.dir.display()))?;
+        }
+        fs::create_dir_all(&self.dir).map_err(|e| format!("{}: {e}", self.dir.display()))
+    }
+
     /// Called after real artifacts are written: writes this platform's manifest.
     /// The root manifest belongs to `all`; a single-platform run must not replace the
     /// aggregate with a one-entry summary. `--dry-run` must not call this; when the
@@ -219,6 +240,9 @@ pub(crate) fn take_out(args: &[String]) -> Result<(Vec<String>, Option<String>),
             .iter()
             .find_map(|prefix| arg.strip_prefix(prefix));
         if let Some(value) = inline {
+            if value.is_empty() {
+                return Err(format!("{arg} needs a directory"));
+            }
             if out.replace(value.to_string()).is_some() {
                 return Err("--out-dir can only be given once".into());
             }
@@ -229,6 +253,11 @@ pub(crate) fn take_out(args: &[String]) -> Result<(Vec<String>, Option<String>),
             let value = args
                 .get(i + 1)
                 .ok_or_else(|| format!("{arg} needs a directory"))?;
+            if value.starts_with("--") {
+                return Err(format!(
+                    "{arg} needs a directory, found another flag `{value}`"
+                ));
+            }
             if out.replace(value.clone()).is_some() {
                 return Err("--out-dir can only be given once".into());
             }

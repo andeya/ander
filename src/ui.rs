@@ -3,7 +3,8 @@
 use rune::{El, Icon, ScrollSpec, TextStyle, col, el, icon as icon_el, row, text};
 use rune_kit::Kit;
 
-// 页面节奏：外边距与段间距都落在 4 pt 的倍数上，避免 18/26/14 这类互相不成比例的间距。
+// 页面节奏：主要外边距与段间距落在 4 pt 的倍数上，卡片内边距保留 18 pt 的呼吸感，
+// 避免 26/14 这类与栅格不成比例的随机间距。
 /// 页面内容距窗口边缘的内边距。
 pub const PAGE_PAD: f32 = 24.0;
 /// 页面内大块内容（标题区、卡片区）之间的间距。
@@ -27,6 +28,7 @@ pub fn numeric(style: TextStyle) -> TextStyle {
 }
 
 /// `1234.5` → `1,234.50`。始终两位小数，负数带 `-`。
+/// 按 1e9 以内的金额精确到分；更大的值按 `u64` 上限饱和。
 #[must_use]
 pub fn decimal(v: f64) -> String {
     if !v.is_finite() {

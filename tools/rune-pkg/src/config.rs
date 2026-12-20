@@ -13,6 +13,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use crate::init::first_bin_name;
 use crate::platform::Platform;
 
 pub(crate) fn read_text(root: &Path, file: &str) -> Result<String, String> {
@@ -89,11 +90,11 @@ pub(crate) struct VerifyConfig {
 }
 
 impl Config {
-    fn load(rune: &str, package: String, version: String, lib: String) -> Self {
+    fn load(rune: &str, package: String, version: String, lib: String, bin: String) -> Self {
         let windows = WindowsConfig::default();
         Self {
             name: table_key(rune, "bundle", "name").unwrap_or_else(|| package.clone()),
-            bin: table_key(rune, "bundle", "bin").unwrap_or_else(|| package.clone()),
+            bin,
             out_dir: table_key(rune, "bundle", "out_dir").unwrap_or_else(|| "dist".to_string()),
             package,
             lib,
@@ -160,8 +161,10 @@ pub(crate) fn load_config(root: &Path) -> Result<Config, String> {
         Err(err) => return Err(format!("rune.toml: {err}")),
     };
     validate_rune_pkg(&rune)?;
-    let lib = table_key(&cargo, "lib", "name").unwrap_or(package.clone());
-    Ok(Config::load(&rune, package, version, lib))
+    let lib = table_key(&cargo, "lib", "name").unwrap_or_else(|| package.replace('-', "_"));
+    let bin = table_key(&rune, "bundle", "bin")
+        .unwrap_or_else(|| first_bin_name(&cargo).unwrap_or_else(|| package.clone()));
+    Ok(Config::load(&rune, package, version, lib, bin))
 }
 
 /// The allowed `[rune-pkg*]` tables and keys; out-of-table and unknown keys both
@@ -180,7 +183,7 @@ const SCHEMA: &[(&str, &[&str])] = &[
 ];
 
 pub(crate) fn validate_rune_pkg(text: &str) -> Result<(), String> {
-    let mut section = "";
+    let mut section = String::new();
     let mut in_array = false;
     for (line_no, line) in text.lines().enumerate() {
         let trimmed = line.trim();
@@ -217,7 +220,7 @@ pub(crate) fn validate_rune_pkg(text: &str) -> Result<(), String> {
             .find(|(name, _)| *name == section)
             .map_or(&[][..], |(_, keys)| *keys);
         if !allowed.contains(&key) {
-            let hint = match (section, key) {
+            let hint = match (section.as_str(), key) {
                 ("rune-pkg", "ios_template" | "ios_min" | "web_template" | "web_fonts") => {
                     " (moved to [rune-pkg.ios] / [rune-pkg.web])"
                 }
@@ -261,14 +264,35 @@ pub(crate) fn validate_rune_pkg(text: &str) -> Result<(), String> {
 }
 
 /// `[table]` / `[[array-of-tables]]`, with an optional trailing comment, -> `table`.
-/// Take only the first `]`, leaving the rest to TOML comments.
-pub(crate) fn section_of(line: &str) -> &str {
+/// A quoted key is normalized to its bare spelling, and `]` inside quotes is data.
+pub(crate) fn section_of(line: &str) -> String {
     let rest = line.trim();
     let rest = rest
         .strip_prefix("[[")
         .or_else(|| rest.strip_prefix('['))
         .unwrap_or(rest);
-    rest.split(']').next().unwrap_or(rest)
+    // A quoted table key is the same table as its bare spelling. Find the
+    // closing bracket outside a quoted key, then normalize the spelling.
+    let mut quote = None;
+    let mut escaped = false;
+    for (at, ch) in rest.char_indices() {
+        if let Some(active) = quote {
+            if escaped {
+                escaped = false;
+            } else if ch == '\\' && active == '"' {
+                escaped = true;
+            } else if ch == active {
+                quote = None;
+            }
+            continue;
+        }
+        match ch {
+            '"' | '\'' => quote = Some(ch),
+            ']' => return rest[..at].replace(['"', '\''], ""),
+            _ => {}
+        }
+    }
+    rest.replace(['"', '\''], "")
 }
 
 fn text_or(rune: &str, table: &str, key: &str, default: &str) -> String {
@@ -282,7 +306,7 @@ fn text_or(rune: &str, table: &str, key: &str, default: &str) -> String {
 /// a later valid duplicate still resolves, and the caller keeps its default when
 /// no valid value exists.
 pub(crate) fn table_key(text: &str, table: &str, key: &str) -> Option<String> {
-    let mut section = "";
+    let mut section = String::new();
     for line in text.lines() {
         let trimmed = line.trim();
         if trimmed.starts_with('[') {
@@ -308,7 +332,7 @@ pub(crate) fn table_key(text: &str, table: &str, key: &str) -> Option<String> {
 /// The string array in a `[table]`, single-line or multi-line. TOML allows a
 /// trailing comma; it is accepted here.
 pub(crate) fn table_array(text: &str, table: &str, key: &str) -> Option<Vec<String>> {
-    let mut section = "";
+    let mut section = String::new();
     let mut lines = text.lines();
     while let Some(line) = lines.next() {
         let trimmed = line.trim();
@@ -365,7 +389,7 @@ fn array_end(text: &str) -> Option<usize> {
         if let Some(end) = quote {
             if escaped {
                 escaped = false;
-            } else if ch == '\\' {
+            } else if ch == '\\' && end == '"' {
                 escaped = true;
             } else if ch == end {
                 quote = None;

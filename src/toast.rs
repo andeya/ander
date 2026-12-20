@@ -21,14 +21,19 @@ pub const MAX_VISIBLE: usize = 3;
 /// 提示停留时间。默认 3 秒；需要细读时调到 10/30 秒，或手动关闭。
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum ToastTimeout {
+    /// 3 秒（默认）。
     #[default]
     Secs3,
+    /// 10 秒。
     Secs10,
+    /// 30 秒。
     Secs30,
+    /// 不自动消失，必须手动关闭。
     Manual,
 }
 
 impl ToastTimeout {
+    /// 设置页的显示顺序。
     pub const ALL: [ToastTimeout; 4] = [
         ToastTimeout::Secs3,
         ToastTimeout::Secs10,
@@ -47,6 +52,7 @@ impl ToastTimeout {
         }
     }
 
+    /// 持久化键。
     #[must_use]
     pub const fn key(self) -> &'static str {
         match self {
@@ -57,6 +63,7 @@ impl ToastTimeout {
         }
     }
 
+    /// 从持久化键恢复；未知值回到默认 3 秒。
     #[must_use]
     pub fn from_key(key: Option<&str>) -> Self {
         match key {
@@ -67,6 +74,7 @@ impl ToastTimeout {
         }
     }
 
+    /// 在 [`ALL`](Self::ALL) 中的位置。
     #[must_use]
     pub const fn index(self) -> usize {
         match self {
@@ -77,11 +85,13 @@ impl ToastTimeout {
         }
     }
 
+    /// 从 [`ALL`](Self::ALL) 的位置恢复；越界回到默认值。
     #[must_use]
     pub fn from_index(index: usize) -> Self {
         Self::ALL.get(index).copied().unwrap_or_default()
     }
 
+    /// 设置页标签。
     #[must_use]
     pub const fn label(self) -> &'static str {
         match self {
@@ -250,6 +260,7 @@ pub struct Toasts {
 }
 
 impl Toasts {
+    /// 用指定停留时间创建空队列。
     #[must_use]
     pub fn with_timeout(timeout: ToastTimeout) -> Self {
         Toasts {
@@ -258,6 +269,7 @@ impl Toasts {
         }
     }
 
+    /// 当前停留时间。
     #[must_use]
     pub fn timeout(&self) -> ToastTimeout {
         self.timeout
@@ -274,11 +286,17 @@ impl Toasts {
             return;
         }
         for notice in &mut self.notices {
-            notice.paused = 0;
+            let was_paused = notice.paused != 0;
             if let Some(secs) = timeout.secs() {
                 notice.left = secs;
-                notice.due = now + secs;
-                tx.wake_at_key(WakeKey::new(notice.id), notice.due);
+                notice.due = if was_paused {
+                    f64::INFINITY // 离开指针/焦点时由 set_paused 重新排唤醒
+                } else {
+                    now + secs
+                };
+                if !was_paused {
+                    tx.wake_at_key(WakeKey::new(notice.id), notice.due);
+                }
             } else {
                 notice.left = 0.0;
                 notice.due = f64::INFINITY;
@@ -382,11 +400,13 @@ impl Toasts {
         before != self.notices.len()
     }
 
+    /// 当前没有提示。
     #[must_use]
     pub fn is_empty(&self) -> bool {
         self.notices.is_empty()
     }
 
+    /// 当前提示，按出现顺序。
     #[must_use]
     pub fn notices(&self) -> &[Notice] {
         &self.notices
@@ -512,6 +532,32 @@ mod tests {
             rt.frame(1.0 / 60.0);
         }
         assert!(rt.find("toast-1").is_none(), "移开后要继续倒计时");
+    }
+
+    /// 改停留时间不能把悬停中的提示重新计时，否则指针还停着它就会消失。
+    #[test]
+    fn changing_timeout_keeps_a_hovered_toast_paused() {
+        let mut rt = runtime();
+        rt.update(|s, tx| {
+            s.toasts.show(ToastLevel::Info, "准备中", tx);
+        });
+        let [x, y, w, h] = settled_toast(&mut rt);
+        rt.pointer_move(x + w / 2.0, y + h / 2.0);
+        rt.frame(1.0 / 60.0);
+
+        rt.update(|s, tx| s.set_toast_timeout(ToastTimeout::Secs10, tx));
+        rt.schedule_pending_wakes();
+        for _ in 0..11 * 60 {
+            rt.frame(1.0 / 60.0);
+        }
+        assert!(rt.find("toast-1").is_some(), "悬停期间改时长不能恢复倒计时");
+
+        rt.pointer_move(1.0, 1.0);
+        rt.frame(1.0 / 60.0);
+        for _ in 0..11 * 60 {
+            rt.frame(1.0 / 60.0);
+        }
+        assert!(rt.find("toast-1").is_none(), "移开后按新时长继续倒计时");
     }
 
     /// 等入场动画走完，再取出第一条提示的矩形。

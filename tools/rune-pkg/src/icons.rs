@@ -23,6 +23,14 @@ pub(crate) fn icons(root: &Path) -> Result<(), String> {
     if !in_path("sips") || !in_path("iconutil") {
         return Err("regenerating icons needs macOS's built-in sips and iconutil".into());
     }
+    let mac_icon = root.join(&cfg.icons.mac);
+    let runtime_icon = root.join(&cfg.icons.runtime);
+    let win_icon = win_asset(root, &cfg.windows.icon, &cfg.bin, "ico");
+    for path in [&mac_icon, &runtime_icon, &win_icon] {
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
+        }
+    }
     // Include the pid so two terminals running `cargo pkg icons` at once don't delete each
     // other's intermediate files.
     let tmp = std::env::temp_dir().join(format!("{}-iconset-{}", cfg.bin, std::process::id()));
@@ -61,13 +69,13 @@ pub(crate) fn icons(root: &Path) -> Result<(), String> {
             "icns",
             &iconset.to_string_lossy(),
             "-o",
-            &root.join(&cfg.icons.mac).to_string_lossy(),
+            &mac_icon.to_string_lossy(),
         ],
         root,
     )?;
 
     // 256 for the runtime / docs.
-    resize(256, &root.join(&cfg.icons.runtime))?;
+    resize(256, &runtime_icon)?;
 
     // Android mipmap (mdpi..xxxhdpi).
     for (density, size) in [
@@ -98,11 +106,7 @@ pub(crate) fn icons(root: &Path) -> Result<(), String> {
         resize(size, &png)?;
         images.push((size, fs::read(&png).map_err(|e| e.to_string())?));
     }
-    fs::write(
-        win_asset(root, &cfg.windows.icon, &cfg.bin, "ico"),
-        ico(&images),
-    )
-    .map_err(|e| e.to_string())?;
+    fs::write(win_icon, ico(&images)).map_err(|e| e.to_string())?;
 
     let _ = fs::remove_dir_all(&tmp);
     println!("icons regenerated: icns / 256 png / android mipmap / ios appiconset / windows ico");

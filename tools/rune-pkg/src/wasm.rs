@@ -82,8 +82,7 @@ pub(crate) fn wasm(root: &Path, args: &[String]) -> Result<(), String> {
     if !wasm.is_file() {
         return Err(format!("{} was not generated", wasm.display()));
     }
-    let _ = fs::remove_dir_all(&out);
-    fs::create_dir_all(&out).map_err(|e| e.to_string())?;
+    layout.prepare()?;
     let out_arg = out.to_string_lossy().into_owned();
     let wasm_arg = wasm.to_string_lossy().into_owned();
     run(

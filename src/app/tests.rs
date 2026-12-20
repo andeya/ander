@@ -412,14 +412,25 @@ fn accessibility_bounds_nest() {
 fn unwritable_prefs_are_reported_in_settings() {
     use rune::{Env, Runtime};
 
-    let mut state = init_with(Prefs::at("/dev/null/ander/prefs.json"));
+    let dir = std::env::temp_dir().join(format!("ander-unwritable-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir(&dir).unwrap();
+    let blocker = dir.join("prefs.json");
+    std::fs::write(&blocker, b"not a dir").unwrap();
+    // 父路径是普通文件：`create_dir_all` 必然失败，不依赖平台路径语义。
+    let mut state = init_with(Prefs::at(blocker.join("prefs.json")));
     state.screen = Screen::Settings;
     state.flush();
     assert!(!state.prefs_ok(), "写入必然失败");
+    assert!(
+        !state.page_snapshot().prefs_ok(),
+        "离屏截图也必须保留写入失败的提示"
+    );
 
     let mut rt = Runtime::new(state, view, (1120.0, 736.0), Env::new(false, 1.0));
     rt.frame(0.0);
     assert!(a11y_says(&rt, "偏好没有写入"), "设置页应提示偏好没有写入");
+    let _ = std::fs::remove_dir_all(&dir);
 
     // 内存偏好正常时不应出现这条提示。
     let mut ok_state = init_with(Prefs::memory());
@@ -472,6 +483,22 @@ fn rent_invalid_total_shows_placeholder_instead_of_zero() {
         !a11y.contains("¥0.00"),
         "no zero amount is shown as a result"
     );
+}
+
+/// 三位小数先四舍五入到分：结果算得出来时，不能同时把总费用标红。
+#[test]
+fn rounded_amounts_do_not_contradict_the_result() {
+    use rune::{Env, Runtime};
+
+    let mut state = init_with(Prefs::memory());
+    state.screen = Screen::Tool("rent");
+    state.tools.rent.base = TextEdit::new("3000.004");
+    state.tools.rent.total = TextEdit::new("3000.001");
+    let mut rt = Runtime::new(state, view, (1120.0, 736.0), Env::new(false, 1.0));
+    rt.frame(0.0);
+    let a11y = rt.accessibility_json().to_string();
+    assert!(!a11y.contains("不能低于基础房租"), "{a11y}");
+    assert!(!a11y.contains("还不能计算"), "{a11y}");
 }
 
 /// 输入框的 × 必须真的清空内容；清空后按钮自身消失（空框旁边不该留死按钮）。
@@ -537,7 +564,7 @@ fn the_page_body_is_keyed_for_capture() {
 /// 分享的内容只能是截图本身：带文字会让微信从分享面板消失，并让 QQ 只发文字。
 #[test]
 fn a_shared_screenshot_carries_no_text() {
-    let png = std::path::PathBuf::from("/tmp/Ander-工作台-1.png");
+    let png = std::env::temp_dir().join("Ander-工作台-1.png");
     let share = share_payload(png.clone());
     assert!(share.title.is_none(), "标题也会变成文字条目");
     assert!(share.text.is_none(), "摘要是 QQ 抢走截图的原因");
@@ -556,6 +583,7 @@ fn share_failure_shows_a_toast() {
             height: 0.0,
             env: Env::new(true, 1.0),
             safe: [0.0; 4],
+            increased_contrast: false,
         });
     });
     let mut rt = Runtime::new(

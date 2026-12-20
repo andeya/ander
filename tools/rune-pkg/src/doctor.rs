@@ -157,6 +157,11 @@ pub(crate) fn doctor_args(args: &[String], cfg: &Config) -> Result<(Vec<Platform
             let value = args
                 .get(i)
                 .ok_or_else(|| "--platform needs a value".to_string())?;
+            if value.starts_with("--") {
+                return Err(format!(
+                    "--platform needs a value, found another flag `{value}`"
+                ));
+            }
             push_platform_names(value, &mut names)?;
         } else {
             return Err(format!(
@@ -373,7 +378,7 @@ fn linux_checks(checks: &mut Vec<Check>) {
         "cargo-zigbuild",
         false,
     ));
-    checks.push(target_check("Linux", "x86_64-unknown-linux-gnu"));
+    checks.push(target_check("Linux", linux_triple_for(env::consts::ARCH)));
 }
 
 fn android_checks(checks: &mut Vec<Check>) {

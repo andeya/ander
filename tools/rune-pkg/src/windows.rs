@@ -94,6 +94,8 @@ pub(crate) fn windows(root: &Path, args: &[String]) -> Result<(), String> {
         if icon.is_file() {
             argv.push("--icon".to_string());
             argv.push(icon.to_string_lossy().into_owned());
+        } else if !cfg.windows.icon.is_empty() {
+            return Err(format!("missing Windows icon {}", icon.display()));
         }
     }
     rune(root, &argv, &[])?;

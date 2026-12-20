@@ -31,3 +31,4 @@ rustc-ice-*.txt
 /tools/rune-pkg/.metrics
 Cargo.lock
 .DS_Store
+.metrics/

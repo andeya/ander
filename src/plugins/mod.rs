@@ -17,8 +17,11 @@ use crate::state::AppState;
 /// 侧边栏分组。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Group {
+    /// 生活。
     Life,
+    /// 财务。
     Money,
+    /// 开发。
     Dev,
 }
 
@@ -39,12 +42,19 @@ impl Group {
 ///
 /// `render` 接收只读状态，工具自身的数据放在 [`Tools`] 里（每个工具一个字段）。
 pub struct Tool {
+    /// 稳定 id，用于路由与偏好键。
     pub id: &'static str,
+    /// 界面标题。
     pub title: &'static str,
+    /// 一句话说明。
     pub blurb: &'static str,
+    /// 侧边栏分组。
     pub group: Group,
+    /// 卡片与侧边栏图标。
     pub icon: &'static Icon,
+    /// 搜索关键词（中文与拼音）。
     pub keywords: &'static [&'static str],
+    /// 纯渲染函数；`bool` 表示宽屏。
     pub render: fn(&AppState, &Kit, bool) -> El,
 }
 
@@ -53,8 +63,7 @@ impl Tool {
     /// 中文无需分词，子串匹配即可；比较按 ASCII 忽略大小写，不分配临时字符串。
     #[must_use]
     pub fn matches(&self, query: &str) -> bool {
-        query.is_empty()
-            || contains_ci(self.title, query)
+        contains_ci(self.title, query)
             || contains_ci(self.blurb, query)
             || self.keywords.iter().any(|k| contains_ci(k, query))
     }

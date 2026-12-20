@@ -3,6 +3,7 @@
 use std::fs;
 use std::path::Path;
 
+use crate::cargo_config::bare_key;
 use crate::prelude::*;
 
 // ---------------------------------------------------------------- Version
@@ -112,7 +113,7 @@ pub(crate) fn write_if_changed(
 /// Only replace the `version` line in the `[package]` section; version numbers in dependency tables are left alone, and all other bytes are preserved.
 pub(crate) fn set_cargo_version(text: &str, next: &str) -> Result<String, String> {
     let mut out = String::with_capacity(text.len());
-    let mut section = "";
+    let mut section = String::new();
     let mut replaced = false;
     for line in text.split_inclusive('\n') {
         let trimmed = line.trim_start();
@@ -121,17 +122,23 @@ pub(crate) fn set_cargo_version(text: &str, next: &str) -> Result<String, String
         }
         if section == "package"
             && !replaced
-            && let Some((name, _)) = line.split_once('=')
-            && name.trim() == "version"
+            && let Some((name, value)) = line.split_once('=')
+            && bare_key(name.trim()) == "version"
         {
-            let indent = &line[..line.len() - trimmed.len()];
-            out.push_str(indent);
-            out.push_str("version = \"");
+            let raw = value;
+            let value = raw.trim_start();
+            let Some(value) = value.strip_prefix('"') else {
+                return Err(
+                    "Cargo.toml: [package] version must be a string literal to sync".into(),
+                );
+            };
+            let Some(close) = value.find('"') else {
+                return Err("Cargo.toml: version value has no closing quote".into());
+            };
+            let quote = line.len() - raw.len() + (raw.len() - raw.trim_start().len());
+            out.push_str(&line[..quote + 1]);
             out.push_str(next);
-            out.push('"');
-            if line.ends_with('\n') {
-                out.push('\n');
-            }
+            out.push_str(&value[close..]);
             replaced = true;
             continue;
         }
@@ -144,7 +151,7 @@ pub(crate) fn set_cargo_version(text: &str, next: &str) -> Result<String, String
     }
 }
 
-/// 0.1.0 → 100, matching `ander_version_code` in scripts/lib.sh.
+/// 0.1.0 → 100. Minor and patch must stay below 100 so the Android code is injective.
 pub(crate) fn version_code(v: &str) -> Result<u32, String> {
     let mut parts = v.split('.');
     let mut num = || -> Result<u32, String> {
@@ -158,6 +165,11 @@ pub(crate) fn version_code(v: &str) -> Result<u32, String> {
     let patch = num()?;
     if parts.next().is_some() {
         return Err(format!("version must be in the form X.Y.Z: {v}"));
+    }
+    if minor >= 100 || patch >= 100 {
+        return Err(format!(
+            "minor and patch must be below 100 for the Android versionCode mapping: {v}"
+        ));
     }
     major
         .checked_mul(10_000)

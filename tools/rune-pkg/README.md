@@ -242,8 +242,8 @@ the recursive sum.
 
 ### Artifact sizes
 
-`cargo rune-pkg size` prints `[profile.release]` and the per-platform sizes
-under `<out>/`; it warns when `strip` is missing. Release optimization still
+`cargo rune-pkg size [-o DIR]` prints `[profile.release]` and the per-platform
+sizes under `<out>/` (or `DIR`); it warns when `strip` is missing. Release optimization still
 belongs to the app's `Cargo.toml` (recommended: `strip = "symbols"`,
 `lto = "thin"`, `codegen-units = 1`, `panic = "abort"`); this tool injects
 nothing and never quietly changes the profile.
@@ -274,14 +274,15 @@ Android's upstream dry-run also validates `kotlinc`.
 | `wasm` | wasm-bindgen package |
 | `all` | runs `[rune-pkg] all` in order; a single failure does not block the rest |
 | `init [--force] [--dry-run]` | generates `rune.toml`, `packaging/`, and default icons in the app crate root; existing files are skipped by default |
-| `icons` | generates per-platform icons from `[rune-pkg.icons] source` (needs macOS tools) |
+| `icons` | generates per-platform icons from `[rune-pkg.icons] source` (needs macOS tools; takes no arguments) |
 | `version [X.Y.Z]` | query the version / sync Cargo.toml, iOS, and Android manifests |
-| `verify` | `cargo test` plus configured headless scenes |
-| `size` | release profile and artifact sizes |
+| `verify` | `cargo test` plus configured headless scenes (takes no arguments) |
+| `size [-o DIR]` | release profile and artifact sizes |
 | `doctor [--platform LIST] [--strict]` | read-only preflight for external tools; `--strict` exits non-zero when a required tool is missing |
 
-Common flags: `[-o DIR] [--debug] [--dry-run]`. Exit code `0` on success, `1` on
-any failure; errors are written to stderr.
+Platform commands accept `[-o DIR] [--debug] [--dry-run]`; `size` accepts only
+`-o/--out-dir`, and `icons` / `verify` reject arguments. Exit code `0` on
+success, `1` on any failure; errors are written to stderr.
 
 ## Platform requirements
 

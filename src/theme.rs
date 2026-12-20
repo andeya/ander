@@ -3,16 +3,30 @@
 use rune::{Color, oklch};
 use rune_kit::{Kit, PaletteSeed};
 
+/// 外观偏好：跟随系统，或固定浅色 / 深色。
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum ThemeMode {
+    /// 跟随操作系统。
     #[default]
     System,
+    /// 始终浅色。
     Light,
+    /// 始终深色。
     Dark,
 }
 
 impl ThemeMode {
     pub const ALL: [ThemeMode; 3] = [ThemeMode::System, ThemeMode::Light, ThemeMode::Dark];
+
+    /// 界面标签；顺序与 [`index`](Self::index) 一致，避免设置页另写一份。
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            ThemeMode::System => "跟随系统",
+            ThemeMode::Light => "浅色",
+            ThemeMode::Dark => "深色",
+        }
+    }
 
     #[must_use]
     pub const fn index(self) -> usize {

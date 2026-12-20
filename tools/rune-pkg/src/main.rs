@@ -1,14 +1,17 @@
 //! The `cargo pkg` implementation: one entry point for packaging, icons, and
 //! versioning across every platform.
 //!
-//! The packaging itself is delegated to the official Rune CLI (`rune bundle` /
-//! `rune android build`), which is maintained upstream by Rune. Its artifacts
-//! ship with sha256/blake3 receipts and cover dmg, Windows installers, and Linux
-//! packages. This crate only does three things: locate (and install, if needed)
-//! a `rune` at the same rev as the dependency, set up the local toolchain
-//! environment, and maintain a single source of truth for the version.
-//! iOS has no upstream command, so this file cross-compiles both targets
-//! directly and assembles the xcframework.
+//! Packaging is delegated to the official Rune CLI (`rune bundle` /
+//! `rune android build`) wherever it has a command; the local code supplies the
+//! gaps and the project glue:
+//! - locate (and install, if needed) a `rune` at the same rev as the dependency,
+//!   and set up the local toolchain environment;
+//! - iOS/Web adapters, cross-target builds, icon/version sync, `init`, `doctor`,
+//!   `verify`, and `size`;
+//! - one uniform `<out>/<platform>/manifest.json` layout around upstream output.
+//!
+//! iOS has no upstream command, so `ios` cross-compiles both targets directly and
+//! assembles the xcframework.
 
 mod all;
 mod android;
@@ -102,10 +105,10 @@ fn run() -> Result<(), String> {
         "wasm" => wasm(root, rest),
         "init" => init(root, rest),
         "doctor" => doctor(root, rest),
-        "icons" => icons(root),
+        "icons" => no_args("icons", rest).and_then(|()| icons(root)),
         "version" => version(root, rest),
-        "verify" => verify(root),
-        "size" => size(root),
+        "verify" => no_args("verify", rest).and_then(|()| verify(root)),
+        "size" => size(root, rest),
         "-h" | "--help" | "help" => {
             usage();
             Ok(())
@@ -113,6 +116,16 @@ fn run() -> Result<(), String> {
         other => Err(format!(
             "unknown subcommand `{other}` (run `cargo rune-pkg --help` for usage)"
         )),
+    }
+}
+
+/// Reject arguments for commands whose interface takes none.
+fn no_args(command: &str, args: &[String]) -> Result<(), String> {
+    match args.first() {
+        Some(arg) => Err(format!(
+            "`{command}` takes no arguments, got `{arg}` (run `cargo rune-pkg --help` for usage)"
+        )),
+        None => Ok(()),
     }
 }
 

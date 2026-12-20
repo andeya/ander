@@ -20,6 +20,7 @@ use crate::theme::{ThemeMode, kit};
 use crate::toast::ToastLevel;
 use crate::ui;
 
+/// 渲染一帧；只读状态，派生数据在渲染时现算。
 pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
     let dark = s.theme.resolve(cx.system_dark());
     let k = kit(dark, cx.system_increased_contrast());
@@ -30,6 +31,7 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
             height: cx.window_height(),
             env: cx.env(),
             safe: cx.safe_area(),
+            increased_contrast: cx.system_increased_contrast(),
         });
     });
     // 搜索只在每帧过滤一次：侧边栏与首页网格共用同一份结果。
@@ -205,11 +207,7 @@ fn theme_icon(mode: ThemeMode) -> &'static rune::Icon {
 }
 
 fn theme_name(mode: ThemeMode) -> &'static str {
-    match mode {
-        ThemeMode::System => "跟随系统",
-        ThemeMode::Light => "浅色",
-        ThemeMode::Dark => "深色",
-    }
+    mode.label()
 }
 
 /// 「截图分享」按钮：截图本身每个平台都能做（Rune 子树捕获），出口按平台选：
@@ -235,10 +233,20 @@ struct FrameMetrics {
     height: f32,
     env: Env,
     safe: [f32; 4],
+    /// 系统「提高对比度」也决定颜色，离屏重画必须带上。
+    increased_contrast: bool,
 }
 
 thread_local! {
-    static FRAME: Cell<FrameMetrics> = const { Cell::new(FrameMetrics { width: 0.0, height: 0.0, env: Env::new(true, 1.0), safe: [0.0; 4] }) };
+    static FRAME: Cell<FrameMetrics> = const {
+        Cell::new(FrameMetrics {
+            width: 0.0,
+            height: 0.0,
+            env: Env::new(true, 1.0),
+            safe: [0.0; 4],
+            increased_contrast: false,
+        })
+    };
     /// 离屏重画时置位：截图里没有顶栏，页面必须自己带标题。
     static CAPTURING: Cell<bool> = const { Cell::new(false) };
 }
@@ -322,6 +330,7 @@ fn capture_page(s: &AppState) -> Result<Vec<u8>, String> {
         frame.env,
     );
     rt.set_safe_area(frame.safe);
+    rt.set_system_increased_contrast(frame.increased_contrast);
     let _capturing = Capturing::enter();
     rt.frame(0.0);
     rt.capture_subtree_pixels(PAGE_BODY)
@@ -751,7 +760,8 @@ pub fn app() -> App<AppState> {
     #[cfg(not(target_arch = "wasm32"))]
     crate::screenshot::sweep_old();
     localize_labels();
-    // 运行时图标：Dock / 任务栏 / 窗口。打包成 .app 后以 Info.plist 的 icns 为准，无头运行不设置。
+    // 运行时图标：Dock / 任务栏 / 窗口。打包成 .app 后以 Info.plist 的 icns 为准；
+    // 无头运行也照设，只是没有窗口可显示；浏览器里不设置。
     if let Err(err) = rune::set_app_icon(include_bytes!("../assets/icon-256.png").to_vec()) {
         eprintln!("rune: 应用图标加载失败: {err}");
     }
@@ -770,6 +780,7 @@ pub fn app() -> App<AppState> {
     app
 }
 
+/// 启动桌面/移动端事件循环。
 pub fn run() {
     app().run();
 }

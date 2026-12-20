@@ -1,6 +1,6 @@
 // Windows 目标的 exe 资源：图标（packaging/windows/ander.ico）与应用程序清单
 // （packaging/windows/ander.manifest：comctl32 v6 + 支持的 Windows 版本）。
-// 其他平台（含 macOS 上交叉编译到 Windows 的宿主编译器）不做任何事。
+// 非 Windows 目标不做任何事；macOS 上交叉编译到 Windows 仍会生成 `.rsrc` 资源。
 //
 // 两步：有资源编译器时交给 embed-resource（Windows 原生 rc.exe、或装了 llvm-rc 的
 // 环境）；没有时（macOS 上 cargo xwin 只提供 clang-cl/lld-link）用本文件的 `.rsrc`

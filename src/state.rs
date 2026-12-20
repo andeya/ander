@@ -15,6 +15,7 @@ use crate::toast::{ToastTimeout, Toasts};
 
 /// 偏好文件命名空间。
 pub const APP_ID: &str = "dev.ander.app";
+/// 展示在设置页的 crate 版本。
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// 低于此宽度切换为移动端单栏布局。
@@ -22,10 +23,14 @@ pub(crate) const MOBILE_WIDTH: f32 = 760.0;
 /// 侧边栏默认/可选宽度。
 const SIDEBAR_WIDTH: f32 = 248.0;
 
+/// 当前页面：工作台、某个工具，或设置。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Screen {
+    /// 工作台。
     Home,
+    /// 某个工具页，参数是 [`crate::plugins::Tool::id`]。
     Tool(&'static str),
+    /// 设置页。
     Settings,
 }
 
@@ -49,15 +54,25 @@ pub(crate) fn screen_from_key(key: Option<&str>) -> Screen {
     }
 }
 
+/// 应用唯一的可变状态；视图只读它，事件只改它并通过 [`AppState::touch`] 安排持久化。
 pub struct AppState {
+    /// 当前页面。
     pub screen: Screen,
+    /// 侧边栏搜索框。
     pub search: TextEdit,
+    /// 外观偏好。
     pub theme: ThemeMode,
+    /// 各工具的输入状态。
     pub tools: Tools,
+    /// 桌面端侧边栏宽度与折叠状态。
     pub sidebar: PaneState,
     /// 右下角的轻提示队列，按设置的停留时间自动消失（默认三秒）。
     pub toasts: Toasts,
     prefs: Prefs,
+    /// 启动时解析出的偏好文件路径；离屏快照也保留它。
+    prefs_path: Option<String>,
+    /// 偏好是否真的能写入；离屏快照复制这个结论，设置页截图才和屏幕一致。
+    prefs_ok: bool,
     dirty: bool,
 }
 
@@ -71,6 +86,7 @@ impl AppState {
         self.touch(tx);
     }
 
+    /// 切换外观；相同值不重复提交。
     pub fn set_theme(&mut self, mode: ThemeMode, tx: &mut Tx) {
         if self.theme == mode {
             return;
@@ -79,6 +95,7 @@ impl AppState {
         self.touch(tx);
     }
 
+    /// 按固定顺序切到下一个外观。
     pub fn cycle_theme(&mut self, tx: &mut Tx) {
         self.theme = self.theme.next();
         self.touch(tx);
@@ -104,6 +121,8 @@ impl AppState {
         copy.theme = self.theme;
         copy.tools = self.tools.clone();
         copy.sidebar = self.sidebar;
+        copy.prefs_path = self.prefs_path.clone();
+        copy.prefs_ok = self.prefs_ok;
         copy
     }
 
@@ -121,26 +140,37 @@ impl AppState {
             .prefs
             .set("toasts.timeout", self.toasts.timeout().key());
         self.tools.save(&mut self.prefs);
+        self.prefs_ok = self.prefs.last_save_ok();
     }
 
     /// 偏好文件位置（内存后端返回 `None`），设置页展示用。
+    #[must_use]
     pub fn prefs_path(&self) -> Option<String> {
-        self.prefs.path().map(|p| p.display().to_string())
+        self.prefs_path.clone()
     }
 
     /// 最近一次写入是否成功；`false` 时设置页提示「改动不会保存」。
+    #[must_use]
     pub fn prefs_ok(&self) -> bool {
-        self.prefs.last_save_ok()
+        self.prefs_ok
     }
 }
 
 pub(crate) fn init() -> AppState {
     // 快照 / 元素树等工具化运行不读用户偏好，否则上一次的界面会污染快照。
-    if is_tooling_run() {
-        init_with(Prefs::memory())
+    let tooling = is_tooling_run();
+    let prefs = if tooling {
+        Prefs::memory()
     } else {
-        init_with(Prefs::open(APP_ID))
+        Prefs::open(APP_ID)
+    };
+    let persistent = prefs.is_persistent();
+    let mut state = init_with(prefs);
+    // 真实启动却落到内存后端（找不到配置目录 / 存储被禁用）：改动退出即丢，必须提示。
+    if !tooling && !persistent {
+        state.prefs_ok = false;
     }
+    state
 }
 
 /// 命令行里出现无头工具参数时，本次运行必须可复现。
@@ -172,6 +202,8 @@ fn is_tooling_run() -> bool {
 }
 
 pub(crate) fn init_with(prefs: Prefs) -> AppState {
+    let prefs_path = prefs.path().map(|p| p.display().to_string());
+    let prefs_ok = prefs.last_save_ok();
     let theme = ThemeMode::from_key(prefs.get::<String>("theme").as_deref());
     let screen = screen_from_key(prefs.get::<String>("screen").as_deref());
     let tools = Tools::load(&prefs);
@@ -186,6 +218,8 @@ pub(crate) fn init_with(prefs: Prefs) -> AppState {
         sidebar: PaneState::new(SIDEBAR_WIDTH).range(208.0, 320.0),
         toasts,
         prefs,
+        prefs_path,
+        prefs_ok,
         dirty: false,
     }
 }

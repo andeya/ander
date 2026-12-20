@@ -57,6 +57,9 @@ pub(crate) fn required_value<'a>(
     }
     match args.iter().position(|a| a == flag) {
         Some(i) => match args.get(i + 1) {
+            Some(value) if value.starts_with("--") => Err(format!(
+                "{flag} requires a value, found another flag `{value}`"
+            )),
             Some(value) => Ok(Some(value.as_str())),
             None => Err(format!("{flag} requires a value")),
         },
@@ -90,12 +93,20 @@ pub(crate) fn extract_global_args(
     while i < args.len() {
         let arg = &args[i];
         let value = if let Some(value) = arg.strip_prefix("--manifest-path=") {
+            if value.is_empty() {
+                return Err("--manifest-path requires a value".into());
+            }
             Some(value.to_string())
         } else if arg == "--manifest-path" {
             i += 1;
             let Some(value) = args.get(i) else {
                 return Err("--manifest-path requires a value".into());
             };
+            if value.starts_with("--") {
+                return Err(format!(
+                    "--manifest-path requires a value, found another flag `{value}`"
+                ));
+            }
             Some(value.clone())
         } else {
             None

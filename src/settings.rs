@@ -10,6 +10,7 @@ use crate::theme::ThemeMode;
 use crate::toast::ToastTimeout;
 use crate::ui;
 
+/// 设置页：外观、提示停留时间与关于信息。
 pub fn page(s: &AppState, k: &Kit, compact: bool) -> El {
     col()
         .w_full()
@@ -26,7 +27,8 @@ pub fn page(s: &AppState, k: &Kit, compact: bool) -> El {
 }
 
 fn appearance(s: &AppState, k: &Kit) -> El {
-    let control = SegmentedControl::new(&["跟随系统", "浅色", "深色"][..], Some(s.theme.index()))
+    let labels = ThemeMode::ALL.map(ThemeMode::label);
+    let control = SegmentedControl::new(&labels, Some(s.theme.index()))
         .width(None)
         .on_pick(|s: &mut AppState, i, tx: &mut Tx| s.set_theme(ThemeMode::from_index(i), tx))
         .build(k)
@@ -85,7 +87,7 @@ fn about(s: &AppState, k: &Kit) -> El {
             Callout::danger()
                 .title("偏好没有写入")
                 .description(
-                    "界面改动可以正常使用，但退出后不会保留。请检查偏好文件所在目录的权限。",
+                    "界面改动可以正常使用，但退出后不会保留。请检查偏好文件所在目录的权限，或系统是否提供了可写的配置目录。",
                 )
                 .build(k),
         );

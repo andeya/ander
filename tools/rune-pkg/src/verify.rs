@@ -43,7 +43,7 @@ pub(crate) fn verify(root: &Path) -> Result<(), String> {
             )
             .current_dir(root)
             .status()
-            .map_err(|e| e.to_string())?;
+            .map_err(|e| format!("{}: {e}", bin.display()))?;
         if !status.success() {
             return Err(format!("scene {scene} snapshot failed"));
         }

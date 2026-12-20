@@ -5,10 +5,13 @@
 //!
 //! - 有系统分享面板（macOS 的 `NSSharingServicePicker`、iOS 的 `UIActivityViewController`）：
 //!   落盘成文件交给面板；
-//! - 其余平台（Windows、Linux、Android、Web）：Rune 没有分享面板，改把位图放进剪贴板，
-//!   到需要的地方粘贴即可发出。
+//! - 其余平台（Windows、Linux、Android、Web）：本应用不走分享面板，统一把位图放进剪贴板，
+//!   到需要的地方粘贴即可发出（Rune 在 Android/Web 上也有面板，这里不用）。
 
-use std::path::{Path, PathBuf};
+#[cfg(not(target_arch = "wasm32"))]
+use std::path::Path;
+use std::path::PathBuf;
+#[cfg(not(target_arch = "wasm32"))]
 use std::time::{Duration, SystemTime};
 
 /// 这个平台有 Rune 能调起的系统分享面板（且接得住文件）。
@@ -59,6 +62,7 @@ pub fn save(label: &str, png: &[u8]) -> Result<PathBuf, String> {
 }
 
 /// 成功分享后 PNG 要留给系统服务读，不能立刻删；启动时清掉一天前的残留，避免越积越多。
+#[cfg(not(target_arch = "wasm32"))]
 pub fn sweep_old() {
     sweep_dir(
         &std::env::temp_dir(),
@@ -67,7 +71,9 @@ pub fn sweep_old() {
     );
 }
 
-/// 只删本应用前缀、足够旧的普通文件：用户自己的 `Ander-*.png` 或正在读的文件都不受影响。
+/// 只删本应用生成的、足够旧的普通文件：名字形如 `Ander-<label>-<数字>.png`。
+/// 其他 `Ander-*.png`（用户的同名文件）与正在读的文件都不受影响。
+#[cfg(not(target_arch = "wasm32"))]
 fn sweep_dir(dir: &Path, now: SystemTime, max_age: Duration) {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return;
@@ -76,7 +82,10 @@ fn sweep_dir(dir: &Path, now: SystemTime, max_age: Duration) {
         let Ok(name) = entry.file_name().into_string() else {
             continue;
         };
-        if !name.starts_with("Ander-") || !name.ends_with(".png") {
+        let png = name
+            .get(name.len().saturating_sub(4)..)
+            .is_some_and(|ext| ext.eq_ignore_ascii_case(".png"));
+        if !name.starts_with("Ander-") || !png || !has_stamp(&name) {
             continue;
         }
         let Ok(meta) = entry.metadata() else {
@@ -96,6 +105,16 @@ fn sweep_dir(dir: &Path, now: SystemTime, max_age: Duration) {
     }
 }
 
+/// 文件名最后一段是否是我们生成的时间戳（`Ander-<label>-<digits>.png`）。
+#[cfg(not(target_arch = "wasm32"))]
+fn has_stamp(name: &str) -> bool {
+    let Some(stem) = name.get(..name.len().saturating_sub(4)) else {
+        return false;
+    };
+    stem.rsplit_once('-')
+        .is_some_and(|(_, stamp)| !stamp.is_empty() && stamp.bytes().all(|b| b.is_ascii_digit()))
+}
+
 /// 截图里有房租和收入：文件只给当前用户读写，同机的其他账号不该看得到。
 #[cfg(not(target_arch = "wasm32"))]
 fn write_private(path: &std::path::Path, png: &[u8]) -> std::io::Result<()> {
@@ -108,8 +127,7 @@ fn write_private(path: &std::path::Path, png: &[u8]) -> std::io::Result<()> {
         use std::os::unix::fs::OpenOptionsExt;
         options.mode(0o600);
     }
-    // `create_new` everywhere, not just Unix: in a shared temp directory an existing
-    // symlink must fail instead of redirecting the write to another file.
+    // 不只是 Unix：共享临时目录里已存在的符号链接必须让写入失败，不能把内容重定向到别的文件。
     let mut file = options.open(path)?;
     if let Err(err) = file.write_all(png) {
         drop(file);
@@ -170,23 +188,29 @@ mod tests {
         std::fs::create_dir(&dir).unwrap();
         let now = SystemTime::now();
         let old = dir.join("Ander-old-1.png");
+        let old_upper = dir.join("Ander-old-2.PNG");
         let recent = dir.join("Ander-recent-2.png");
         let other = dir.join("photo.png");
-        for path in [&old, &recent, &other] {
+        let user = dir.join("Ander-photo.png");
+        for path in [&old, &old_upper, &recent, &other, &user] {
             std::fs::write(path, b"png").unwrap();
         }
-        std::fs::OpenOptions::new()
-            .write(true)
-            .open(&old)
-            .unwrap()
-            .set_times(std::fs::FileTimes::new().set_modified(now - Duration::from_hours(25)))
-            .unwrap();
+        for path in [&old, &old_upper] {
+            std::fs::OpenOptions::new()
+                .write(true)
+                .open(path)
+                .unwrap()
+                .set_times(std::fs::FileTimes::new().set_modified(now - Duration::from_hours(25)))
+                .unwrap();
+        }
 
         sweep_dir(&dir, now, Duration::from_hours(24));
 
         assert!(!old.exists(), "一天前的分享文件要清掉");
+        assert!(!old_upper.exists(), "扩展名大小写不敏感，.PNG 也要清掉");
         assert!(recent.exists(), "刚分享的文件还要留给系统服务");
         assert!(other.exists(), "不是本应用生成的文件不能动");
+        assert!(user.exists(), "同前缀但没有时间戳的用户文件不能动");
         let _ = std::fs::remove_dir_all(dir);
     }
 

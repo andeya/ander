@@ -11,6 +11,7 @@ use crate::ui;
 
 use super::{Group, Tool};
 
+/// 房租分摊工具的注册元数据。
 pub static TOOL: Tool = Tool {
     id: "rent",
     title: "房租分摊",
@@ -24,7 +25,9 @@ pub static TOOL: Tool = Tool {
 /// 工具自身的状态：只有两个输入框，结果由文本即时算出，不存在不同步的派生字段。
 #[derive(Clone)]
 pub struct State {
+    /// 基础房租输入。
     pub base: TextEdit,
+    /// 月总费用输入。
     pub total: TextEdit,
 }
 
@@ -38,6 +41,7 @@ impl Default for State {
 }
 
 impl State {
+    /// 从偏好恢复两个输入框；缺失时用默认值。
     #[must_use]
     pub fn load(prefs: &Prefs) -> Self {
         let mut st = State::default();
@@ -50,11 +54,13 @@ impl State {
         st
     }
 
+    /// 把两个输入框写进偏好。
     pub fn save(&self, prefs: &mut Prefs) {
         let _ = prefs.set("rent.base", self.base.text.as_str());
         let _ = prefs.set("rent.total", self.total.text.as_str());
     }
 
+    /// 恢复默认输入。
     pub fn reset(&mut self) {
         *self = State::default();
     }
@@ -70,7 +76,9 @@ fn render(s: &AppState, k: &Kit, wide: bool) -> El {
     };
     let base_bad = base_in.is_none();
     let total_bad = total_in.is_none();
-    let below = matches!((base_in, total_in), (Some(b), Some(t)) if t < b);
+    // `compute` 先四舍五入到分再比较；这里复用它的结论，否则 3 位小数输入会出现
+    // “结果算得出来、总费用却标红”的矛盾。
+    let below = !split.valid && !base_bad && !total_bad;
 
     // ---- 输入 ----
     let reset = Button::new("重置")
