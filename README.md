@@ -45,7 +45,7 @@
 - **同一套代码，五个平台**：桌面走 Rune 的平台后端（macOS Metal、Windows DX12、Linux Vulkan/X11/Wayland），移动端走各自的原生宿主；已实机验证的是 macOS / Android / iOS。
 - **工具即插件**：`src/plugins/` 里每个工具一个自包含模块，导出 `Tool` 静态、状态与 `render`，注册表加一行即可上线。
 - **唯一状态源**：界面是保留模式，`AppState` 是唯一可变状态；派生数据每次现算，不会出现两份真相。
-- **可无头验证**：`--snap` / `--tree` 走真实布局与渲染管线但不出窗口，`cargo pkg verify` 把三个场景的画面对比当成回归测试。
+- **可无头验证**：`--snap` / `--tree` 走真实布局与渲染管线但不出窗口，`cargo pkg verify` 对三个场景的出图做空白体检（像素基线比对见 `AGENTS.md` 的升级流程）。
 - **打包只补缺口**：`.app`/Windows 包/Android APK 交给 Rune 官方 CLI；dmg 的拖拽安装盘与 iOS 的 zip 由 `cargo pkg` 补齐。
 - **一键整页截图分享**：工具栏的分享按钮把当前页面**整页**渲染成 PNG（页面再长也完整，与滚动位置、
   窗口大小无关）。出口按平台走：macOS/iOS 交给系统分享面板（微信、隔空投送、QQ）；Windows/Linux/Android/Web
@@ -94,7 +94,7 @@ cargo run --release                        # 日常使用建议这个，渲染�
 
 # 无头工具（无窗口 / 无显卡）
 cargo snap out.png --size 1120x736 --theme dark   # = cargo run -- --snap ...
-cargo tree out.json --scene rent                  # = cargo run -- --tree ...
+cargo layout out.json --scene rent                # = cargo run -- --tree ...
 cargo scenes                                      # = cargo run -- --list-scenes
 
 # 打包与维护：cargo pkg <子命令>，转发给 Rune 官方 CLI

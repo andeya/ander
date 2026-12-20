@@ -2,7 +2,7 @@
 # `cargo pkg <mac|android|ios|windows|icons|version|verify> [args]`
 # 等同于 package.json 的 scripts：入口是 tools/xtask（无第三方依赖）。
 pkg = "run --quiet --manifest-path tools/xtask/Cargo.toml --"
-# 无头渲染的三个常用入口。
+# 无头渲染的三个常用入口。`tree` 会撞 cargo 内置命令，别名用 `layout`。
 snap = "run -- --snap"
-tree = "run -- --tree"
+layout = "run -- --tree"
 scenes = "run -- --list-scenes"
