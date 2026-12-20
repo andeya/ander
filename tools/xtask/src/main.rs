@@ -766,12 +766,30 @@ fn linux(root: &Path, args: &[String]) -> Result<(), String> {
     argv.extend(args.iter().filter(|a| *a != "--release").cloned());
     if args.iter().any(|a| a == "--dry-run") {
         println!("需要 Linux 主机：rune {}", argv.join(" "));
+        if linux_wants_deb(args) {
+            let out_dir = linux_out_dir(args).unwrap_or_else(|| "dist".to_string());
+            println!(
+                "预计产物：{out_dir}/{}（目录取 rune.toml 的 [bundle] out_dir，-o 可覆盖）",
+                deb_artifact_name(root)?
+            );
+        }
         return Ok(());
     }
     if !cfg!(target_os = "linux") {
         return Err("Linux 打包要在 Linux 主机上运行：Rune 没有 Linux 交叉目标".into());
     }
-    rune(root, &argv, &[])
+    rune(root, &argv, &[])?;
+    let out_dir = linux_out_dir(args).unwrap_or_else(|| "dist".to_string());
+    let dir = root.join(&out_dir);
+    if linux_wants_deb(args) {
+        let deb = dir.join(deb_artifact_name(root)?);
+        if deb.is_file() {
+            println!("==> {}", deb.display());
+        } else {
+            println!("==> 产物在 {}（rune 输出为准）", dir.display());
+        }
+    }
+    Ok(())
 }
 
 /// Web：Rune 这一 rev 没有应用级 web 宿主，这里只产出可加载的 wasm-bindgen 包，
@@ -908,7 +926,83 @@ fn wasm_bindgen_version_in(lock: &str) -> Option<String> {
     None
 }
 
-/// 默认只出 deb（不依赖 appimagetool）；`--format` 由调用者接管。
+/// 默认只出 deb（不依赖 appimagetool）；`--format appimage` 时不要报一个不存在的 deb 路径。
+fn linux_wants_deb(args: &[String]) -> bool {
+    if !linux_formats(args).is_empty() {
+        return true;
+    }
+    let mut deb = false;
+    let mut i = 0;
+    while i < args.len() {
+        let value = if let Some(value) = args[i].strip_prefix("--format=") {
+            Some(value)
+        } else if args[i] == "--format" {
+            i += 1;
+            args.get(i).map(String::as_str)
+        } else {
+            None
+        };
+        if let Some(value) = value {
+            deb |= value.split(',').any(|fmt| fmt.trim() == "deb");
+        }
+        i += 1;
+    }
+    deb
+}
+
+/// Linux 的 `-o/--out-dir` 覆盖；没给就用 `rune.toml` 里的 `dist`。
+fn linux_out_dir(args: &[String]) -> Option<String> {
+    required_value(args, "--out-dir")
+        .ok()
+        .flatten()
+        .or_else(|| required_value(args, "-o").ok().flatten())
+        .map(str::to_owned)
+}
+
+/// `rune bundle --format deb` 的产物名：`<包名>_<版本>_<deb 架构>.deb`。
+fn deb_artifact_name(root: &Path) -> Result<String, String> {
+    let text = fs::read_to_string(root.join("Cargo.toml")).map_err(|e| e.to_string())?;
+    let package = package_key(&text, "name").ok_or("Cargo.toml 的 [package] 段里没有 name")?;
+    let version =
+        package_key(&text, "version").ok_or("Cargo.toml 的 [package] 段里没有 version")?;
+    deb_file_name(&package, &version, std::env::consts::ARCH)
+        .ok_or_else(|| format!("Rune 的 deb 不支持 {} 架构", std::env::consts::ARCH))
+}
+
+fn deb_file_name(package: &str, version: &str, arch: &str) -> Option<String> {
+    let arch = deb_arch(arch)?;
+    Some(format!("{}_{version}_{arch}.deb", deb_name(package)))
+}
+
+/// Rune 只给 x86_64 / aarch64 出 deb，架构名按 Debian 的叫法。
+fn deb_arch(arch: &str) -> Option<&'static str> {
+    match arch {
+        "x86_64" => Some("amd64"),
+        "aarch64" => Some("arm64"),
+        _ => None,
+    }
+}
+
+/// 与 `rune bundle` 的 `debian_package_name` 同一规则：小写，只留字母数字与 `+.-`。
+fn deb_name(raw: &str) -> String {
+    let mapped: String = raw
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || matches!(c, '+' | '.' | '-') {
+                c.to_ascii_lowercase()
+            } else {
+                '-'
+            }
+        })
+        .collect();
+    let trimmed = mapped.trim_matches(|c: char| !c.is_ascii_alphanumeric());
+    match trimmed.len() {
+        0 => "rune-app".to_string(),
+        1 => format!("rune-{trimmed}"),
+        _ => trimmed.to_string(),
+    }
+}
+
 fn linux_formats(args: &[String]) -> Vec<String> {
     if args
         .iter()
@@ -981,6 +1075,11 @@ fn check_windows_bin(root: &Path, bin: &Path) -> Result<(), String> {
 }
 
 /// 资源段数据条目里的清单负载：只认标准的 类型→名字→语言→数据 四级树。
+/// 资源目录条目的最高位为 1 表示指向子目录，否则直接指向数据。
+fn entry_is_dir(target: u32) -> bool {
+    target & 0x8000_0000 != 0
+}
+
 fn embedded_manifest(bytes: &[u8]) -> Option<&[u8]> {
     let (sections, rsrc_rva) = pe_layout(bytes)?;
     let rsrc = rva_to_offset(&sections, rsrc_rva)?;
@@ -995,7 +1094,7 @@ fn embedded_manifest(bytes: &[u8]) -> Option<&[u8]> {
                 return None;
             }
             let target = u32::from_le_bytes(bytes.get(rec + 4..rec + 8)?.try_into().ok()?);
-            Some(((target & 0x7fff_ffff) as usize, target & 0x8000_0000 != 0))
+            Some(((target & 0x7fff_ffff) as usize, entry_is_dir(target)))
         })
     };
 
@@ -1559,6 +1658,12 @@ mod tests {
 
     /// 造一个只有 `.rsrc` 段的最小 PE32+。资源树是标准的三张目录表
     /// （类型 → 名字 → 语言 → 数据）；`with_language=false` 模拟旧生成器少写语言表。
+    #[test]
+    fn resource_entry_kind_follows_high_bit() {
+        assert!(entry_is_dir(0x8000_0000));
+        assert!(!entry_is_dir(0x0000_0010));
+    }
+
     fn pe_with_manifest(manifest: &[u8], with_language: bool) -> Vec<u8> {
         fn put(bytes: &mut [u8], at: usize, value: u32) {
             bytes[at..at + 4].copy_from_slice(&value.to_le_bytes());
@@ -1691,6 +1796,29 @@ mod tests {
         let lock = "[[package]]\nname = \"wasm-bindgen-backend\"\nversion = \"9.9.9\"\n\n[[package]]\nname = \"wasm-bindgen\"\nversion = \"0.2.130\"\n";
         assert_eq!(wasm_bindgen_version_in(lock).as_deref(), Some("0.2.130"));
         assert_eq!(wasm_bindgen_version_in("[[package]]\nname = \"x\"\n"), None);
+        // 没有 `[[package]]` 头的 `version` 不属于任何包，不能当 wasm-bindgen。
+        assert_eq!(wasm_bindgen_version_in("version = \"9.9.9\"\n"), None);
+    }
+
+    #[test]
+    fn deb_artifact_name_follows_rune_naming() {
+        assert_eq!(
+            deb_file_name("ander", "0.1.0", "x86_64").as_deref(),
+            Some("ander_0.1.0_amd64.deb")
+        );
+        assert_eq!(
+            deb_file_name("My_App", "1.2.3", "aarch64").as_deref(),
+            Some("my-app_1.2.3_arm64.deb")
+        );
+        assert_eq!(deb_file_name("ander", "0.1.0", "riscv64"), None);
+        assert!(linux_wants_deb(&[String::from("--release")]));
+        assert!(!linux_wants_deb(&[
+            String::from("--format"),
+            String::from("appimage")
+        ]));
+        assert!(linux_wants_deb(&[String::from("--format=deb,appimage")]));
+        assert_eq!(deb_name(" a "), "rune-a");
+        assert_eq!(deb_name("???"), "rune-app");
     }
 
     #[test]
