@@ -8,7 +8,7 @@
 - Rust 2024；GUI 完全由 [Rune](https://github.com/anomalyco/rune) 原生渲染，无 WebView、无前端工具链。
 - 同一套代码跑 macOS / Windows / Linux / iOS / Android / Web(wasm32)；已实机验证 macOS、Android、iOS。
 - 唯一可变状态是 `src/state.rs` 的 `AppState`；工具是 `src/plugins/` 下的自包含模块。
-- 打包入口是 `cargo pkg`（`tools/xtask`，零第三方依赖），本体转发 `rune bundle` / `rune android build`，
+- 打包入口是 `cargo pkg`（`tools/rune-pkg`，零第三方依赖），本体转发 `rune bundle` / `rune android build`，
   只补上游没有的缺口（dmg 拖拽盘、iOS zip/Xcode 模板、Windows 安装向导、图标与版本同步）。
 - 配置：`rune.toml`（bundle/android）、`.cargo/config.toml`（别名）、`Cargo.toml`（profile 与 pin）。
 
@@ -25,14 +25,14 @@ cargo scenes                                      # 列出快照场景
 
 1. **Rune 版本只有一个来源**：`Cargo.toml` 里 `rune` / `rune-kit` / `rune-update` 三处 `rev` 必须完全相同；
    `Cargo.lock`、README 徽章与正文里的 rev、性能/体积/测试数等数字必须随之同步。
-2. **打包配置只有一个来源**：`rune.toml`。命令行只覆盖单次需要的项，不在 xtask 里复制一份默认值。
+2. **打包配置只有一个来源**：`rune.toml`。命令行只覆盖单次需要的项，不在 `rune-pkg` 里复制一份默认值。
 3. **版本号只有一个来源**：`Cargo.toml` 的 `version`。只通过 `cargo pkg version X.Y.Z` 同步各平台清单。
 4. **界面是保留模式**：`view` 只读状态，派生数据（金额、搜索结果）每次现算，不缓存第二份真相；
    空闲帧不重绘。
 5. **无头路径必须可复现**：带 `--snap` / `--tree` / `--script` 等工具参数时用内存偏好，
    不读写用户真实设置；输出只由 `--scene` / `--theme` / `--size` 决定。
 6. `unsafe` 只允许出现在 `src/lib.rs` 的 C 入口，并带 `#[allow(unsafe_code)]` 与安全注释。
-7. 不引入前端工具链（npm/make/Gradle），不给 `tools/xtask` 增加第三方依赖。
+7. 不引入前端工具链（npm/make/Gradle），不给 `tools/rune-pkg` 增加第三方依赖。
 8. 新工具照现有插件模式：`TOOL` 静态 + `State` + `render`，纯计算放 `calc.rs` 并用普通单元测试覆盖；
    注册表与 `load` / `save` 同步更新。
 
@@ -73,7 +73,7 @@ git -C /tmp/rune diff OLD_REV NEW_REV -- crates/rune/src crates/rune-kit crates/
 - **新能力**：能删掉我们本地补丁的新 API；
 - **移除/退役**：我们仍在依赖的旧路径（例如已退役的 wgpu 回退）。
 
-**必查「上游已补齐」清单**：xtask 里的 dmg 组装、iOS xcframework/zip、Windows 安装向导、
+**必查「上游已补齐」清单**：`rune-pkg` 里的 dmg 组装、iOS xcframework/zip、Windows 安装向导、
 `build.rs` 的 `.rsrc` 生成、版本同步，以及 README 记录的平台 workaround。上游若已提供，
 删除本地实现，不要两套并存。
 
@@ -178,7 +178,7 @@ cargo pkg windows                              # Windows（或 cargo xwin 交叉
 
 - 同步三处 rev、`Cargo.lock`、README 徽章与正文（rev、测试数、体积、性能数字、平台支持表、
   上游 workaround 说明、rune.toml 字段）。
-- 若 `rune bundle` / `rune android build` 的契约变化，同步 `rune.toml`、`tools/xtask` 与 README 命令。
+- 若 `rune bundle` / `rune android build` 的契约变化，同步 `rune.toml`、`tools/rune-pkg` 与 README 命令。
 - 更新 `docs/*.png` 截图（若 UI 变了），确认 README 截图仍是实拍而非旧图。
 - 提交信息写清：为什么升级、调研到哪些变更、六维目标达成情况、跑了哪些验证与结果。
 - 遗留未验证项、未达标项、上游缺陷必须显式列出，不得静默降级支持范围。

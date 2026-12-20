@@ -87,8 +87,8 @@ cargo run
 
 ## cargo 命令
 
-`cargo` 支持两类自定义入口，本仓库都用上了：`[alias]`（短命令）与一个 `xtask` 二进制（真正的脚本宿主，
-见 `tools/xtask`，无第三方依赖）。所以下面这些命令在任何平台都成立，不需要 `npm`/`make`。
+`cargo` 支持两类自定义入口，本仓库都用上了：`[alias]`（短命令）与一个 `rune-pkg` 二进制（真正的脚本宿主，
+见 `tools/rune-pkg`，无第三方依赖）。所以下面这些命令在任何平台都成立，不需要 `npm`/`make`。
 
 ```sh
 # 日常
@@ -124,7 +124,7 @@ cargo pkg ios     [-o DIR]
 ```
 
 `cargo pkg` 定义在 `.cargo/config.toml`，等价于
-`cargo run --quiet --manifest-path tools/xtask/Cargo.toml --`；`cargo pkg --help` 列出全部子命令。
+`cargo run --quiet --manifest-path tools/rune-pkg/Cargo.toml --`；`cargo pkg --help` 列出全部子命令。
 
 打包本体不自研：macOS / Windows / Linux 交给 Rune 官方 CLI 的 `rune bundle`，Android 交给 `rune android build`
 （配置在 `rune.toml`）。`cargo pkg` 只负责定位/安装与 `Cargo.toml` 同 rev 的 `rune`（装进 `target/rune-cli`，
@@ -320,7 +320,7 @@ cargo pkg-linux                       # → dist/ander_0.1.0_amd64.deb
 非 Linux 主机默认交叉到与宿主机同架构的 Linux 目标（x86_64 → x86_64-unknown-linux-gnu，
 arm64 → aarch64-unknown-linux-gnu）；要显式指定时用 `--target`。
 
-xtask 先 `cargo zigbuild` 出 Linux ELF，再用 `--bin-path` 让 `rune bundle` 直接打包，
+`rune-pkg` 先 `cargo zigbuild` 出 Linux ELF，再用 `--bin-path` 让 `rune bundle` 直接打包，
 避免在非 Linux 主机上重新跑一次链接不上的 cargo build。
 
 ### Web（wasm32）
@@ -402,7 +402,7 @@ packaging/
   android/        AndroidManifest.xml、res/mipmap-*
   ios/            Info.plist、AnderView.swift、AppIcon.appiconset
   windows/        ander.ico、ander.rc（图标经 build.rs 编进 exe 的 .rsrc 段）
-tools/xtask/      cargo pkg 的实现（含上游没有的 iOS 打包）
+tools/rune-pkg/   cargo pkg 的实现（含上游没有的 iOS 打包）
 rune.toml         rune bundle / rune android build 的配置
 build.rs          仅 windows 目标：把图标编进 exe 的 .rsrc 段（rc 缺失时内置生成器兜底）
 .cargo/config.toml  cargo 别名

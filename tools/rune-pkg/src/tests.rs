@@ -1,0 +1,392 @@
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use crate::prelude::*;
+
+const MANIFEST: &str = "[package]\nname = \"ander\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n[dependencies]\nander = { version = \"9.9.9\" }\n";
+
+#[test]
+#[cfg(unix)]
+fn in_path_finds_programs_without_running_them() {
+    assert!(in_path("sh"));
+    assert!(!in_path("ander-no-such-program-xyz"));
+}
+
+/// 造一个只有 `.rsrc` 段的最小 PE32+。资源树是标准的三张目录表
+/// （类型 → 名字 → 语言 → 数据）；`with_language=false` 模拟旧生成器少写语言表。
+#[test]
+fn resource_entry_kind_follows_high_bit() {
+    assert!(entry_is_dir(0x8000_0000));
+    assert!(!entry_is_dir(0x0000_0010));
+}
+
+fn pe_with_manifest(manifest: &[u8], with_language: bool) -> Vec<u8> {
+    fn put(bytes: &mut [u8], at: usize, value: u32) {
+        bytes[at..at + 4].copy_from_slice(&value.to_le_bytes());
+    }
+    let (leaf, blob) = if with_language { (72, 88) } else { (48, 64) };
+    let mut rsrc = vec![0u8; 0x100];
+    // 根表：类型 24（RT_MANIFEST）→ 名字表。
+    rsrc[14..16].copy_from_slice(&1u16.to_le_bytes());
+    put(&mut rsrc, 16, 24);
+    put(&mut rsrc, 20, 0x8000_0018);
+    // 名字表：名字 1 → 语言表（或直接指向数据条目）。
+    rsrc[38..40].copy_from_slice(&1u16.to_le_bytes());
+    put(&mut rsrc, 40, 1);
+    if with_language {
+        put(&mut rsrc, 44, 0x8000_0030);
+        // 语言表：1033 → 数据条目。
+        rsrc[62..64].copy_from_slice(&1u16.to_le_bytes());
+        put(&mut rsrc, 64, 1033);
+        put(&mut rsrc, 68, leaf as u32);
+    } else {
+        put(&mut rsrc, 44, leaf as u32);
+    }
+    put(&mut rsrc, leaf, 0x1000 + blob as u32);
+    put(&mut rsrc, leaf + 4, manifest.len() as u32);
+    rsrc[blob..blob + manifest.len()].copy_from_slice(manifest);
+
+    let raw = 0x400usize;
+    let mut pe = vec![0u8; raw];
+    pe[0x3c..0x40].copy_from_slice(&0x40u32.to_le_bytes());
+    pe[0x40..0x44].copy_from_slice(b"PE\0\0");
+    pe[0x44..0x46].copy_from_slice(&0x8664u16.to_le_bytes());
+    pe[0x46..0x48].copy_from_slice(&1u16.to_le_bytes());
+    pe[0x54..0x56].copy_from_slice(&0xF0u16.to_le_bytes());
+    let opt = 0x58;
+    pe[opt..opt + 2].copy_from_slice(&0x20bu16.to_le_bytes());
+    pe[opt + 108..opt + 112].copy_from_slice(&16u32.to_le_bytes());
+    let dirs = opt + 112;
+    pe[dirs + 16..dirs + 20].copy_from_slice(&0x1000u32.to_le_bytes());
+    pe[dirs + 20..dirs + 24].copy_from_slice(&(rsrc.len() as u32).to_le_bytes());
+    let table = opt + 0xF0;
+    pe[table..table + 8].copy_from_slice(b".rsrc\0\0\0");
+    pe[table + 8..table + 12].copy_from_slice(&(rsrc.len() as u32).to_le_bytes());
+    pe[table + 12..table + 16].copy_from_slice(&0x1000u32.to_le_bytes());
+    pe[table + 16..table + 20].copy_from_slice(&(rsrc.len() as u32).to_le_bytes());
+    pe[table + 20..table + 24].copy_from_slice(&(raw as u32).to_le_bytes());
+    pe.extend(rsrc);
+    pe
+}
+
+#[test]
+fn windows_manifest_is_read_through_the_language_level() {
+    let manifest = br#"<assembly xmlns="urn:schemas-microsoft-com:asm.v1">
+        <assemblyIdentity name="Microsoft.Windows.Common-Controls"/>
+    </assembly>"#;
+    let good = pe_with_manifest(manifest, true);
+    assert_eq!(embedded_manifest(&good), Some(manifest.as_slice()));
+    // 类型→名字→数据 的两层树 Windows 查不到：必须判失败。
+    assert_eq!(embedded_manifest(&pe_with_manifest(manifest, false)), None);
+    // 非 PE、lfanew 越界、截断的段表都不能读出去。
+    assert_eq!(embedded_manifest(b"MZ"), None);
+    let mut beyond = vec![0u8; 0x40];
+    beyond[0x3c..0x40].copy_from_slice(&0xffffu32.to_le_bytes());
+    assert_eq!(embedded_manifest(&beyond), None);
+    let mut cut = good;
+    cut.truncate(0x150);
+    assert_eq!(embedded_manifest(&cut), None);
+}
+
+#[test]
+fn all_packaging_always_asks_for_the_dmg() {
+    assert_eq!(with_dmg(&["--release".into()]), ["--release", "--dmg"]);
+    // 已经写了 dmg 就不重复：重复参数会让下游命令拿到两遍。
+    assert_eq!(
+        with_dmg(&["--release".into(), "--dmg".into()]),
+        ["--release", "--dmg"]
+    );
+}
+
+#[test]
+fn all_packaging_accepts_only_global_flags() {
+    assert!(all_flags(&[]).unwrap().is_empty());
+    assert_eq!(all_flags(&["--debug".into()]).unwrap(), ["--debug"]);
+    assert_eq!(all_flags(&["--dry-run".into()]).unwrap(), ["--dry-run"]);
+    // 平台专属开关混进 all 会让别的平台收到不认识的参数：`rune bundle --dmg`
+    // 直接报 unknown argument，整步失败。
+    let err = all_flags(&["--dmg".into()]).unwrap_err();
+    assert!(err.contains("--dmg"), "{err}");
+    assert!(all_flags(&["--release".into(), "--debug".into()]).is_err());
+}
+
+#[test]
+fn subcommands_default_to_release_and_take_debug_opt_in() {
+    // 打包命令的产物就是交付物：不写开关按 release，`--debug` 才给调试版。
+    assert_eq!(profile_of(&[]), Ok(Profile::Release));
+    assert_eq!(profile_of(&["--debug".into()]), Ok(Profile::Debug));
+    assert_eq!(profile_of(&["--release".into()]), Ok(Profile::Release));
+    assert!(profile_of(&["--release".into(), "--debug".into()]).is_err());
+}
+
+#[test]
+fn all_packaging_summarizes_only_real_failures() {
+    assert_eq!(failure_summary(&[]), None);
+    let one = [("Windows", "缺少 ander.exe".to_string())];
+    assert_eq!(
+        failure_summary(&one).as_deref(),
+        Some("1 个平台打包失败：Windows（缺少 ander.exe）")
+    );
+    let two = [
+        ("Windows", "缺少 ander.exe".to_string()),
+        ("iOS", "未生成 libander.a".to_string()),
+    ];
+    assert_eq!(
+        failure_summary(&two).as_deref(),
+        Some("2 个平台打包失败：Windows（缺少 ander.exe）、iOS（未生成 libander.a）")
+    );
+}
+
+#[test]
+fn version_bump_touches_only_the_package_line() {
+    let next = set_cargo_version(MANIFEST, "1.2.3").expect("包段里有 version");
+    assert_eq!(
+        next,
+        "[package]\nname = \"ander\"\nversion = \"1.2.3\"\nedition = \"2024\"\n\n[dependencies]\nander = { version = \"9.9.9\" }\n"
+    );
+    assert_eq!(package_key(&next, "version").as_deref(), Some("1.2.3"));
+}
+
+#[test]
+fn wasm_bindgen_version_skips_backend_package() {
+    let lock = "[[package]]\nname = \"wasm-bindgen-backend\"\nversion = \"9.9.9\"\n\n[[package]]\nname = \"wasm-bindgen\"\nversion = \"0.2.130\"\n";
+    assert_eq!(wasm_bindgen_version_in(lock).as_deref(), Some("0.2.130"));
+    assert_eq!(wasm_bindgen_version_in("[[package]]\nname = \"x\"\n"), None);
+    // 没有 `[[package]]` 头的 `version` 不属于任何包，不能当 wasm-bindgen。
+    assert_eq!(wasm_bindgen_version_in("version = \"9.9.9\"\n"), None);
+}
+
+#[test]
+fn linux_default_triple_matches_host_arch() {
+    assert_eq!(linux_triple_for("x86_64"), "x86_64-unknown-linux-gnu");
+    assert_eq!(linux_triple_for("aarch64"), "aarch64-unknown-linux-gnu");
+    assert_eq!(linux_triple_for("i686"), "x86_64-unknown-linux-gnu");
+    assert_eq!(target_arch(linux_triple_for("aarch64")), Some("aarch64"));
+}
+
+#[test]
+fn deb_arch_comes_from_target_triple() {
+    assert_eq!(target_arch("x86_64-unknown-linux-gnu"), Some("x86_64"));
+    assert_eq!(target_arch("aarch64-unknown-linux-gnu"), Some("aarch64"));
+    assert_eq!(target_arch("x86_64-pc-windows-msvc"), Some("x86_64"));
+    assert_eq!(target_arch("riscv64gc-unknown-linux-gnu"), None);
+}
+
+#[test]
+fn deb_artifact_name_follows_rune_naming() {
+    assert_eq!(
+        deb_file_name("ander", "0.1.0", "x86_64").as_deref(),
+        Some("ander_0.1.0_amd64.deb")
+    );
+    assert_eq!(
+        deb_file_name("My_App", "1.2.3", "aarch64").as_deref(),
+        Some("my-app_1.2.3_arm64.deb")
+    );
+    assert_eq!(deb_file_name("ander", "0.1.0", "riscv64"), None);
+    assert!(linux_wants_deb(&[String::from("--release")]));
+    assert!(!linux_wants_deb(&[
+        String::from("--format"),
+        String::from("appimage")
+    ]));
+    assert!(linux_wants_deb(&[String::from("--format=deb,appimage")]));
+    assert_eq!(deb_name(" a "), "rune-a");
+    assert_eq!(deb_name("???"), "rune-app");
+}
+
+#[test]
+fn linux_injects_deb_unless_format_given() {
+    let args = [String::from("--dry-run")];
+    assert_eq!(linux_formats(&args), ["--format", "deb"]);
+    let args = [String::from("--format"), String::from("appimage")];
+    assert!(linux_formats(&args).is_empty());
+    let args = [String::from("--format=appimage")];
+    assert!(linux_formats(&args).is_empty());
+}
+
+#[test]
+fn windows_plan_matches_host_and_profile() {
+    let (program, args) = windows_build_plan("release", "x86_64-pc-windows-msvc");
+    assert_eq!(program, "cargo");
+    assert_eq!(
+        args,
+        [
+            if cfg!(windows) { "build" } else { "xwin" },
+            "build",
+            "--release",
+            "--target",
+            "x86_64-pc-windows-msvc"
+        ]
+        .map(String::from)
+        .to_vec()
+    );
+    let (_, debug) = windows_build_plan("debug", "aarch64-pc-windows-msvc");
+    assert!(!debug.iter().any(|a| a == "--release"));
+}
+
+#[test]
+fn version_bump_skips_version_outside_package() {
+    let text = "[workspace.package]\nversion = \"9.9.9\"\n\n[package]\nname = \"ander\"\nversion = \"0.1.0\"\n";
+    let next = set_cargo_version(text, "2.0.0").expect("包段里有 version");
+    assert!(next.contains("version = \"9.9.9\""));
+    assert!(next.contains("version = \"2.0.0\""));
+}
+
+#[test]
+fn version_bump_is_idempotent() {
+    let once = set_cargo_version(MANIFEST, "0.1.0").expect("包段里有 version");
+    assert_eq!(once, MANIFEST);
+    let twice = set_cargo_version(&once, "0.1.0").expect("包段里有 version");
+    assert_eq!(twice, once);
+}
+
+#[test]
+fn plist_and_manifest_writes_are_idempotent() {
+    let plist = "<key>CFBundleVersion</key>\n    <string>1</string>\n";
+    let plist = set_plist_string(plist, "CFBundleVersion", "100");
+    assert_eq!(
+        plist,
+        "<key>CFBundleVersion</key>\n    <string>100</string>\n"
+    );
+
+    let xml = "<manifest android:versionCode=\"1\" android:versionName=\"0.1.0\">";
+    let xml = set_xml_attr(xml, "android:versionCode", "100").expect("清单里有 versionCode");
+    let xml = set_xml_attr(&xml, "android:versionName", "0.1.0").expect("清单里有 versionName");
+    assert_eq!(
+        xml,
+        "<manifest android:versionCode=\"100\" android:versionName=\"0.1.0\">"
+    );
+}
+
+#[test]
+fn mac_dmg_follows_out_dir() {
+    let root = Path::new("/repo");
+    let parsed =
+        parse_mac(root, &["--dmg".into(), "--out-dir".into(), "out".into()]).expect("参数合法");
+    assert!(parsed.dmg);
+    assert_eq!(parsed.out, root.join("out"));
+    assert_eq!(parsed.passthrough, ["--out-dir", "out"]);
+    assert_eq!(
+        parse_mac(root, &[]).expect("参数合法").out,
+        root.join("dist")
+    );
+    assert!(parse_mac(root, &["--out-dir".into()]).is_err());
+}
+
+#[test]
+fn flag_values_never_dangle() {
+    assert_eq!(required_value(&[], "--target"), Ok(None));
+    assert_eq!(
+        required_value(
+            &["--target".into(), "aarch64-pc-windows-msvc".into()],
+            "--target"
+        ),
+        Ok(Some("aarch64-pc-windows-msvc"))
+    );
+    assert_eq!(
+        required_value(&["--target=aarch64-pc-windows-msvc".into()], "--target"),
+        Ok(Some("aarch64-pc-windows-msvc"))
+    );
+    let dangling = required_value(&["--bin-path".into()], "--bin-path").expect_err("缺值");
+    assert!(dangling.contains("--bin-path"), "{dangling}");
+}
+
+#[test]
+fn logged_commands_quote_arguments_with_spaces() {
+    assert_eq!(quote("cargo"), "cargo");
+    assert_eq!(quote("/a b/rune"), "\"/a b/rune\"");
+    assert_eq!(quote(""), "\"\"");
+    assert_eq!(quote("a'b"), "\"a'b\"");
+}
+
+#[test]
+fn cargo_home_prefers_the_variable_and_falls_back_to_profile() {
+    assert_eq!(
+        cargo_home_from(Some("/c".into()), Some("/h".into())),
+        Some(PathBuf::from("/c"))
+    );
+    assert_eq!(
+        cargo_home_from(None, Some("/h".into())),
+        Some(PathBuf::from("/h/.cargo"))
+    );
+    assert_eq!(cargo_home_from(None, None), None);
+    assert_eq!(
+        home_dir_from(None, Some("C:\\Users\\a".into())),
+        Some(PathBuf::from("C:\\Users\\a"))
+    );
+    assert_eq!(
+        home_dir_from(Some("/h".into()), Some("C:\\Users\\a".into())),
+        Some(PathBuf::from("/h"))
+    );
+}
+
+#[test]
+fn plain_arg_chars_are_identifiers_and_path_punctuation() {
+    for c in ['a', 'Z', '0', '-', '_', '.', '/', '=', ':', ',', '@', '+'] {
+        assert!(is_plain_arg_char(c), "{c:?}");
+    }
+    for c in [' ', '"', '\'', '\\', '$', '&', ';'] {
+        assert!(!is_plain_arg_char(c), "{c:?}");
+    }
+}
+
+#[test]
+fn mac_flag_parsing_keeps_defaults_and_passthrough() {
+    let root = Path::new("/repo");
+    let plain = parse_mac(root, &[]).expect("参数合法");
+    assert!(!plain.dmg && !plain.debug && !plain.dry_run);
+    assert_eq!(plain.out, root.join("dist"));
+
+    let debug = parse_mac(root, &["--debug".into(), "-o".into(), "out".into()]).expect("参数合法");
+    assert!(debug.debug);
+    assert_eq!(debug.out, root.join("out"));
+    assert_eq!(debug.passthrough, ["-o", "out"]);
+
+    let dry = parse_mac(root, &["--dry-run".into(), "--dmg".into()]).expect("参数合法");
+    assert!(dry.dry_run && dry.dmg);
+}
+
+#[test]
+fn version_codes_match_the_store_formula() {
+    assert_eq!(version_code("0.1.0"), Ok(100));
+    assert_eq!(version_code("1.2.3"), Ok(10203));
+    assert_eq!(version_code("12.34.56"), Ok(123456));
+    assert!(version_code("1.2").is_err());
+    assert!(version_code("1.2.x").is_err());
+}
+
+#[test]
+fn version_sync_touches_only_files_whose_text_changed() {
+    let root = std::env::temp_dir().join(format!("ander-rune-pkg-version-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    fs::create_dir_all(root.join("packaging/ios")).unwrap();
+    fs::create_dir_all(root.join("packaging/android")).unwrap();
+    fs::write(root.join("Cargo.toml"), MANIFEST).unwrap();
+    fs::write(
+        root.join("packaging/ios/Info.plist"),
+        "<key>CFBundleShortVersionString</key>\n    <string>0.1.0</string>\n\
+         <key>CFBundleVersion</key>\n    <string>100</string>\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join("packaging/android/AndroidManifest.xml"),
+        "<manifest android:versionCode=\"100\" android:versionName=\"0.1.0\">",
+    )
+    .unwrap();
+
+    // 写同一个版本不该产生任何写操作：重写会把 mtime 推新，触发整棵重编。
+    assert!(sync_version(&root, "0.1.0").expect("清单齐全").is_empty());
+
+    let changed = sync_version(&root, "0.2.0").expect("清单齐全");
+    assert_eq!(changed.len(), 3, "{changed:?}");
+    let cargo = fs::read_to_string(root.join("Cargo.toml")).expect("可读");
+    assert!(cargo.contains("version = \"0.2.0\""), "{cargo}");
+    let manifest =
+        fs::read_to_string(root.join("packaging/android/AndroidManifest.xml")).expect("可读");
+    assert_eq!(
+        manifest,
+        "<manifest android:versionCode=\"200\" android:versionName=\"0.2.0\">"
+    );
+    assert!(sync_version(&root, "0.2.0").expect("清单齐全").is_empty());
+
+    let _ = fs::remove_dir_all(&root);
+}

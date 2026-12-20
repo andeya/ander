@@ -1,10 +1,11 @@
 [package]
-name = "xtask"
+name = "rune-pkg"
 version = "0.0.0"
 edition = "2024"
 publish = false
 
 # 独立包：不进 ander 的依赖图，`cargo build` 不会编译它。
+# 打包工具本体：`cargo pkg` 的别名指向这里。
 [workspace]
 
 [dependencies]
