@@ -4,7 +4,8 @@
 //! The generated files are templates, not runtime assets: users may edit them directly;
 //! rerunning only fills in missing files, and only `--force` overwrites. Default icons
 //! are embedded PNGs, with ICO/ICNS assembled in-process, so no rasterizer or
-//! sips/iconutil is needed.
+//! sips/iconutil is needed. `.cargo/config.toml` is the exception: it is merged
+//! structurally so user aliases, comments, and rustflags survive.
 //!
 //! Every template lives in this crate's `templates/` directory and is embedded with
 //! `include_str!`, so the installed crate is self-contained: `init` reads only the
@@ -102,12 +103,14 @@ pub(crate) fn init_report(root: &Path, args: &[String]) -> Result<String, String
         fs::write(&path, bytes).map_err(|e| format!("{}: {e}", path.display()))?;
     }
     let written = total - skipped;
+    let config = crate::cargo_config::ensure(root, dry_run)?;
 
     let action = if dry_run { "would write" } else { "wrote" };
     Ok(format!(
-        "initialized {}: {action} {written} files, skipped {skipped} existing files{}",
+        "initialized {}: {action} {written} files, skipped {skipped} existing files{}; {}",
         root.display(),
-        if force { " (--force overwrites)" } else { "" }
+        if force { " (--force overwrites)" } else { "" },
+        config.label(dry_run)
     ))
 }
 

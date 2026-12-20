@@ -12,6 +12,7 @@
 
 mod all;
 mod android;
+mod cargo_config;
 mod cli;
 mod config;
 mod doctor;
@@ -144,7 +145,7 @@ same flags: release by default, --debug for a debug build, --dry-run to print th
   cargo rune-pkg ios     [-o DIR]                  static lib + Xcode template + zip
   cargo rune-pkg wasm    [-o DIR]                  wasm-bindgen package
   cargo rune-pkg all     [-o DIR]                  build each target in [rune-pkg] all
-  cargo rune-pkg init    [--force] [--dry-run]     generate rune.toml and packaging/ template
+  cargo rune-pkg init    [--force] [--dry-run]     generate rune.toml, packaging/, and .cargo/config.toml
   cargo rune-pkg doctor  [--platform LIST] [--strict]  read-only preflight for external tools
   cargo rune-pkg version [X.Y.Z]                   query version / sync platform manifests
   cargo rune-pkg icons                             regenerate platform icons (needs macOS)

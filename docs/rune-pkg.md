@@ -11,7 +11,7 @@ how this repository wires it in.
 cargo install --path tools/rune-pkg     # afterwards, use `cargo rune-pkg ...` in any project
 cargo pkg                               # repo alias: cargo run --manifest-path tools/rune-pkg/Cargo.toml --
 cargo pkg mac --dmg
-cargo pkg init              # new app: generate rune.toml + packaging/ + default icons
+cargo pkg init              # new app: generate rune.toml + packaging/ + .cargo/config.toml + icons
 ```
 
 `cargo rune-pkg` is resolved by Cargo, which looks up `cargo-rune-pkg` on the PATH,
@@ -20,10 +20,13 @@ aliases in this repository are only a development-time shortcut; they are not pa
 of the installed invocation.
 
 `cargo rune-pkg init` is scaffolding, not a packaging step: it generates a minimal
-`rune.toml`, a `packaging/` directory, and a set of replaceable default icons at the
-root of a Rune application crate. Existing files are not overwritten by default;
-`--force` rewrites them. All templates are embedded in the crate, so `init` is
-self-contained and works from an installed binary.
+`rune.toml`, a `packaging/` directory, `.cargo/config.toml` (Windows static CRT plus
+optional `cargo pkg*` aliases), and a set of replaceable default icons at the root of a
+Rune application crate. Existing files are not overwritten by default; `--force`
+rewrites generated templates. `.cargo/config.toml` is merged instead: existing tables,
+comments, and values are preserved, and only missing rustflags/alias entries are added.
+All templates are embedded in the crate, so `init` is self-contained and works from an
+installed binary.
 
 ## Preflight
 

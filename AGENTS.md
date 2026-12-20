@@ -15,12 +15,12 @@
 - 产物标准：`<out>/<platform>/`（mac/windows/linux/android/ios/web）+ 每层确定性
   `manifest.json`；平台内文件名保持上游/安装器约定。`--dry-run` 不建目录、不写清单。
 - 配置：`rune.toml`（`[bundle]`/`[android]` 归 Rune，`[rune-pkg.*]` 是项目 glue）、
-  `.cargo/config.toml`（别名）、`Cargo.toml`（profile 与 pin）。
+  `.cargo/config.toml`（别名 + Windows 静态 CRT）、`Cargo.toml`（profile 与 pin）。
 
 ```sh
 cargo run                     # 桌面运行（release 更顺）
 cargo test                    # 单元测试 + 无窗口 UI 测试
-cargo pkg init                # 新应用：生成 rune.toml + packaging/ + 默认图标
+cargo pkg init                # 新应用：生成 rune.toml、packaging/、.cargo/config.toml 与默认图标
 cargo pkg doctor              # 只读预检外部工具链；加 --strict 让缺失项返回非零
 cargo pkg verify              # cargo test + 三个场景的无头快照体检
 cargo snap out.png --size 1120x736 --theme dark   # 无头出图

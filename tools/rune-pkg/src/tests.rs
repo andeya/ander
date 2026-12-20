@@ -982,6 +982,16 @@ fn init_scaffolds_a_rune_app_and_keeps_existing_files() {
     ] {
         assert!(root.join(path).is_file(), "missing {path}");
     }
+    let cargo_config = fs::read_to_string(root.join(".cargo/config.toml")).unwrap();
+    assert!(
+        cargo_config.contains("target-feature=+crt-static"),
+        "{cargo_config}"
+    );
+    assert!(
+        cargo_config.contains("pkg = \"rune-pkg\""),
+        "{cargo_config}"
+    );
+    assert!(!cargo_config.contains("pkg-init"), "{cargo_config}");
     let png = fs::read(root.join("assets/icon-1024.png")).unwrap();
     assert_eq!(&png[..8], b"\x89PNG\r\n\x1a\n");
     let icns = fs::read(root.join("packaging/macos/AppIcon.icns")).unwrap();
@@ -1096,6 +1106,92 @@ fn init_writes_the_complete_embedded_template_set() {
         summary.contains("wrote 19 files, skipped 0 existing files (--force overwrites)"),
         "{summary}"
     );
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn init_merges_cargo_config_without_losing_user_entries() {
+    let root = rune_project("init-cargo-config");
+    fs::create_dir_all(root.join(".cargo")).unwrap();
+    let original = r#"[build]
+jobs = 2
+
+[alias]
+pkg = "my-pkg"
+custom = "echo hi"
+
+[target.x86_64-pc-windows-msvc]
+# keep this comment
+rustflags = [
+    "-C",
+    "target-feature=+sse2",
+]
+
+[net]
+offline = true
+"#;
+    let path = root.join(".cargo/config.toml");
+    fs::write(&path, original).unwrap();
+
+    init(&root, &[]).unwrap();
+    let merged = fs::read_to_string(&path).unwrap();
+    for kept in [
+        "jobs = 2",
+        "pkg = \"my-pkg\"",
+        "custom = \"echo hi\"",
+        "\"target-feature=+sse2\"",
+        "target-feature=+crt-static",
+        "# keep this comment",
+        "offline = true",
+        "pkg-mac = \"pkg mac --dmg\"",
+    ] {
+        assert!(merged.contains(kept), "missing {kept:?} in:\n{merged}");
+    }
+    assert_eq!(merged.matches("pkg = ").count(), 1, "{merged}");
+    assert_eq!(
+        merged.matches("target-feature=+crt-static").count(),
+        1,
+        "{merged}"
+    );
+    assert!(!merged.contains("pkg-init"), "{merged}");
+
+    // Re-running must be a no-op, and --force must not turn this user-owned file
+    // back into a generated template.
+    let before = merged.clone();
+    init(&root, &[]).unwrap();
+    assert_eq!(fs::read_to_string(&path).unwrap(), before);
+    init(&root, &["--force".into()]).unwrap();
+    assert_eq!(fs::read_to_string(&path).unwrap(), before);
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn init_dry_run_leaves_existing_cargo_config_untouched() {
+    let root = rune_project("init-cargo-config-dry");
+    fs::create_dir_all(root.join(".cargo")).unwrap();
+    let path = root.join(".cargo/config.toml");
+    fs::write(&path, "[alias]\npkg = \"keep\"\n").unwrap();
+    let before = fs::read_to_string(&path).unwrap();
+    let report = init_report(&root, &["--dry-run".into()]).unwrap();
+    assert!(
+        report.contains("would update .cargo/config.toml"),
+        "{report}"
+    );
+    assert!(!root.join("rune.toml").exists());
+    assert_eq!(fs::read_to_string(&path).unwrap(), before);
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn init_refuses_to_rewrite_a_string_rustflags_value() {
+    let root = rune_project("init-cargo-config-string");
+    fs::create_dir_all(root.join(".cargo")).unwrap();
+    let path = root.join(".cargo/config.toml");
+    let original = "[target.x86_64-pc-windows-msvc]\nrustflags = \"-C target-feature=+sse2\"\n";
+    fs::write(&path, original).unwrap();
+    let err = init_report(&root, &[]).unwrap_err();
+    assert!(err.contains("must be an array of strings"), "{err}");
+    assert_eq!(fs::read_to_string(&path).unwrap(), original);
     let _ = fs::remove_dir_all(&root);
 }
 

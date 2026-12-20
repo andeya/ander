@@ -47,7 +47,7 @@ Run in the root of a Rune app crate (`Cargo.toml`'s `[dependencies]` contains
 ```sh
 cargo rune-pkg init
 cargo rune-pkg init --dry-run     # list the files that would be written
-cargo rune-pkg init --force       # overwrite existing templates (loses user edits)
+cargo rune-pkg init --force       # overwrite generated templates (loses user edits)
 ```
 
 `init` is self-contained: every template lives in `templates/` and is compiled into
@@ -60,7 +60,9 @@ for metadata and generates:
 - `packaging/{macos,windows,android,ios,web}/`: platform manifests, templates,
   and the Windows `.rc`;
 - `assets/icon-1024.png` + `icon-256.png` + `icon.svg`, plus the `.icns`, `.ico`,
-  Android mipmaps, and iOS appiconset derived from them.
+  Android mipmaps, and iOS appiconset derived from them;
+- `.cargo/config.toml`: the Windows MSVC static-CRT `rustflags` and optional
+  `cargo pkg*` aliases.
 
 The default icon is an embedded rounded gradient tile (indigo to cyan) with a white geometric
 R and a cyan spark; it does not depend on `sips`/`iconutil`. Replace
@@ -68,6 +70,14 @@ R and a cyan spark; it does not depend on `sips`/`iconutil`. Replace
 set. Without `--force`, only missing files are added; `rune.toml`, icons, and platform
 manifests are not overwritten. An existing `rune.toml` keeps being used as the metadata
 source.
+
+`.cargo/config.toml` is merged structurally, never regenerated: existing tables,
+comments, and values are preserved. `init` only adds the missing
+`-C target-feature=+crt-static` pair and missing alias keys; an existing alias always
+wins, and `--force` does not rewrite this file. A `rustflags` string is rejected rather
+than guessed at, because splitting it safely is impossible. The generated aliases omit
+`pkg-init` (init is one-time; use `cargo pkg init` or `cargo rune-pkg init`) and the
+app-specific `snap`/`layout`/`scenes` shortcuts.
 
 ## Config schema
 
