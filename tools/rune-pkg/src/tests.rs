@@ -498,6 +498,17 @@ fn linux_injects_deb_unless_format_given() {
 }
 
 #[test]
+fn linux_id_override_yields_to_explicit_arguments() {
+    assert_eq!(linux_id_arg(&[], "dev.ander"), Some("dev.ander"));
+    assert_eq!(linux_id_arg(&[], ""), None);
+    assert_eq!(
+        linux_id_arg(&["--id".into(), "x.y".into()], "dev.ander"),
+        None
+    );
+    assert_eq!(linux_id_arg(&["--id=x.y".into()], "dev.ander"), None);
+}
+
+#[test]
 fn windows_plan_matches_host_and_profile() {
     let (program, args) = windows_build_plan("release", "x86_64-pc-windows-msvc");
     assert_eq!(program, "cargo");
@@ -877,6 +888,7 @@ fn project_paths_come_from_rune_pkg_table_with_sane_defaults() {
     assert_eq!(cfg.web.template, "packaging/web/index.html");
     assert_eq!(cfg.icons.source, "assets/icon-1024.png");
     assert_eq!(cfg.linux.icon, "assets/icon.svg");
+    assert!(cfg.linux.id.is_empty());
     assert_eq!(cfg.linux.category, "Utility");
     assert!(
         cfg.verify.scenes.is_empty(),
@@ -889,7 +901,7 @@ fn project_paths_come_from_rune_pkg_table_with_sane_defaults() {
         "[rune-pkg]\nall = [\"mac\", \"linux\"]\n\
          [rune-pkg.ios]\ntemplate = \"ios-template\"\nmin = \"17.0\"\n\
          [rune-pkg.icons]\nsource = \"art/icon.png\"\n\
-         [rune-pkg.linux]\ncategory = \"Graphics\"\n\
+         [rune-pkg.linux]\nid = \"dev.ander\"\ncategory = \"Graphics\"\n\
          [rune-pkg.verify]\nscenes = [\"main\", \"detail\"]\n",
     )
     .unwrap();
@@ -897,6 +909,7 @@ fn project_paths_come_from_rune_pkg_table_with_sane_defaults() {
     assert_eq!(cfg.ios.template, "ios-template");
     assert_eq!(cfg.ios.min, "17.0");
     assert_eq!(cfg.icons.source, "art/icon.png");
+    assert_eq!(cfg.linux.id, "dev.ander");
     assert_eq!(cfg.linux.category, "Graphics");
     assert_eq!(cfg.verify.scenes, ["main", "detail"]);
     assert_eq!(cfg.all, ["mac", "linux"]);
@@ -1210,6 +1223,7 @@ fn test_project(tag: &str) -> PathBuf {
 #[test]
 fn rune_pkg_schema_rejects_unknown_and_legacy_keys() {
     assert!(validate_rune_pkg("[rune-pkg]\nall = [\"mac\"]\n").is_ok());
+    assert!(validate_rune_pkg("[rune-pkg.linux]\nid = \"dev.ander\"\n").is_ok());
     assert!(
         validate_rune_pkg("[rune-pkg.icons] # icon\nsource = \"x\"\n").is_ok(),
         "a trailing comment on a table header is allowed"

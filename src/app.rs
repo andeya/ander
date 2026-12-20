@@ -754,6 +754,29 @@ fn localize_labels() {
     });
 }
 
+/// Linux 的 Wayland `app_id` / X11 `WM_CLASS`。
+///
+/// 必须和 `[rune-pkg.linux].id` 与 deb 里的 `.desktop` 文件名一致。WSLg 1.0.71–1.0.79
+/// 把 `.desktop` 文件名按 `.` 截断成最后一段（microsoft/wslg#1401），所以 WSLg 下要用
+/// 最后一段，否则窗口匹配不到图标。
+#[cfg(any(target_os = "linux", test))]
+const LINUX_APP_ID: &str = "dev.ander";
+
+#[cfg(any(target_os = "linux", test))]
+fn linux_app_id(wslg: bool) -> &'static str {
+    if wslg {
+        LINUX_APP_ID.rsplit('.').next().unwrap_or(LINUX_APP_ID)
+    } else {
+        LINUX_APP_ID
+    }
+}
+
+/// WSLg 的 Wayland 会话：WSL 环境变量和 `WAYLAND_DISPLAY` 同时存在。
+#[cfg(target_os = "linux")]
+fn is_wslg() -> bool {
+    std::env::var_os("WSL_DISTRO_NAME").is_some() && std::env::var_os("WAYLAND_DISPLAY").is_some()
+}
+
 /// 构造应用（桌面 `run` 与 iOS `view_app` 共用同一份配置）。
 pub fn app() -> App<AppState> {
     // 成功分享的临时 PNG 留给系统服务读，启动时再清掉过期残留；浏览器里没有临时目录。
@@ -763,7 +786,7 @@ pub fn app() -> App<AppState> {
     // Linux 桌面按 Wayland app_id / X11 WM_CLASS 找 .desktop 与图标；不设时窗口没有类名，
     // WSLg 会退回到通用企鹅图标，GNOME 等桌面也匹配不到应用图标。必须和 .desktop 文件名一致。
     #[cfg(target_os = "linux")]
-    rune::set_app_id(crate::state::APP_ID);
+    rune::set_app_id(linux_app_id(is_wslg()));
     // 运行时图标：Dock / 任务栏 / 窗口。打包成 .app 后以 Info.plist 的 icns 为准；
     // 无头运行也照设，只是没有窗口可显示；浏览器里不设置。
     if let Err(err) = rune::set_app_icon(include_bytes!("../assets/icon-256.png").to_vec()) {

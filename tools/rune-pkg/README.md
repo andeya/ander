@@ -150,10 +150,11 @@ The template's `./%LIB%.js` entry (or the legacy `./ander.js`) is replaced with
 
 ### `[rune-pkg.linux]`
 
-| Key | Default |
-|---|---|
-| `icon` | `assets/icon.svg` |
-| `category` | `Utility` (FreeDesktop category) |
+| Key | Default | Notes |
+|---|---|---|
+| `id` | empty → `[bundle].id` | Linux app id; use a two-segment id when WSLg truncates dotted `.desktop` names to their last segment |
+| `icon` | `assets/icon.svg` | |
+| `category` | `Utility` (FreeDesktop category) | |
 
 ### `[rune-pkg.verify]`
 

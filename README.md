@@ -269,10 +269,12 @@ cargo pkg-linux --dry-run           # 任意主机可看计划与预计路径
 
 产物根取 `rune.toml` 的 `[bundle] out_dir = "dist"`，实际落在 `dist/linux/`；
 `-o/--out-dir` 可单次覆盖根目录。deb 名是 `<包名>_<版本>_<deb 架构>.deb`（x86_64 → `amd64`，aarch64 → `arm64`）。
-Linux 桌面的图标与分类由 `rune.toml` 的 `[rune-pkg.linux]` 指定：`assets/icon-256.png` 与
-FreeDesktop 的 `Utility`（`rune.toml` 里的 `.icns` 和 UTI 只适合 macOS；WSLg 不渲染 SVG）。
-窗口的 Wayland `app_id` / X11 `WM_CLASS` 由 `app()` 设为 `dev.ander.app`，与 `.desktop`
-文件名一致，WSLg 靠它把任务栏窗口匹配到图标；截图剪贴板同时提供 `image/png` 与 `image/bmp`。
+Linux 桌面的图标、分类与 app id 由 `rune.toml` 的 `[rune-pkg.linux]` 指定：
+`assets/icon-256.png`、FreeDesktop 的 `Utility` 和 `id = "dev.ander"`（`.icns` 和 UTI 只适合
+macOS；WSLg 不渲染 SVG，也把带点的 `.desktop` 文件名截成最后一段，见 microsoft/wslg#1401）。
+窗口的 Wayland `app_id` / X11 `WM_CLASS` 由 `app()` 设为 `dev.ander`；WSLg 下退成 `ander`
+以匹配被截断的 `.desktop`，GNOME 等桌面仍用完整 ID。在 WSLg 修复前，本仓库未在 WSLg
+实机验证，任务栏图标以安装 deb 后自检为准。截图剪贴板同时提供 `image/png` 与 `image/bmp`。
 
 没有 Linux 机器也能直接打（本仓库在 macOS x86_64 实测）：
 
@@ -450,7 +452,7 @@ build.rs          仅 windows 目标：把图标编进 exe 的 .rsrc 段（rc �
 | macOS（Dock / Finder） | `packaging/macos/AppIcon.icns` | `rune bundle --icon` 复制进 `Contents/Resources/` 并写进 Info.plist 的 `CFBundleIconFile` |
 | 运行时窗口 / 任务栏（macOS / Windows） | `assets/icon-256.png` | `app()` 里 `rune::set_app_icon(include_bytes!(..))` |
 | Windows 可执行文件 | `packaging/windows/ander.ico` | `build.rs` 编进 exe 的 `.rsrc` 段（`ander.rc`，缺 `rc` 时内置生成器） |
-| Linux（桌面） | `assets/icon-256.png` | `rune.toml` 的 `[rune-pkg.linux]` 指定 256px PNG，由 `rune bundle` 写进 deb；WSLg 不渲染 SVG |
+| Linux（桌面） | `assets/icon-256.png` | `[rune-pkg.linux]` 的 `id` 决定 `.desktop` 与 hicolor 文件名，`icon` 指定 256px PNG；WSLg 不渲染 SVG |
 | iOS | `packaging/ios/AppIcon.appiconset/` | `cargo pkg ios` 把整个 appiconset 拷进 Xcode 模板 |
 | Android | `packaging/android/res/mipmap-*/ic_launcher.png` | 清单 `android:icon="@mipmap/ic_launcher"` |
 | Web (wasm32) | 无独立图标 | 当前模板只启动 wasm；接入 Web 宿主后再补 favicon |

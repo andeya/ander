@@ -80,6 +80,9 @@ pub(crate) struct WindowsConfig {
 }
 
 pub(crate) struct LinuxConfig {
+    /// Empty means use `[bundle].id`; set a two-segment ID when WSLg truncates dotted
+    /// `.desktop` names to their last segment.
+    pub(crate) id: String,
     pub(crate) icon: String,
     pub(crate) category: String,
 }
@@ -129,6 +132,7 @@ impl Config {
                 manifest: text_or(rune, "rune-pkg.windows", "manifest", &windows.manifest),
             },
             linux: LinuxConfig {
+                id: text_or(rune, "rune-pkg.linux", "id", ""),
                 icon: text_or(rune, "rune-pkg.linux", "icon", "assets/icon.svg"),
                 category: text_or(rune, "rune-pkg.linux", "category", "Utility"),
             },
@@ -178,7 +182,7 @@ const SCHEMA: &[(&str, &[&str])] = &[
         &["source", "mac", "android", "ios", "runtime"],
     ),
     ("rune-pkg.windows", &["icon", "manifest"]),
-    ("rune-pkg.linux", &["icon", "category"]),
+    ("rune-pkg.linux", &["id", "icon", "category"]),
     ("rune-pkg.verify", &["scenes", "size"]),
 ];
 

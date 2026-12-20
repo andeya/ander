@@ -36,4 +36,6 @@ scenes = ["home", "settings", "rent"]
 
 [rune-pkg.linux]
 # WSLg 不渲染 SVG；任务栏按 app_id 从 hicolor 的 256px PNG 取图标。
+# 用两段 ID，WSLg 会截成最后一段 `ander`；必须和 src/app.rs 的 LINUX_APP_ID 一致。
+id = "dev.ander"
 icon = "assets/icon-256.png"

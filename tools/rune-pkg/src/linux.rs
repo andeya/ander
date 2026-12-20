@@ -56,6 +56,10 @@ pub(crate) fn linux(root: &Path, args: &[String]) -> Result<(), String> {
         argv.push("--category".into());
         argv.push(cfg.linux.category.clone());
     }
+    if let Some(id) = linux_id_arg(args, &cfg.linux.id) {
+        argv.push("--id".into());
+        argv.push(id.to_owned());
+    }
     let arch = target
         .as_deref()
         .and_then(target_arch)
@@ -108,6 +112,18 @@ pub(crate) fn linux(root: &Path, args: &[String]) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+/// Linux-only app id override: an explicit `--id` wins, and an empty config keeps `[bundle].id`.
+///
+/// `[bundle] id` is the macOS/Windows reverse-DNS identity; Linux needs a two-segment ID
+/// because WSLg truncates dotted `.desktop` names to the last segment.
+pub(crate) fn linux_id_arg<'a>(args: &[String], id: &'a str) -> Option<&'a str> {
+    if id.is_empty() || args.iter().any(|a| a == "--id" || a.starts_with("--id=")) {
+        None
+    } else {
+        Some(id)
+    }
 }
 
 /// Default to deb only (no appimagetool dependency); with `--format appimage`, don't report a

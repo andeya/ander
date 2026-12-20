@@ -10,6 +10,13 @@ use crate::toast::{ToastLevel, ToastTimeout};
 use super::*;
 use rune::rune_json::Value;
 
+/// WSLg 1.0.71–1.0.79 把 `.desktop` 文件名按点截断；窗口要跟到最后一段。
+#[test]
+fn linux_app_id_follows_wslg_truncation() {
+    assert_eq!(linux_app_id(false), "dev.ander");
+    assert_eq!(linux_app_id(true), "ander");
+}
+
 /// 深度优先遍历无障碍树。
 fn walk<'a>(node: &'a Value, f: &mut impl FnMut(&'a Value)) {
     f(node);
