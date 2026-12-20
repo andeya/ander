@@ -1100,58 +1100,53 @@ fn init_dry_run_writes_nothing_and_rejects_non_rune_crates() {
 }
 
 #[test]
-fn default_icons_are_valid_png_icns_and_ico() {
-    assert_eq!(crc32(b"123456789"), 0xcbf43926);
-    assert_eq!(adler32(b"Wikipedia"), 0x11e6_0398);
-    assert!(in_circle(50, 50, 100));
-    assert!(in_circle(50, 79, 100));
-    assert!(!in_circle(50, 81, 100));
-    assert!(in_circle(0, 0, 100));
-    assert!(!in_circle(20, 20, 100));
-    let scan = png_scanlines(8);
-    assert_eq!(
-        scan,
-        vec![
-            0, 0xff, 0, 0x81, 0, 0x89, 0, 0x9d, 0, 0xbf, 0, 0x9d, 0, 0x89, 0, 0xff
-        ]
-    );
+fn default_icons_are_embedded_and_valid() {
+    for size in [16, 24, 32, 48, 64, 72, 96, 128, 144, 192, 256, 512, 1024] {
+        let image = default_icon(size);
+        assert_eq!(&image[..8], b"\x89PNG\r\n\x1a\n", "{size}px signature");
+        assert_eq!(&image[12..16], b"IHDR", "{size}px header");
+        assert_eq!(
+            u32::from_be_bytes(image[16..20].try_into().unwrap()),
+            size,
+            "{size}px width"
+        );
+        assert_eq!(
+            u32::from_be_bytes(image[20..24].try_into().unwrap()),
+            size,
+            "{size}px height"
+        );
+        assert!(image.windows(4).any(|w| w == b"IEND"), "{size}px trailer");
+    }
 
-    let image = png(16);
-    assert_eq!(&image[..8], b"\x89PNG\r\n\x1a\n");
-    assert_eq!(&image[12..16], b"IHDR");
-    assert_eq!(&image[16..24], &[0, 0, 0, 16, 0, 0, 0, 16]);
-    assert_eq!(&image[24..29], &[1, 3, 0, 0, 0]);
-    assert!(image.windows(4).any(|w| w == b"IEND"));
-    let zlib = zlib_store(b"hello");
-    assert_eq!(&zlib[..2], &[0x78, 0x01]);
-    assert_eq!(&zlib[2..7], &[1, 5, 0, 0xfa, 0xff]);
+    let root = rune_project("icons");
+    init(&root, &[]).unwrap();
+    let icns = fs::read(root.join("packaging/macos/AppIcon.icns")).unwrap();
+    assert_eq!(&icns[..4], b"icns");
     assert_eq!(
-        u32::from_be_bytes(zlib[zlib.len() - 4..].try_into().unwrap()),
-        adler32(b"hello")
+        u32::from_be_bytes(icns[4..8].try_into().unwrap()) as usize,
+        icns.len()
     );
-    let long = zlib_store(&vec![7u8; 70_000]);
-    assert_eq!(long[2], 0, "the first block is not the final block");
-    let second = 2 + 5 + 65_535;
-    assert_eq!(long[second], 1, "the last block must be the final block");
-    assert_eq!(
-        u32::from_be_bytes(long[long.len() - 4..].try_into().unwrap()),
-        adler32(&vec![7u8; 70_000])
-    );
-    assert_eq!(png(13).len(), 125);
-    // A size that is not a multiple of 8 exercises the final partial byte; keep the
-    // exact payload so a reset of the bit accumulator cannot hide there.
-    assert_eq!(
-        png_scanlines(13),
-        vec![
-            0, 255, 248, 0, 128, 8, 0, 128, 8, 0, 130, 8, 0, 143, 136, 0, 143, 136, 0, 159, 200, 0,
-            143, 136, 0, 143, 136, 0, 130, 8, 0, 128, 8, 0, 128, 8, 0, 255, 248
-        ]
-    );
+    let ico = fs::read(root.join("packaging/windows/demo-app.ico")).unwrap();
+    assert_eq!(&ico[..4], &[0, 0, 1, 0]);
+    assert_eq!(u16::from_le_bytes(ico[4..6].try_into().unwrap()), 7);
+    let _ = fs::remove_dir_all(&root);
 
     assert!(is_rune_app(
         "dependencies = 1\n[dependencies]\nrune = { workspace = true }\n"
     ));
+    assert!(is_rune_app(
+        "[target.'cfg(unix)'.dependencies]\nrune = \"1\"\n"
+    ));
+    assert!(!is_rune_app("[dependencies]\nander = \"1\"\n"));
     assert!(!is_rune_app("[package]\nname = \"x\"\n"));
+    assert_eq!(
+        first_bin_name("name = \"wrong\"\n[[bin]]\nname = \"right\"\n"),
+        Some("right".into())
+    );
+    assert_eq!(
+        first_bin_name("name = \"wrong\"\n[package]\nname = \"pkg\"\n"),
+        None
+    );
     assert_eq!(display_name("demo_app"), "Demo App");
     assert_eq!(display_name(""), "");
     assert_eq!(derived_id("My App"), "dev.my_app.app");

@@ -62,11 +62,12 @@ for metadata and generates:
 - `assets/icon-1024.png` + `icon-256.png` + `icon.svg`, plus the `.icns`, `.ico`,
   Android mipmaps, and iOS appiconset derived from them.
 
-The default icon is an in-process white circle on a blue background with a 1px white
-border; it does not depend on `sips`/`iconutil`. Replace `assets/icon-1024.png` and
-run `cargo rune-pkg icons` (macOS) to regenerate the whole set. Without `--force`,
-only missing files are added; `rune.toml`, icons, and platform manifests are not
-overwritten. An existing `rune.toml` keeps being used as the metadata source.
+The default icon is an embedded gradient tile (indigo to cyan) with a white geometric
+R and a cyan spark; it does not depend on `sips`/`iconutil`. Replace
+`assets/icon-1024.png` and run `cargo rune-pkg icons` (macOS) to regenerate the whole
+set. Without `--force`, only missing files are added; `rune.toml`, icons, and platform
+manifests are not overwritten. An existing `rune.toml` keeps being used as the metadata
+source.
 
 ## Config schema
 

@@ -3,8 +3,8 @@
 //!
 //! The generated files are templates, not runtime assets: users may edit them directly;
 //! rerunning only fills in missing files, and only `--force` overwrites. Default icons
-//! are written directly as PNG/ICO/ICNS by this module, with no dependency on
-//! sips/iconutil.
+//! are embedded PNGs, with ICO/ICNS assembled in-process, so no rasterizer or
+//! sips/iconutil is needed.
 //!
 //! Every template lives in this crate's `templates/` directory and is embedded with
 //! `include_str!`, so the installed crate is self-contained: `init` reads only the
@@ -163,9 +163,8 @@ fn scaffold_files(meta: &Meta, code: u32) -> Vec<(String, Vec<u8>)> {
     );
 
     // Default icons: one matching set; later users can replace assets/icon-1024.png and rerun `icons`.
-    let source = png(1024);
-    files.push(("assets/icon-1024.png".into(), source.clone()));
-    files.push(("assets/icon-256.png".into(), png(256)));
+    files.push(("assets/icon-1024.png".into(), default_icon(1024).to_vec()));
+    files.push(("assets/icon-256.png".into(), default_icon(256).to_vec()));
     files.push((
         "packaging/macos/AppIcon.icns".into(),
         icns(&[
@@ -182,7 +181,7 @@ fn scaffold_files(meta: &Meta, code: u32) -> Vec<(String, Vec<u8>)> {
         format!("packaging/windows/{bin}.ico"),
         ico(&[16, 24, 32, 48, 64, 128, 256]
             .into_iter()
-            .map(|size| (size, png(size)))
+            .map(|size| (size, default_icon(size).to_vec()))
             .collect::<Vec<_>>()),
     ));
     for (density, size) in [
@@ -194,12 +193,12 @@ fn scaffold_files(meta: &Meta, code: u32) -> Vec<(String, Vec<u8>)> {
     ] {
         files.push((
             format!("packaging/android/res/mipmap-{density}/ic_launcher.png"),
-            png(size),
+            default_icon(size).to_vec(),
         ));
     }
     files.push((
         "packaging/ios/AppIcon.appiconset/icon-1024.png".into(),
-        source,
+        default_icon(1024).to_vec(),
     ));
     files
 }
@@ -302,7 +301,7 @@ pub(crate) fn is_rune_app(cargo: &str) -> bool {
     false
 }
 
-fn first_bin_name(cargo: &str) -> Option<String> {
+pub(crate) fn first_bin_name(cargo: &str) -> Option<String> {
     let mut in_bin = false;
     for line in cargo.lines() {
         let trimmed = line.trim();
@@ -405,107 +404,34 @@ pub(crate) fn json_escape(text: &str) -> String {
 
 // ---------------------------------------------------------------- Default icons
 
-/// Geometry of the default icon: blue background + white circle. The 1-bit indexed PNG keeps the default icons to a few hundred KB.
-pub(crate) fn in_circle(x: u32, y: u32, size: u32) -> bool {
-    // A 1px white border gives the icon an outline on dark Docks/taskbars and keeps two bytes of the default icon verifiable.
-    if x == 0 || y == 0 || x + 1 == size || y + 1 == size {
-        return true;
+/// The designed default mark is embedded at every size the platform writers need, so a
+/// published crate does not depend on a rasterizer or on the app repository.
+pub(crate) fn default_icon(size: u32) -> &'static [u8] {
+    match size {
+        16 => include_bytes!("../templates/icons/icon-16.png"),
+        24 => include_bytes!("../templates/icons/icon-24.png"),
+        32 => include_bytes!("../templates/icons/icon-32.png"),
+        48 => include_bytes!("../templates/icons/icon-48.png"),
+        64 => include_bytes!("../templates/icons/icon-64.png"),
+        72 => include_bytes!("../templates/icons/icon-72.png"),
+        96 => include_bytes!("../templates/icons/icon-96.png"),
+        128 => include_bytes!("../templates/icons/icon-128.png"),
+        144 => include_bytes!("../templates/icons/icon-144.png"),
+        192 => include_bytes!("../templates/icons/icon-192.png"),
+        256 => include_bytes!("../templates/icons/icon-256.png"),
+        512 => include_bytes!("../templates/icons/icon-512.png"),
+        1024 => include_bytes!("../templates/icons/icon-1024.png"),
+        _ => panic!("no embedded default icon for {size}px"),
     }
-    let s = size as i64;
-    let dx = x as i64 - s / 2;
-    let dy = y as i64 - s / 2;
-    let radius = s * 30 / 100;
-    dx * dx + dy * dy <= radius * radius
-}
-
-pub(crate) fn png_scanlines(size: u32) -> Vec<u8> {
-    let mut raw = Vec::new();
-    for y in 0..size {
-        raw.push(0);
-        let mut x = 0;
-        while x < size {
-            let mut byte = 0u8;
-            for _ in 0..8 {
-                byte = (byte << 1) | u8::from(x < size && in_circle(x, y, size));
-                x += 1;
-            }
-            raw.push(byte);
-        }
-    }
-    raw
-}
-
-pub(crate) fn png(size: u32) -> Vec<u8> {
-    let raw = png_scanlines(size);
-    let mut out = b"\x89PNG\r\n\x1a\n".to_vec();
-    let mut ihdr = Vec::with_capacity(13);
-    ihdr.extend_from_slice(&size.to_be_bytes());
-    ihdr.extend_from_slice(&size.to_be_bytes());
-    ihdr.extend_from_slice(&[1, 3, 0, 0, 0]);
-    png_chunk(b"IHDR", &ihdr, &mut out);
-    png_chunk(b"PLTE", &[47, 111, 235, 255, 255, 255], &mut out);
-    png_chunk(b"IDAT", &zlib_store(&raw), &mut out);
-    png_chunk(b"IEND", &[], &mut out);
-    out
-}
-
-fn png_chunk(kind: &[u8; 4], data: &[u8], out: &mut Vec<u8>) {
-    out.extend_from_slice(&(data.len() as u32).to_be_bytes());
-    out.extend_from_slice(kind);
-    out.extend_from_slice(data);
-    let mut crc_input = Vec::with_capacity(4 + data.len());
-    crc_input.extend_from_slice(kind);
-    crc_input.extend_from_slice(data);
-    out.extend_from_slice(&crc32(&crc_input).to_be_bytes());
-}
-
-pub(crate) fn zlib_store(data: &[u8]) -> Vec<u8> {
-    let mut out = vec![0x78, 0x01];
-    let mut rest = data;
-    while !rest.is_empty() {
-        let take = rest.len().min(65_535);
-        let final_block = take == rest.len();
-        out.push(u8::from(final_block));
-        out.extend_from_slice(&(take as u16).to_le_bytes());
-        out.extend_from_slice(&(!(take as u16)).to_le_bytes());
-        out.extend_from_slice(&rest[..take]);
-        rest = &rest[take..];
-    }
-    out.extend_from_slice(&adler32(data).to_be_bytes());
-    out
-}
-
-pub(crate) fn crc32(data: &[u8]) -> u32 {
-    let mut crc = 0xffff_ffffu32;
-    for byte in data {
-        crc ^= u32::from(*byte);
-        for _ in 0..8 {
-            crc = if crc & 1 != 0 {
-                (crc >> 1) ^ 0xedb8_8320
-            } else {
-                crc >> 1
-            };
-        }
-    }
-    !crc
-}
-
-pub(crate) fn adler32(data: &[u8]) -> u32 {
-    let (mut a, mut b) = (1u32, 0u32);
-    for byte in data {
-        a = (a + u32::from(*byte)) % 65_521;
-        b = (b + a) % 65_521;
-    }
-    (b << 16) | a
 }
 
 fn icns(sizes: &[(u32, &str)]) -> Vec<u8> {
     let mut body = Vec::new();
     for (size, kind) in sizes {
-        let data = png(*size);
+        let data = default_icon(*size);
         body.extend_from_slice(kind.as_bytes());
         body.extend_from_slice(&((8 + data.len()) as u32).to_be_bytes());
-        body.extend_from_slice(&data);
+        body.extend_from_slice(data);
     }
     let mut out = b"icns".to_vec();
     out.extend_from_slice(&((8 + body.len()) as u32).to_be_bytes());
