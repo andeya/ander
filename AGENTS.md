@@ -10,7 +10,9 @@
 - 唯一可变状态是 `src/state.rs` 的 `AppState`；工具是 `src/plugins/` 下的自包含模块。
 - 打包入口是 `cargo pkg`（`tools/rune-pkg`，零第三方依赖），本体转发 `rune bundle` / `rune android build`，
   只补上游没有的缺口（dmg 拖拽盘、iOS zip/Xcode 模板、Windows 安装向导、图标与版本同步）。
-- 配置：`rune.toml`（bundle/android）、`.cargo/config.toml`（别名）、`Cargo.toml`（profile 与 pin）。
+  工具可在任意项目根运行：`--manifest-path` 指项目，`$RUNE` / `PATH` / 项目缓存依次解析 CLI。
+- 配置：`rune.toml`（`[bundle]`/`[android]` 归 Rune，`[rune-pkg]` 是项目 glue）、
+  `.cargo/config.toml`（别名）、`Cargo.toml`（profile 与 pin）。
 
 ```sh
 cargo run                     # 桌面运行（release 更顺）

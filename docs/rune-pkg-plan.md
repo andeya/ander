@@ -140,3 +140,19 @@ argv ──> main::main(root) ──> platform::{mac,android,ios,windows,linux,w
 - iOS 的 Swift/Info.plist 模板、Web 的字体清单仍按本项目目录约定；`{name}.xcframework`、
   `lib{lib}.a`、`{name}-ios.zip` 已参数化，但模板文件名未通用化。
 - Linux/Windows 未实机验证；只验证了 dry-run、结构校验与 macOS 本机产物。
+
+## 10. 通用化 v2（按 Rune 官方契约）
+
+- 项目根改为 `--manifest-path` 或从 cwd 向上发现；工具不再依赖 `CARGO_MANIFEST_DIR`，
+  因此可在任意 Rune 项目里运行。
+- `rune` 解析顺序：`$RUNE` → `PATH`（先比对 pin 的 rev）→ 项目内按 rev 缓存的安装 → 按 pin 安装；
+  没有 pin 的项目不尝试安装。
+- `[rune-pkg]` 承载项目 glue：iOS 模板目录/部署版本、Web 模板/字体、图标源与各平台输出、
+  verify 场景/尺寸、`all` 平台列表。上游 `[bundle]`/`[android]` 语义不变。
+- iOS 模板改为递归复制整个目录；Web 支持 `./%LIB%.js` 占位；Windows 清单只在文件存在时校验；
+  Linux 图标/分类可配置。
+- 新增 `cargo pkg size`：打印 `[profile.release]` 与 `out_dir` 各产物体积，缺 `strip` 时提示。
+- release/debug 逐平台实测：mac/windows/linux 传 `--debug`；android 仅 release 传 `--release`；
+  iOS/wasm 只切 cargo profile。`--release` 与 `--debug` 同时给直接报错。
+- 通用项目实测：临时 `Cargo.toml` + `rune.toml`（name=demo-app、lib=demo_core）下，
+  `ios/wasm/size/all --dry-run` 均按新身份与路径输出，不依赖仓库内布局。

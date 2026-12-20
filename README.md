@@ -113,7 +113,8 @@ cargo pkg-all                           # = cargo pkg all          四平台依�
 # 维护
 cargo pkg-version [X.Y.Z]               # 不带参数查版本；带参数同步 Cargo.toml / iOS / Android
 cargo pkg-icons                         # 从 assets/icon-1024.png 重生成各平台图标（需 macOS）
-cargo pkg-verify                        # cargo test + 三个场景的快照体检
+cargo pkg-verify                        # cargo test + [rune-pkg] 配置的场景快照
+cargo pkg size                          # release profile 与 dist/ 产物体积
 
 # 需要单次改参数时用完整命令（五平台开关形状一致：[-o DIR] [--debug] [--dry-run]）
 cargo pkg mac     [--dmg] [-o DIR]
@@ -125,10 +126,15 @@ cargo pkg ios     [-o DIR]
 
 `cargo pkg` 定义在 `.cargo/config.toml`，等价于
 `cargo run --quiet --manifest-path tools/rune-pkg/Cargo.toml --`；`cargo pkg --help` 列出全部子命令。
+在其它目录打包时加 `--manifest-path <Cargo.toml>`。
 
 打包本体不自研：macOS / Windows / Linux 交给 Rune 官方 CLI 的 `rune bundle`，Android 交给 `rune android build`
-（配置在 `rune.toml`）。`cargo pkg` 只负责定位/安装与 `Cargo.toml` 同 rev 的 `rune`（装进 `target/rune-cli`，
-按 rev 记账、不依赖 PATH）、补齐本机工具链环境、维护版本号唯一来源。首次打包会多花 1–2 分钟编译这个 CLI。
+（配置在 `rune.toml` 的 `[bundle]` / `[android]`）。`cargo pkg` 只负责编排与项目 glue：`rune` 依次取
+`$RUNE`、`PATH`（先比对项目 pin 的 rev）、项目内 `target/rune-cli` 缓存、按 rev 安装；iOS/Web 模板、
+图标源、verify 场景与 `all` 平台列表放在 `rune.toml` 的 `[rune-pkg]`。
+
+`cargo pkg size` 报告 `[profile.release]` 与 `dist/` 各产物体积；完整配置与 release/debug 对照见
+[docs/rune-pkg.md](docs/rune-pkg.md)。
 
 “哪些能力该进 Rune、哪些留作项目 glue、通用化怎么切片”的边界与依赖预算见
 [`docs/packaging-tool.md`](docs/packaging-tool.md)。
@@ -396,7 +402,7 @@ src/
   ui.rs           与业务无关的排版、金额格式化等小工具
   icons.rs        线性图标
 assets/           图标源（icon.svg）、1024 源 PNG、运行时 256 PNG
-docs/             README 截图
+docs/             设计说明与 README 截图
 packaging/
   macos/          AppIcon.icns
   android/        AndroidManifest.xml、res/mipmap-*
