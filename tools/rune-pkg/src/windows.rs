@@ -57,12 +57,21 @@ pub(crate) fn windows(root: &Path, args: &[String]) -> Result<(), String> {
     argv.push(layout.dir().to_string_lossy().into_owned());
 
     let explicit_bin = required_value(&args, "--bin-path")?;
-    let bundled = explicit_bin
+    let mut bundled = explicit_bin
         .map(PathBuf::from)
         .or_else(|| exe.is_file().then(|| exe.clone()));
-    // Fallback path: build in place once when the exe is missing (via cargo-xwin on
-    // macOS/Linux); leave an existing exe untouched.
-    let mut bundled = bundled;
+    // A prebuilt exe can predate the current `.ico`/`.manifest`; Cargo only notices when it
+    // runs, and this command deliberately skips the build for an existing artifact. Compare
+    // the embedded resources so a restyled icon can never ship inside a stale exe.
+    if explicit_bin.is_none()
+        && !dry_run
+        && let Some(bin) = &bundled
+        && windows_resources_stale(root, bin, &cfg)?
+    {
+        bundled = None;
+    }
+    // Fallback path: build in place once when the exe is missing or its resources are stale
+    // (via cargo-xwin on macOS/Linux).
     if bundled.is_none() && !dry_run {
         let (program, plan) = windows_build_plan(profile, triple);
         let borrow: Vec<&str> = plan.iter().map(String::as_str).collect();
@@ -123,11 +132,12 @@ pub(crate) fn windows_build_plan(profile: &str, triple: &str) -> (String, Vec<St
     }
 }
 
-/// Validate the exe before packaging: the resource tree must yield RT_MANIFEST/1, and its
-/// contents must match the source manifest byte for byte. Without the language-level resource
-/// tree (older `.rsrc` generators only wrote the type -> name -> data two levels), Windows
-/// can't find the icons or the manifest; when the manifest doesn't take effect, the static
-/// import of `TaskDialogIndirect` makes the process fail at load time (0xC0000139).
+/// Validate the exe before packaging: the resource tree must yield `RT_MANIFEST/1` and an
+/// `RT_ICON` set, and both must match the source files byte for byte. Without the language-level
+/// resource tree (older `.rsrc` generators only wrote the type -> name -> data two levels),
+/// Windows can't find the icons or the manifest; when the manifest doesn't take effect, the
+/// static import of `TaskDialogIndirect` makes the process fail at load time (0xC0000139),
+/// and stale icon payloads make Explorer, the taskbar, and the installer show old artwork.
 pub(crate) fn check_windows_bin(root: &Path, bin: &Path) -> Result<(), String> {
     let bytes = fs::read(bin).map_err(|err| format!("{}: {err}", bin.display()))?;
     let manifest = embedded_manifest(&bytes).ok_or_else(|| {
@@ -139,19 +149,62 @@ pub(crate) fn check_windows_bin(root: &Path, bin: &Path) -> Result<(), String> {
     })?;
     let cfg = load_config(root)?;
     let path = win_asset(root, &cfg.windows.manifest, &cfg.bin, "manifest");
-    if !path.is_file() {
-        return Ok(());
+    if path.is_file() {
+        let manifest_path = path.display().to_string();
+        let expected = fs::read(&path).map_err(|err| format!("{manifest_path}: {err}"))?;
+        if manifest != expected.as_slice() {
+            return Err(format!(
+                "the manifest in {} differs from {manifest_path}: comctl32 v6 won't take effect, \
+                 rerun `cargo xwin build --release --target {WINDOWS_TRIPLE}`",
+                bin.display()
+            ));
+        }
     }
-    let manifest_path = path.display().to_string();
-    let expected = fs::read(&path).map_err(|err| format!("{manifest_path}: {err}"))?;
-    if manifest != expected.as_slice() {
-        return Err(format!(
-            "the manifest in {} differs from {manifest_path}: comctl32 v6 won't take effect, \
-             rerun `cargo xwin build --release --target {WINDOWS_TRIPLE}`",
-            bin.display()
-        ));
+    let icon = win_asset(root, &cfg.windows.icon, &cfg.bin, "ico");
+    if icon.is_file() {
+        let icon_path = icon.display().to_string();
+        let icon_bytes = fs::read(&icon).map_err(|err| format!("{icon_path}: {err}"))?;
+        let expected = ico_payloads(&icon_bytes)?;
+        let found = embedded_icon_payloads(&bytes).ok_or_else(|| {
+            format!(
+                "no RT_ICON group in {} (Explorer and the taskbar would fall back to a generic \
+                 icon): rerun `cargo xwin build --release --target {WINDOWS_TRIPLE}`",
+                bin.display()
+            )
+        })?;
+        if found != expected {
+            return Err(format!(
+                "the icons in {} differ from {icon_path}: Explorer, the taskbar, and the \
+                 installer would show stale artwork, rerun `cargo xwin build --release --target \
+                 {WINDOWS_TRIPLE}`",
+                bin.display()
+            ));
+        }
     }
     Ok(())
+}
+
+/// Whether the exe's baked-in Windows resources no longer match the packaging sources.
+/// `cargo pkg windows` reuses an existing exe instead of rebuilding, so an icon restyle that
+/// was only picked up by `cargo pkg icons` would otherwise ship the previous artwork forever.
+fn windows_resources_stale(root: &Path, bin: &Path, cfg: &Config) -> Result<bool, String> {
+    let bytes = fs::read(bin).map_err(|err| format!("{}: {err}", bin.display()))?;
+    let manifest = win_asset(root, &cfg.windows.manifest, &cfg.bin, "manifest");
+    if manifest.is_file() {
+        let manifest_path = manifest.display().to_string();
+        let expected = fs::read(&manifest).map_err(|err| format!("{manifest_path}: {err}"))?;
+        if embedded_manifest(&bytes) != Some(expected.as_slice()) {
+            return Ok(true);
+        }
+    }
+    let icon = win_asset(root, &cfg.windows.icon, &cfg.bin, "ico");
+    if icon.is_file() {
+        let icon_path = icon.display().to_string();
+        let icon_bytes = fs::read(&icon).map_err(|err| format!("{icon_path}: {err}"))?;
+        let expected = ico_payloads(&icon_bytes)?;
+        return Ok(embedded_icon_payloads(&bytes).as_deref() != Some(expected.as_slice()));
+    }
+    Ok(false)
 }
 
 /// Manifest payload inside a resource section data entry: only the standard
@@ -164,29 +217,11 @@ pub(crate) fn entry_is_dir(target: u32) -> bool {
 pub(crate) fn embedded_manifest(bytes: &[u8]) -> Option<&[u8]> {
     let (sections, rsrc_rva) = pe_layout(bytes)?;
     let rsrc = rva_to_offset(&sections, rsrc_rva)?;
-    let entry = |dir: usize, want: u32| -> Option<(usize, bool)> {
-        let at = rsrc.checked_add(dir)?;
-        // NumberOfIdEntries is the count of numeric-id entries (+12 is the count of named ones).
-        let count = usize::from(read_u16(bytes, at.checked_add(14)?)?);
-        (0..count).find_map(|i| {
-            let rec = at.checked_add(16)?.checked_add(8usize.checked_mul(i)?)?;
-            let id = read_u32(bytes, rec)?;
-            if id != want {
-                return None;
-            }
-            let target = read_u32(bytes, rec.checked_add(4)?)?;
-            Some((
-                usize::try_from(target & 0x7fff_ffff).ok()?,
-                entry_is_dir(target),
-            ))
-        })
-    };
-
-    let (types, is_dir) = entry(0, 24)?;
+    let (types, is_dir) = resource_dir_entry(bytes, rsrc, 0, 24)?;
     if !is_dir {
         return None;
     }
-    let (names, is_dir) = entry(types, 1)?;
+    let (names, is_dir) = resource_dir_entry(bytes, rsrc, types, 1)?;
     if !is_dir {
         return None;
     }
@@ -206,6 +241,130 @@ pub(crate) fn embedded_manifest(bytes: &[u8]) -> Option<&[u8]> {
     let size = usize::try_from(read_u32(bytes, leaf.checked_add(4)?)?).ok()?;
     let offset = rva_to_offset(&sections, data_rva)?;
     bytes.get(offset..offset.checked_add(size)?)
+}
+
+/// One numeric-id entry of a resource directory: the offset relative to the resource section
+/// and whether it points to a subdirectory (high bit of the target) or to a data entry.
+fn resource_dir_entry(bytes: &[u8], rsrc: usize, dir: usize, want: u32) -> Option<(usize, bool)> {
+    let at = rsrc.checked_add(dir)?;
+    // NumberOfIdEntries counts the numeric-id entries (+12 counts the named ones).
+    let count = usize::from(read_u16(bytes, at.checked_add(14)?)?);
+    (0..count).find_map(|i| {
+        let rec = at.checked_add(16)?.checked_add(8usize.checked_mul(i)?)?;
+        if read_u32(bytes, rec)? != want {
+            return None;
+        }
+        let target = read_u32(bytes, rec.checked_add(4)?)?;
+        Some((
+            usize::try_from(target & 0x7fff_ffff).ok()?,
+            entry_is_dir(target),
+        ))
+    })
+}
+
+/// Every `RT_ICON` payload in the resource tree, all names and languages included, sorted so it
+/// can be compared with the `.ico` directory regardless of resource-id order.
+pub(crate) fn embedded_icon_payloads(bytes: &[u8]) -> Option<Vec<&[u8]>> {
+    let (sections, rsrc_rva) = pe_layout(bytes)?;
+    let rsrc = rva_to_offset(&sections, rsrc_rva)?;
+    let (types, is_dir) = resource_dir_entry(bytes, rsrc, 0, 3)?;
+    if !is_dir {
+        return None;
+    }
+    let type_dir = rsrc.checked_add(types)?;
+    let count = usize::from(read_u16(bytes, type_dir.checked_add(14)?)?);
+    let mut payloads = Vec::new();
+    for i in 0..count {
+        let rec = type_dir
+            .checked_add(16)?
+            .checked_add(8usize.checked_mul(i)?)?;
+        collect_payloads(
+            bytes,
+            &sections,
+            rsrc,
+            read_u32(bytes, rec.checked_add(4)?)?,
+            0,
+            &mut payloads,
+        )?;
+    }
+    payloads.sort_unstable();
+    Some(payloads)
+}
+
+/// Walk from a directory entry down to its data entries. A generator that omits the language
+/// level points straight at the data entry; both shapes are accepted.
+fn collect_payloads<'a>(
+    bytes: &'a [u8],
+    sections: &[PeSection],
+    rsrc: usize,
+    target: u32,
+    depth: u8,
+    out: &mut Vec<&'a [u8]>,
+) -> Option<()> {
+    // A malformed directory that points at itself must not recurse forever.
+    if depth > 8 {
+        return None;
+    }
+    if !entry_is_dir(target) {
+        out.push(resource_payload(bytes, sections, rsrc, target)?);
+        return Some(());
+    }
+    let dir = rsrc.checked_add(usize::try_from(target & 0x7fff_ffff).ok()?)?;
+    let count = usize::from(read_u16(bytes, dir.checked_add(14)?)?);
+    for i in 0..count {
+        let rec = dir.checked_add(16)?.checked_add(8usize.checked_mul(i)?)?;
+        collect_payloads(
+            bytes,
+            sections,
+            rsrc,
+            read_u32(bytes, rec.checked_add(4)?)?,
+            depth + 1,
+            out,
+        )?;
+    }
+    Some(())
+}
+
+/// The payload behind a data entry: a pointer into the section that holds the bytes.
+fn resource_payload<'a>(
+    bytes: &'a [u8],
+    sections: &[PeSection],
+    rsrc: usize,
+    target: u32,
+) -> Option<&'a [u8]> {
+    let leaf = rsrc.checked_add(usize::try_from(target & 0x7fff_ffff).ok()?)?;
+    let data_rva = read_u32(bytes, leaf)?;
+    let size = usize::try_from(read_u32(bytes, leaf.checked_add(4)?)?).ok()?;
+    let offset = rva_to_offset(sections, data_rva)?;
+    bytes.get(offset..offset.checked_add(size)?)
+}
+
+/// The image payloads of an `.ico` directory, sorted like `embedded_icon_payloads` so the two
+/// sets can be compared byte for byte.
+pub(crate) fn ico_payloads(bytes: &[u8]) -> Result<Vec<&[u8]>, String> {
+    let count = usize::from(read_u16(bytes, 4).ok_or("ICO 目录被截断")?);
+    if count == 0 {
+        return Err("ICO 里没有图像".into());
+    }
+    let mut payloads = Vec::with_capacity(count);
+    for i in 0..count {
+        let at = 6 + 16 * i;
+        let truncated = || format!("ICO 第 {i} 项目录被截断");
+        let size = usize::try_from(read_u32(bytes, at + 8).ok_or_else(truncated)?)
+            .map_err(|_| format!("ICO 第 {i} 张图的尺寸超出 usize"))?;
+        let offset = usize::try_from(read_u32(bytes, at + 12).ok_or_else(truncated)?)
+            .map_err(|_| format!("ICO 第 {i} 张图的偏移超出 usize"))?;
+        let end = offset
+            .checked_add(size)
+            .ok_or_else(|| format!("ICO 第 {i} 张图的数据越界"))?;
+        payloads.push(
+            bytes
+                .get(offset..end)
+                .ok_or_else(|| format!("ICO 第 {i} 张图的数据越界"))?,
+        );
+    }
+    payloads.sort_unstable();
+    Ok(payloads)
 }
 
 fn read_le<const N: usize>(bytes: &[u8], at: usize) -> Option<[u8; N]> {

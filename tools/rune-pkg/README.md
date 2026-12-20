@@ -267,7 +267,7 @@ Android's upstream dry-run also validates `kotlinc`.
 | Command | Description |
 |---|---|
 | `mac [--dmg]` | `.app`; `--dmg` also produces the drag-to-install image |
-| `windows [--target TRIPLE]` | zip + setup.exe; when the exe is missing, `cargo xwin` cross-compiles |
+| `windows [--target TRIPLE]` | zip + setup.exe; cross-compiles when the exe is missing or its embedded resources are stale |
 | `linux [--target TRIPLE]` | deb; on non-Linux hosts `cargo zigbuild` runs first |
 | `android [--abi ABI]` | APK |
 | `ios` | static library, xcframework, Xcode template, zip |

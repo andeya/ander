@@ -85,6 +85,10 @@ fn pe_with_manifest_entries(manifest: &[u8], with_language: bool, prefix: usize)
     put(&mut rsrc, leaf + 4, manifest.len() as u32);
     rsrc[blob..blob + manifest.len()].copy_from_slice(manifest);
 
+    pe_with_rsrc(rsrc)
+}
+
+fn pe_with_rsrc(rsrc: Vec<u8>) -> Vec<u8> {
     let raw = 0x400usize;
     let mut pe = vec![0u8; raw];
     pe[0x3c..0x40].copy_from_slice(&0x40u32.to_le_bytes());
@@ -106,6 +110,66 @@ fn pe_with_manifest_entries(manifest: &[u8], with_language: bool, prefix: usize)
     pe[table + 20..table + 24].copy_from_slice(&(raw as u32).to_le_bytes());
     pe.extend(rsrc);
     pe
+}
+
+/// An `.rsrc` section with RT_ICON frames laid out exactly like `build.rs`: root -> type ->
+/// name -> language -> data entry. Each frame becomes icon resource 1..=n.
+fn icons_rsrc(frames: &[&[u8]]) -> Vec<u8> {
+    fn put(bytes: &mut [u8], at: usize, value: u32) {
+        bytes[at..at + 4].copy_from_slice(&value.to_le_bytes());
+    }
+    let n = frames.len();
+    let type_dir = 16 + 8 * n;
+    let first_name = type_dir + 16 + 8 * n;
+    let name_dirs: Vec<usize> = (0..n).map(|i| first_name + 24 * i).collect();
+    let leaf_base = first_name + 24 * n;
+    let mut cursor = (leaf_base + 16 * n + 3) & !3;
+    let mut blobs = Vec::with_capacity(n);
+    for frame in frames {
+        blobs.push(cursor);
+        cursor = (cursor + frame.len() + 3) & !3;
+    }
+    let mut rsrc = vec![0u8; cursor];
+    rsrc[14..16].copy_from_slice(&(n as u16).to_le_bytes());
+    put(&mut rsrc, 16, 3);
+    put(&mut rsrc, 20, 0x8000_0000 | type_dir as u32);
+    rsrc[type_dir + 14..type_dir + 16].copy_from_slice(&(n as u16).to_le_bytes());
+    for i in 0..n {
+        put(&mut rsrc, type_dir + 16 + 8 * i, i as u32 + 1);
+        put(
+            &mut rsrc,
+            type_dir + 20 + 8 * i,
+            0x8000_0000 | name_dirs[i] as u32,
+        );
+        let name = name_dirs[i];
+        rsrc[name + 14..name + 16].copy_from_slice(&1u16.to_le_bytes());
+        put(&mut rsrc, name + 16, 1033);
+        put(&mut rsrc, name + 20, (leaf_base + 16 * i) as u32);
+        let leaf = leaf_base + 16 * i;
+        put(&mut rsrc, leaf, 0x1000 + blobs[i] as u32);
+        put(&mut rsrc, leaf + 4, frames[i].len() as u32);
+        rsrc[blobs[i]..blobs[i] + frames[i].len()].copy_from_slice(frames[i]);
+    }
+    rsrc
+}
+
+/// Minimal ICO directory with PNG-ish payloads; only the offsets and sizes matter here.
+fn ico_bytes(frames: &[&[u8]]) -> Vec<u8> {
+    let mut ico = vec![0u8; 6 + 16 * frames.len()];
+    ico[2..4].copy_from_slice(&1u16.to_le_bytes());
+    ico[4..6].copy_from_slice(&(frames.len() as u16).to_le_bytes());
+    let mut offset = 6 + 16 * frames.len();
+    for (i, frame) in frames.iter().enumerate() {
+        let at = 6 + 16 * i;
+        ico[at] = 16;
+        ico[at + 1] = 16;
+        ico[at + 6..at + 8].copy_from_slice(&32u16.to_le_bytes());
+        ico[at + 8..at + 12].copy_from_slice(&(frame.len() as u32).to_le_bytes());
+        ico[at + 12..at + 16].copy_from_slice(&(offset as u32).to_le_bytes());
+        ico.extend_from_slice(frame);
+        offset += frame.len();
+    }
+    ico
 }
 
 #[test]
@@ -163,6 +227,25 @@ fn windows_manifest_is_read_through_the_language_level() {
     let mut cut = good;
     cut.truncate(0x150);
     assert_eq!(embedded_manifest(&cut), None);
+}
+
+#[test]
+fn windows_icon_resources_are_compared_with_the_ico() {
+    let old = [b"old-16".as_slice(), b"old-256".as_slice()];
+    let new = [b"new-16".as_slice(), b"new-256".as_slice()];
+    let ico_file = ico_bytes(&new);
+    let ico = ico_payloads(&ico_file).unwrap();
+    assert_eq!(ico, vec![new[0], new[1]]);
+    // The resource walk only finds icons if the high bit is read from the target, and if the
+    // language level is descended into: this is the shape `build.rs` writes.
+    let fresh = pe_with_rsrc(icons_rsrc(&new));
+    assert_eq!(embedded_icon_payloads(&fresh), Some(ico.clone()));
+    // The regression being guarded: an exe built before the icon restyle carries the old
+    // frames, so packaging must not treat it as fresh.
+    let stale = pe_with_rsrc(icons_rsrc(&old));
+    assert_ne!(embedded_icon_payloads(&stale), Some(ico));
+    assert_eq!(embedded_icon_payloads(&pe_with_manifest(b"x", true)), None);
+    assert!(ico_payloads(&[0u8; 4]).is_err());
 }
 
 #[test]
