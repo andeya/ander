@@ -22,8 +22,14 @@ out_dir = "dist"
 
 # rune-pkg 自己的项目 glue（Rune 官方 CLI 不读这段）；未写的项用工具默认值。
 [rune-pkg]
-icon_source = "assets/icon-1024.png"
-win_icon = "packaging/windows/ander.ico"
-win_manifest = "packaging/windows/ander.manifest"
-verify_scenes = ["home", "settings", "rent"]
 all = ["mac", "windows", "android", "ios"]
+
+[rune-pkg.icons]
+source = "assets/icon-1024.png"
+
+[rune-pkg.windows]
+icon = "packaging/windows/ander.ico"
+manifest = "packaging/windows/ander.manifest"
+
+[rune-pkg.verify]
+scenes = ["home", "settings", "rent"]

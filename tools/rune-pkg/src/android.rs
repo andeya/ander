@@ -6,8 +6,19 @@ use crate::prelude::*;
 
 /// Android：`rune android build`。清单/资源/ABI/输出目录来自 `rune.toml` 的 `[android]`。
 pub(crate) fn android(root: &Path, args: &[String]) -> Result<(), String> {
+    let cfg = load_config(root)?;
+    let profile = profile_of(args)?.dir();
+    let (args, out) = take_out(args)?;
+    let layout = Layout::new(root, &cfg, Platform::Android, out.as_deref(), profile);
+    let mut argv = android_args(&args)?;
+    argv.push("--out-dir".into());
+    argv.push(layout.dir().to_string_lossy().into_owned());
     let envs = kotlin_env(root)?;
-    rune(root, &android_args(args)?, &envs)
+    rune(root, &argv, &envs)?;
+    if !args.iter().any(|a| a == "--dry-run") {
+        layout.record(&cfg)?;
+    }
+    Ok(())
 }
 
 /// 上游只有 `--release`，debug 就是不传；`--debug` 不能原样转发（它会报 unknown）。

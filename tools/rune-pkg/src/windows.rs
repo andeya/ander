@@ -7,7 +7,7 @@ use crate::prelude::*;
 
 pub(crate) const WINDOWS_TRIPLE: &str = "x86_64-pc-windows-msvc";
 
-/// `[rune-pkg]` 显式路径优先，否则按 bin 名落到约定目录。
+/// `[rune-pkg.windows]` 显式路径优先，否则按 bin 名落到约定目录。
 pub(crate) fn win_asset(root: &Path, configured: &str, bin: &str, ext: &str) -> PathBuf {
     if configured.is_empty() {
         root.join(format!("packaging/windows/{bin}.{ext}"))
@@ -18,10 +18,12 @@ pub(crate) fn win_asset(root: &Path, configured: &str, bin: &str, ext: &str) -> 
 
 /// Windows：交叉编译产物存在时直接打包，否则交给 rune 在当前主机上构建。
 pub(crate) fn windows(root: &Path, args: &[String]) -> Result<(), String> {
-    let cfg = bundle_config(root)?;
+    let cfg = load_config(root)?;
     let profile = profile_of(args)?.dir();
+    let (args, out) = take_out(args)?;
+    let layout = Layout::new(root, &cfg, Platform::Windows, out.as_deref(), profile);
     let dry_run = args.iter().any(|a| a == "--dry-run");
-    let triple = required_value(args, "--target")?.unwrap_or(WINDOWS_TRIPLE);
+    let triple = required_value(&args, "--target")?.unwrap_or(WINDOWS_TRIPLE);
     let exe = root
         .join("target")
         .join(triple)
@@ -44,13 +46,15 @@ pub(crate) fn windows(root: &Path, args: &[String]) -> Result<(), String> {
         argv.push("win-zip,win-setup".to_string());
     }
     // `--release` 是 bundle 的默认 profile，上游不认这个开关；其余原样传。
-    for arg in args {
+    for arg in &args {
         if arg != "--release" {
             argv.push(arg.to_string());
         }
     }
+    argv.push("--out-dir".to_string());
+    argv.push(layout.dir().to_string_lossy().into_owned());
 
-    let explicit_bin = required_value(args, "--bin-path")?;
+    let explicit_bin = required_value(&args, "--bin-path")?;
     let bundled = explicit_bin
         .map(PathBuf::from)
         .or_else(|| exe.is_file().then(|| exe.clone()));
@@ -81,13 +85,17 @@ pub(crate) fn windows(root: &Path, args: &[String]) -> Result<(), String> {
         .iter()
         .any(|a| a == "--icon" || a.starts_with("--icon="))
     {
-        let icon = win_asset(root, &cfg.paths.win_icon, &cfg.bin, "ico");
+        let icon = win_asset(root, &cfg.windows.icon, &cfg.bin, "ico");
         if icon.is_file() {
             argv.push("--icon".to_string());
             argv.push(icon.to_string_lossy().into_owned());
         }
     }
-    rune(root, &argv, &[])
+    rune(root, &argv, &[])?;
+    if !dry_run {
+        layout.record(&cfg)?;
+    }
+    Ok(())
 }
 
 /// 缺 exe 时的编译命令：Windows 主机直接 `cargo build`，其它主机用 `cargo xwin`。
@@ -120,9 +128,13 @@ pub(crate) fn check_windows_bin(root: &Path, bin: &Path) -> Result<(), String> {
             bin.display()
         )
     })?;
-    let manifest_path = format!("packaging/windows/{}.manifest", bundle_config(root)?.bin);
-    let expected =
-        fs::read(root.join(&manifest_path)).map_err(|err| format!("{manifest_path}: {err}"))?;
+    let cfg = load_config(root)?;
+    let path = win_asset(root, &cfg.windows.manifest, &cfg.bin, "manifest");
+    if !path.is_file() {
+        return Ok(());
+    }
+    let manifest_path = path.display().to_string();
+    let expected = fs::read(&path).map_err(|err| format!("{manifest_path}: {err}"))?;
     if manifest != expected.as_slice() {
         return Err(format!(
             "{} 里的清单与 {manifest_path} 不一致：comctl32 v6 不会生效，\

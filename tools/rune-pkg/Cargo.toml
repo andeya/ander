@@ -1,8 +1,15 @@
 [package]
-name = "rune-pkg"
+name = "cargo-rune-pkg"
 version = "0.1.0"
 edition = "2024"
-publish = false
+description = "Cargo subcommand for packaging Rune applications on macOS, Windows, Linux, Android, iOS and Web"
+license = "MIT"
+repository = "https://github.com/andeya/ander"
+readme = "README.md"
+# `cargo rune-pkg` 安装后直接可用：Cargo 在 PATH 里找 `cargo-rune-pkg`。
+[[bin]]
+name = "cargo-rune-pkg"
+path = "src/main.rs"
 
 # 独立包：不进 ander 的依赖图，`cargo build` 不会编译它。
 # 打包工具本体：`cargo pkg` 的别名指向这里。

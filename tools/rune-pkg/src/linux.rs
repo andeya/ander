@@ -6,7 +6,11 @@ use crate::prelude::*;
 
 /// Linux：Linux 主机直跑，其它主机先 zigbuild 出 ELF 再让 rune 打包。
 pub(crate) fn linux(root: &Path, args: &[String]) -> Result<(), String> {
+    let cfg = load_config(root)?;
     let profile = profile_of(args)?;
+    let (args, out) = take_out(args)?;
+    let args = &args;
+    let layout = Layout::new(root, &cfg, Platform::Linux, out.as_deref(), profile.dir());
     let target_given = args
         .iter()
         .any(|a| a == "--target" || a.starts_with("--target="));
@@ -24,25 +28,26 @@ pub(crate) fn linux(root: &Path, args: &[String]) -> Result<(), String> {
     let mut argv = vec!["bundle".to_string()];
     argv.extend(linux_formats(args));
     argv.extend(args.iter().filter(|a| *a != "--release").cloned());
+    argv.push("--out-dir".into());
+    argv.push(layout.dir().to_string_lossy().into_owned());
     if cross && !target_given {
         argv.push("--target".into());
         argv.push(target.clone().unwrap_or_default());
     }
     // rune.toml 的图标/分类是 macOS 的 .icns 与 UTI；Linux 桌面要 png/svg 与 FreeDesktop 分类。
-    let cfg = bundle_config(root)?;
     if !args
         .iter()
         .any(|a| a == "--icon" || a.starts_with("--icon="))
     {
         argv.push("--icon".into());
-        argv.push(cfg.paths.linux_icon.clone());
+        argv.push(cfg.linux.icon.clone());
     }
     if !args
         .iter()
         .any(|a| a == "--category" || a.starts_with("--category="))
     {
         argv.push("--category".into());
-        argv.push(cfg.paths.linux_category.clone());
+        argv.push(cfg.linux.category.clone());
     }
     let arch = target
         .as_deref()
@@ -63,9 +68,9 @@ pub(crate) fn linux(root: &Path, args: &[String]) -> Result<(), String> {
             );
         }
         if linux_wants_deb(args) {
-            let out_dir = linux_out_dir(args).unwrap_or_else(|| default_out_dir(root));
             println!(
-                "预计产物：{out_dir}/{}（目录取 rune.toml 的 [bundle] out_dir，-o 可覆盖）",
+                "预计产物：{}/{}（平台目录由 rune-pkg 统一）",
+                layout.dir().display(),
                 deb_artifact_name(root, arch)?
             );
         }
@@ -82,8 +87,8 @@ pub(crate) fn linux(root: &Path, args: &[String]) -> Result<(), String> {
         argv.push(bin);
     }
     rune(root, &argv, &[])?;
-    let out_dir = linux_out_dir(args).unwrap_or_else(|| default_out_dir(root));
-    let dir = root.join(&out_dir);
+    layout.record(&cfg)?;
+    let dir = layout.dir();
     if linux_wants_deb(args) {
         let deb = dir.join(deb_artifact_name(root, arch)?);
         if deb.is_file() {
@@ -119,15 +124,6 @@ pub(crate) fn linux_wants_deb(args: &[String]) -> bool {
     deb
 }
 
-/// Linux 的 `-o/--out-dir` 覆盖；没给就用 `rune.toml` 里的 `dist`。
-pub(crate) fn linux_out_dir(args: &[String]) -> Option<String> {
-    required_value(args, "--out-dir")
-        .ok()
-        .flatten()
-        .or_else(|| required_value(args, "-o").ok().flatten())
-        .map(str::to_owned)
-}
-
 /// 跨平台打 Linux 包要先 `cargo zigbuild` 出 ELF，再让 rune 直接打包这份二进制。
 pub(crate) fn build_linux_cross(
     root: &Path,
@@ -143,7 +139,7 @@ pub(crate) fn build_linux_cross(
     if !in_path("cargo-zigbuild") {
         return Err("缺少 cargo-zigbuild：cargo install cargo-zigbuild --locked".into());
     }
-    let cfg = bundle_config(root)?;
+    let cfg = load_config(root)?;
     let mut args = vec!["zigbuild".to_string(), "--bin".into(), cfg.bin.clone()];
     args.extend(["--target".to_string(), triple.to_string()]);
     if profile == "release" {
@@ -155,7 +151,7 @@ pub(crate) fn build_linux_cross(
 
 /// `rune bundle --format deb` 的产物名：`<包名>_<版本>_<deb 架构>.deb`。
 pub(crate) fn deb_artifact_name(root: &Path, arch: &str) -> Result<String, String> {
-    let cfg = bundle_config(root)?;
+    let cfg = load_config(root)?;
     deb_file_name(&cfg.package, &cfg.version, arch)
         .ok_or_else(|| format!("Rune 的 deb 不支持 {arch} 架构"))
 }

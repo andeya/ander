@@ -11,9 +11,9 @@ use crate::prelude::*;
 
 /// 测试 + 配置里列出的无头场景；快照强制 CPU 渲染（老 macOS 的 Metal 探测会崩）。
 pub(crate) fn verify(root: &Path) -> Result<(), String> {
-    let cfg = bundle_config(root)?;
+    let cfg = load_config(root)?;
     run("cargo", &["test"], root)?;
-    if cfg.paths.verify_scenes.is_empty() {
+    if cfg.verify.scenes.is_empty() {
         return Ok(());
     }
     // 多个场景共用一个二进制：`cargo run` 每种场景都要再走一遍 cargo 的锁与版本检查。
@@ -22,7 +22,7 @@ pub(crate) fn verify(root: &Path) -> Result<(), String> {
         .join("target/debug")
         .join(format!("{}{}", cfg.bin, env::consts::EXE_SUFFIX));
     let out = std::env::temp_dir();
-    for scene in &cfg.paths.verify_scenes {
+    for scene in &cfg.verify.scenes {
         let png = out.join(format!("{}-verify-{scene}.png", cfg.bin));
         let _ = fs::remove_file(&png);
         let status = Command::new(&bin)
@@ -32,7 +32,7 @@ pub(crate) fn verify(root: &Path) -> Result<(), String> {
                 "--scene",
                 scene,
                 "--size",
-                &cfg.paths.verify_size,
+                &cfg.verify.size,
                 "--scale",
                 "1",
             ])

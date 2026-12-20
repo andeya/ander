@@ -8,10 +8,13 @@
 - Rust 2024；GUI 完全由 [Rune](https://github.com/anomalyco/rune) 原生渲染，无 WebView、无前端工具链。
 - 同一套代码跑 macOS / Windows / Linux / iOS / Android / Web(wasm32)；已实机验证 macOS、Android、iOS。
 - 唯一可变状态是 `src/state.rs` 的 `AppState`；工具是 `src/plugins/` 下的自包含模块。
-- 打包入口是 `cargo pkg`（`tools/rune-pkg`，零第三方依赖），本体转发 `rune bundle` / `rune android build`，
-  只补上游没有的缺口（dmg 拖拽盘、iOS zip/Xcode 模板、Windows 安装向导、图标与版本同步）。
-  工具可在任意项目根运行：`--manifest-path` 指项目，`$RUNE` / `PATH` / 项目缓存依次解析 CLI。
-- 配置：`rune.toml`（`[bundle]`/`[android]` 归 Rune，`[rune-pkg]` 是项目 glue）、
+- 打包入口是标准 Cargo 子命令 `cargo rune-pkg`（`tools/rune-pkg`，package/binary 均为
+  `cargo-rune-pkg`，零第三方依赖）；`cargo install --path tools/rune-pkg` 后无需 alias。
+  本仓库的 `cargo pkg*` 是开发期别名。工具可在任意项目根运行：`--manifest-path` 指项目，
+  `$RUNE` / `PATH` / 项目缓存依次解析 CLI。
+- 产物标准：`<out>/<platform>/`（mac/windows/linux/android/ios/web）+ 每层确定性
+  `manifest.json`；平台内文件名保持上游/安装器约定。`--dry-run` 不建目录、不写清单。
+- 配置：`rune.toml`（`[bundle]`/`[android]` 归 Rune，`[rune-pkg.*]` 是项目 glue）、
   `.cargo/config.toml`（别名）、`Cargo.toml`（profile 与 pin）。
 
 ```sh
@@ -28,6 +31,7 @@ cargo scenes                                      # 列出快照场景
 1. **Rune 版本只有一个来源**：`Cargo.toml` 里 `rune` / `rune-kit` / `rune-update` 三处 `rev` 必须完全相同；
    `Cargo.lock`、README 徽章与正文里的 rev、性能/体积/测试数等数字必须随之同步。
 2. **打包配置只有一个来源**：`rune.toml`。命令行只覆盖单次需要的项，不在 `rune-pkg` 里复制一份默认值。
+   `[rune-pkg.*]` 的未知表/未知键在加载时报错，新增字段必须同步 `tools/rune-pkg/README.md` 的配置表。
 3. **版本号只有一个来源**：`Cargo.toml` 的 `version`。只通过 `cargo pkg version X.Y.Z` 同步各平台清单。
 4. **界面是保留模式**：`view` 只读状态，派生数据（金额、搜索结果）每次现算，不缓存第二份真相；
    空闲帧不重绘。
@@ -37,6 +41,8 @@ cargo scenes                                      # 列出快照场景
 7. 不引入前端工具链（npm/make/Gradle），不给 `tools/rune-pkg` 增加第三方依赖。
 8. 新工具照现有插件模式：`TOOL` 静态 + `State` + `render`，纯计算放 `calc.rs` 并用普通单元测试覆盖；
    注册表与 `load` / `save` 同步更新。
+9. **打包产物只有一个标准**：平台目录、`manifest.json` schema 与 `--dry-run` 行为以
+   `tools/rune-pkg/README.md` 为准；改目录/清单必须同步 README、`docs/rune-pkg.md` 与消费方。
 
 ## Rune 升级流程
 

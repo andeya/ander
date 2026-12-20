@@ -101,7 +101,7 @@ cargo snap out.png --size 1120x736 --theme dark   # = cargo run -- --snap ...
 cargo layout out.json --scene rent                # = cargo run -- --tree ...
 cargo scenes                                      # = cargo run -- --list-scenes
 
-# 打包（默认 release；--debug 调试版；--dry-run 只打计划；-o DIR 改输出目录）
+# 打包（默认 release；--debug 调试版；--dry-run 只打计划；-o DIR 改产物根目录）
 cargo pkg-mac                           # = cargo pkg mac --dmg    .app + 可拖拽 dmg
 cargo pkg-win                           # = cargo pkg windows      zip + setup.exe（缺 exe 自动交叉编译）
 cargo pkg-linux                         # = cargo pkg linux        deb（Linux 本机或 --target 交叉）
@@ -113,7 +113,7 @@ cargo pkg-all                           # = cargo pkg all          四平台依�
 # 维护
 cargo pkg-version [X.Y.Z]               # 不带参数查版本；带参数同步 Cargo.toml / iOS / Android
 cargo pkg-icons                         # 从 assets/icon-1024.png 重生成各平台图标（需 macOS）
-cargo pkg-verify                        # cargo test + [rune-pkg] 配置的场景快照
+cargo pkg-verify                        # cargo test + [rune-pkg.verify] 配置的场景快照
 cargo pkg size                          # release profile 与 dist/ 产物体积
 
 # 需要单次改参数时用完整命令（五平台开关形状一致：[-o DIR] [--debug] [--dry-run]）
@@ -124,16 +124,23 @@ cargo pkg android [--abi ABI] [-o DIR]
 cargo pkg ios     [-o DIR]
 ```
 
-`cargo pkg` 定义在 `.cargo/config.toml`，等价于
-`cargo run --quiet --manifest-path tools/rune-pkg/Cargo.toml --`；`cargo pkg --help` 列出全部子命令。
-在其它目录打包时加 `--manifest-path <Cargo.toml>`。
+`tools/rune-pkg` 是标准 Cargo 子命令 crate（package/binary 均为 `cargo-rune-pkg`）：
+`cargo install --path tools/rune-pkg` 后，任何项目无需 alias 直接 `cargo rune-pkg mac`。
+本仓库的 `cargo pkg` / `cargo pkg-*` 是开发期快捷别名，定义在 `.cargo/config.toml`，等价于
+`cargo run --quiet --manifest-path tools/rune-pkg/Cargo.toml --`。在其它目录打包时加
+`--manifest-path <Cargo.toml>`。
+
+产物按平台分目录：`dist/mac/`、`dist/windows/`、`dist/linux/`、`dist/android/`、`dist/ios/`、
+`dist/web/`；每个平台目录和 `dist/` 根都有确定性 `manifest.json`（文件、字节数、profile）。
+平台内文件名保持上游/安装器约定，不做重命名。
 
 打包本体不自研：macOS / Windows / Linux 交给 Rune 官方 CLI 的 `rune bundle`，Android 交给 `rune android build`
-（配置在 `rune.toml` 的 `[bundle]` / `[android]`）。`cargo pkg` 只负责编排与项目 glue：`rune` 依次取
+（配置在 `rune.toml` 的 `[bundle]` / `[android]`）。`cargo rune-pkg` 只负责编排与项目 glue：`rune` 依次取
 `$RUNE`、`PATH`（先比对项目 pin 的 rev）、项目内 `target/rune-cli` 缓存、按 rev 安装；iOS/Web 模板、
-图标源、verify 场景与 `all` 平台列表放在 `rune.toml` 的 `[rune-pkg]`。
+图标源、verify 场景与 `all` 平台列表放在 `rune.toml` 的 `[rune-pkg.*]`，未知键会在加载时报错。
 
-`cargo pkg size` 报告 `[profile.release]` 与 `dist/` 各产物体积；完整配置与 release/debug 对照见
+`cargo pkg size` 报告 `[profile.release]` 与 `dist/` 各产物体积；完整规范见
+[tools/rune-pkg/README.md](tools/rune-pkg/README.md)，本仓库接入示例见
 [docs/rune-pkg.md](docs/rune-pkg.md)。
 
 “哪些能力该进 Rune、哪些留作项目 glue、通用化怎么切片”的边界与依赖预算见
@@ -141,13 +148,13 @@ cargo pkg ios     [-o DIR]
 
 ## 打包
 
-| 平台 | 命令 | 产物（`dist/`） | 主机要求 |
+| 平台 | 命令 | 产物（`dist/<平台>/`） | 主机要求 |
 |---|---|---|---|
-| macOS | `cargo pkg-mac` | `Ander.app`、`ander-macos-<arch>.dmg` | macOS |
-| Windows | `cargo pkg-win` | `ander-windows-<arch>.zip`、`-setup.exe` | Windows，或任意主机（自动 cargo-xwin） |
-| Linux | `cargo pkg-linux` | `ander_<version>_amd64.deb`（或 `arm64`） | Linux 主机；或任意主机 + zig/cargo-zigbuild（自动 zigbuild） |
-| Android | `cargo pkg-android` | `ander-<abi>.apk` | SDK/NDK/JDK，任意主机 |
-| iOS | `cargo pkg-ios` | `ios/Ander.xcframework`（或 `lib/`）、`Ander-ios.zip` | macOS + Xcode |
+| macOS | `cargo pkg-mac` | `mac/Ander.app`、`mac/ander-macos-<arch>.dmg` | macOS |
+| Windows | `cargo pkg-win` | `windows/ander-windows-<arch>.zip`、`windows/...-setup.exe` | Windows，或任意主机（自动 cargo-xwin） |
+| Linux | `cargo pkg-linux` | `linux/ander_<version>_amd64.deb`（或 `arm64`） | Linux 主机；或任意主机 + zig/cargo-zigbuild（自动 zigbuild） |
+| Android | `cargo pkg-android` | `android/ander-<abi>.apk` | SDK/NDK/JDK，任意主机 |
+| iOS | `cargo pkg-ios` | `ios/Ander.xcframework`（或 `lib/`）、`ios/Ander-ios.zip` | macOS + Xcode |
 | Web | `cargo pkg-wasm` | `web/index.html`、`web/ander.js`、`web/ander_bg.wasm`、`web/*.ttf` | 任意主机 + rustup 的 wasm32 目标 + 同版本的 wasm-bindgen-cli |
 | macOS + Windows + Android + iOS | `cargo pkg-all` | 上述四项 | 上述条件的并集（Linux / Web 需单独跑） |
 
@@ -158,8 +165,8 @@ cargo pkg ios     [-o DIR]
 `AndroidManifest.xml`（`versionCode = major*10000 + minor*100 + patch`）；macOS 的 `Info.plist` 与 Windows
 安装器由 `rune bundle` 现场生成，`cargo pkg mac` 把同一个 versionCode 作为 `--build-version` 传进去。
 
-每次打包都会写 `dist/ander.bundle.json`：每个产物的字节数、`sha256`、`blake3` 与 `target_key`，
-发布时直接贴，不需要自己算校验和。
+`rune bundle` 覆盖的 macOS/Windows/Linux 会写 `dist/<平台>/ander.bundle.json`：每个产物的字节数、`sha256`、`blake3`
+与 `target_key`，发布时直接贴；iOS/Web 的产物索引看同目录的 `manifest.json`。
 
 ### 打包耗时
 
@@ -176,8 +183,8 @@ cargo pkg ios     [-o DIR]
 ### macOS
 
 ```sh
-cargo pkg mac                  # → dist/Ander.app + dist/ander.bundle.json
-cargo pkg mac --dmg            # → 另加 dist/ander-macos-x86_64.dmg
+cargo pkg mac                  # → dist/mac/Ander.app + dist/mac/ander.bundle.json
+cargo pkg mac --dmg            # → 另加 dist/mac/ander-macos-x86_64.dmg
 ```
 
 `--dmg` 走 `cargo pkg` 自己的组装：`rune bundle` 只出 `.app`，然后 `cargo pkg` 铺一个 staging 目录
@@ -215,9 +222,9 @@ cargo pkg mac --dmg --notarize
 
 ```powershell
 cargo pkg windows
-# → dist/ander-windows-x86_64.zip（exe 目录）
-# → dist/ander-windows-x86_64-setup.exe（自解压安装器，认 Authenticode 签名）
-# → dist/ander.bundle.json
+# → dist/windows/ander-windows-x86_64.zip（exe 目录）
+# → dist/windows/ander-windows-x86_64-setup.exe（自解压安装器，认 Authenticode 签名）
+# → dist/windows/ander.bundle.json
 ```
 
 - exe 图标与应用程序清单由 `build.rs` 编进 `.rsrc` 段：图标来自 `packaging/windows/ander.ico`，清单是
@@ -259,11 +266,11 @@ rustup target add x86_64-linux-android    # 模拟器
 `cargo pkg` 会造一个 `target/kotlin-home` 影子目录（`bin/kotlinc` 是 `sh` 包装、`lib` 软链真身）交给上游。
 
 ```sh
-cargo pkg android --abi arm64-v8a                # → dist/ander-arm64-v8a.apk
+cargo pkg android --abi arm64-v8a                # → dist/android/ander-arm64-v8a.apk
 cargo pkg android --abi arm64-v8a --debug        # 调试包（默认 release）
 cargo pkg android --abi arm64-v8a,x86_64         # 一个 universal APK 装两个 ABI
 cargo pkg android --abi arm64-v8a --compact      # R8 压缩 dex + 压缩 .so，体积最小
-adb install -r dist/ander-arm64-v8a.apk
+adb install -r dist/android/ander-arm64-v8a.apk
 ```
 
 `rune android build` 不需要 Gradle：`cargo build --target …` → 校验 `.so` 导出符号与 `DT_NEEDED`（缺库当场报错）
@@ -304,13 +311,13 @@ Xcode 里新建 iOS App，链接上面的静态库与系统框架 `UIKit`、`Qua
 ### Linux
 
 ```sh
-cargo pkg-linux                     # → dist/ander_0.1.0_amd64.deb（默认只出 deb）
+cargo pkg-linux                     # → dist/linux/ander_0.1.0_amd64.deb（默认只出 deb）
 cargo pkg linux --format appimage   # AppImage（需要 appimagetool 在 PATH）
 cargo pkg-linux --dry-run           # 任意主机可看计划与预计路径
 ```
 
-产物目录取 `rune.toml` 的 `[bundle] out_dir = "dist"`，`-o/--out-dir` 可单次覆盖；
-deb 名是 `<包名>_<版本>_<deb 架构>.deb`（x86_64 → `amd64`，aarch64 → `arm64`）。
+产物根取 `rune.toml` 的 `[bundle] out_dir = "dist"`，实际落在 `dist/linux/`；
+`-o/--out-dir` 可单次覆盖根目录。deb 名是 `<包名>_<版本>_<deb 架构>.deb`（x86_64 → `amd64`，aarch64 → `arm64`）。
 Linux 桌面的图标与分类由 `cargo pkg` 覆盖成 `assets/icon.svg` 与 FreeDesktop 的 `Utility`
 （`rune.toml` 里的 `.icns` 和 UTI 只适合 macOS）。
 
@@ -320,7 +327,7 @@ Linux 桌面的图标与分类由 `cargo pkg` 覆盖成 `assets/icon.svg` 与 Fr
 brew install zig                      # 或 pip install ziglang 后把 zig 放进 PATH
 cargo install cargo-zigbuild --locked
 rustup target add x86_64-unknown-linux-gnu
-cargo pkg-linux                       # → dist/ander_0.1.0_amd64.deb
+cargo pkg-linux                       # → dist/linux/ander_0.1.0_amd64.deb
 ```
 
 非 Linux 主机默认交叉到与宿主机同架构的 Linux 目标（x86_64 → x86_64-unknown-linux-gnu，
@@ -408,7 +415,7 @@ packaging/
   android/        AndroidManifest.xml、res/mipmap-*
   ios/            Info.plist、AnderView.swift、AppIcon.appiconset
   windows/        ander.ico、ander.rc（图标经 build.rs 编进 exe 的 .rsrc 段）
-tools/rune-pkg/   cargo pkg 的实现（含上游没有的 iOS 打包）
+tools/rune-pkg/   cargo rune-pkg 的实现与产物规范（含上游没有的 iOS 打包）
 rune.toml         rune bundle / rune android build 的配置
 build.rs          仅 windows 目标：把图标编进 exe 的 .rsrc 段（rc 缺失时内置生成器兜底）
 .cargo/config.toml  cargo 别名
@@ -469,19 +476,19 @@ cargo pkg version 0.2.0
 cargo pkg verify
 cargo pkg mac --release --dmg
 cargo pkg android --abi arm64-v8a --release
-# 3. 打 tag 并上传产物（校验和见 dist/ander.bundle.json）
+# 3. 打 tag 并上传产物（校验和见 dist/<平台>/ander.bundle.json）
 git tag -a v0.2.0 -m "Ander 0.2.0" && git push origin v0.2.0
-gh release create v0.2.0 dist/ander-macos-x86_64.dmg dist/ander-arm64-v8a.apk \
+gh release create v0.2.0 dist/mac/ander-macos-x86_64.dmg dist/android/ander-arm64-v8a.apk \
   --title "Ander 0.2.0" --notes "…"
 ```
 
 | 产物 | 位置 |
 | --- | --- |
-| macOS | `dist/Ander.app`、`dist/ander-macos-x86_64.dmg` |
-| Windows | `dist/ander-windows-x86_64.zip`、`dist/ander-windows-x86_64-setup.exe` |
-| Android | `dist/ander-<abi>.apk`（多 ABI 时是 universal APK） |
+| macOS | `dist/mac/Ander.app`、`dist/mac/ander-macos-x86_64.dmg` |
+| Windows | `dist/windows/ander-windows-x86_64.zip`、`dist/windows/ander-windows-x86_64-setup.exe` |
+| Android | `dist/android/ander-<abi>.apk`（多 ABI 时是 universal APK） |
 | iOS | `dist/ios/Ander-ios.zip`（内含 `Ander.xcframework` 或 `lib/`）+ `dist/ios/Template/`，Xcode Archive → TestFlight |
-| 收据 | `dist/ander.bundle.json`：每个产物的 bytes / sha256 / blake3 |
+| 收据 | `dist/<平台>/ander.bundle.json`（macOS/Windows/Linux）：bytes / sha256 / blake3 |
 
 发布检查单：`cargo pkg verify` 全绿、`cargo clippy` 无新增告警、`cargo pkg version` 后各清单一致、
 macOS 已公证并 staple、Android 用正式 keystore（debug keystore 不能上架）、iOS 用 Distribution 证书 Archive。

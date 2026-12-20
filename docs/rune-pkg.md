@@ -1,74 +1,65 @@
-# rune-pkg：通用 Rune 应用打包器
+# rune-pkg（本仓库用法）
 
-`tools/rune-pkg` 是零第三方依赖的独立 crate，入口仍是 `cargo pkg*`。它只做 Rune 官方 CLI
-没覆盖的编排：iOS xcframework、Web wasm-bindgen 包、dmg 拖拽盘、Windows 清单校验、
-跨目标工具链与图标/版本同步；桌面、Android、deb 等产物一律交给 `rune bundle` /
-`rune android build`，配置与收据语义跟上游一致。
+`tools/rune-pkg` 是独立的 Cargo 子命令 crate（package `cargo-rune-pkg`，二进制
+`cargo-rune-pkg`）。完整的配置/产物规范见
+[tools/rune-pkg/README.md](../tools/rune-pkg/README.md)；本文只记本仓库的接入方式。
 
 ## 运行
 
 ```sh
-cargo pkg mac|windows|linux|android|ios|wasm|all|size|verify ...
-cargo pkg --manifest-path ../app/Cargo.toml mac   # 不在项目根时
-rune-pkg --version
+cargo install --path tools/rune-pkg     # 之后任意项目直接 cargo rune-pkg ...
+cargo pkg                               # 本仓库别名：cargo run --manifest-path tools/rune-pkg/Cargo.toml --
+cargo pkg mac --dmg
 ```
 
-项目根按 `--manifest-path`，否则从当前目录向上找 `Cargo.toml`。`rune` 按以下顺序解析：
+`cargo rune-pkg` 由 Cargo 在 PATH 中查找 `cargo-rune-pkg` 并传入 `rune-pkg` 参数，
+工具会剥掉它；仓库里的 `cargo pkg*` 别名只是开发期快捷方式，不参与安装后的调用。
 
-1. `$RUNE` 指向的可执行文件；
-2. `PATH` 里的 `rune`（若项目 pin 了 rev，先跑 `rune --version` 比对，不匹配则跳过）；
-3. 项目内 `target/rune-cli` 按 rev 缓存的安装；
-4. 项目 `Cargo.toml` pin 了 `anomalyco/rune` 时，从 cargo checkout 安装匹配 rev。
+## 本仓库配置
 
-没有 pin 的项目只走 1/2/3，不会尝试安装。
+```toml
+[bundle]
+name = "Ander"
+bin = "ander"
+out_dir = "dist"
 
-## 配置
+[rune-pkg]
+all = ["mac", "windows", "android", "ios"]
 
-`rune.toml` 仍是唯一配置源，分三层：
+[rune-pkg.icons]
+source = "assets/icon-1024.png"
 
-| 段 | 读取者 | 内容 |
-|---|---|---|
-| `[bundle]` | `rune bundle` | bin/name/id/icon/formats/out_dir/min_macos 等上游字段 |
-| `[android]` | `rune android build` | manifest/res/abis/out_dir 等上游字段 |
-| `[rune-pkg]` | 本工具 | 项目 glue 与打包编排，上游忽略 |
+[rune-pkg.windows]
+icon = "packaging/windows/ander.ico"
+manifest = "packaging/windows/ander.manifest"
 
-`[rune-pkg]` 全部可省略，默认值如下：
+[rune-pkg.verify]
+scenes = ["home", "settings", "rent"]
 
-| 键 | 默认 | 用途 |
-|---|---|---|
-| `ios_template` | `packaging/ios` | 整个目录拷进 Xcode 模板（递归） |
-| `ios_min` | `16.0` | `IPHONEOS_DEPLOYMENT_TARGET` |
-| `web_template` | `packaging/web/index.html` | wasm 页面模板；`./%LIB%.js` 或 `./ander.js` 会改成实际入口 |
-| `web_fonts` | `packaging/web/fonts` | 存在就整份拷到 `index.html` 旁；不存在则跳过 |
-| `icon_source` | `assets/icon.png` | 图标派生的 1024 PNG |
-| `mac_icon` | `packaging/macos/AppIcon.icns` | `icons` 输出 |
-| `win_icon` | 空 → `packaging/windows/<bin>.ico` | Windows 包与 `icons` 输出 |
-| `win_manifest` | 空 → `packaging/windows/<bin>.manifest` | 存在才校验 exe 内嵌清单 |
-| `android_res` | `packaging/android/res` | `icons` 的 mipmap 输出 |
-| `ios_iconset` | `packaging/ios/AppIcon.appiconset` | `icons` 的 1024 输出 |
-| `runtime_icon` | `assets/icon-256.png` | `icons` 的运行时图 |
-| `linux_icon` | `assets/icon.svg` | `rune bundle` 的 Linux 图标覆盖 |
-| `linux_category` | `Utility` | FreeDesktop 分类 |
-| `verify_scenes` | `[]` | `verify` 的无头场景；空则只跑 `cargo test` |
-| `verify_size` | `1120x736` | 快照尺寸 |
-| `all` | `["mac","windows","android","ios"]` | `cargo pkg all` 的平台与顺序 |
+[rune-pkg.ios]
+template = "packaging/ios"       # 默认值，可省略
+min = "16.0"
+```
 
-## release / debug
+`[bundle] out_dir` 是所有平台的产物根；实际目录固定为：
 
-| 平台 | release（默认） | `--debug` |
-|---|---|---|
-| mac / windows / linux | `rune bundle`（不带 `--debug`） | `rune bundle --debug` |
-| android | `rune android build --release` | 不传 `--release`（上游没有 `--debug`） |
-| ios | `cargo build --release`，产物在 `release/` | 不传 `--release`，产物在 `debug/` |
-| wasm | `cargo build --release` + wasm-bindgen | 不传 `--release` |
+```text
+dist/
+  manifest.json
+  mac/      Ander.app、ander-macos-x86_64.dmg、manifest.json
+  windows/  ander-windows-x86_64.zip、...-setup.exe、manifest.json
+  linux/    ander_0.1.0_amd64.deb、manifest.json
+  android/  ander-arm64-v8a.apk、manifest.json
+  ios/      Ander.xcframework、Template、Ander-ios.zip、manifest.json
+  web/      index.html、ander.js、ander_bg.wasm、字体、manifest.json
+```
 
-`--release` 与 `--debug` 同时给会直接报错。工具不覆盖 Cargo profile：release 体积由应用
-`Cargo.toml` 的 `[profile.release]` 决定（本仓库用 `strip=symbols`、`lto=thin`、
-`codegen-units=1`、`panic=abort`）。`cargo pkg size` 展示该 profile 与 `dist/` 每个产物体积，
-缺少 `strip` 时给出提示，便于把体积回归当交付检查。
+旧版本直接写在 `dist/` 根下的产物不会被移动或删除；新构建落在平台子目录。
+`cargo pkg size` 会分别列出这些目录的体积；`dist/manifest.json` 是最近一次成功平台的汇总。
 
-## 非目标
+## 平台脚本的边界
 
-- 不复制 `rune bundle` 的签名/公证/MSIX/AppImage 逻辑，参数原样透传。
-- 不猜项目模板：iOS/Web 的资源路径必须能在 `[rune-pkg]` 改，缺目录只在对应平台报错。
-- 不并行打包：cargo 的全局锁会让并行构建互相等待。
+- `[bundle]` / `[android]` 归 Rune 官方 CLI；rune-pkg 只读取 `name`、`bin`、`out_dir`。
+- 平台内文件名保持上游约定；rune-pkg 不重命名 `.app`、`.deb`、`.apk`，避免破坏签名与安装器。
+- `[rune-pkg]` 的未知键会让打包在配置加载阶段失败，避免拼错后静默用默认值。
+- `--dry-run` 不创建目录、不写清单。

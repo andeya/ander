@@ -7,24 +7,29 @@ use crate::prelude::*;
 
 /// iOS：上游没有对应命令，直接用 rustup 目标 + `xcodebuild -create-xcframework` 出模板。
 pub(crate) fn ios(root: &Path, args: &[String]) -> Result<(), String> {
-    let cfg = bundle_config(root)?;
+    let cfg = load_config(root)?;
     let debug = profile_of(args)? == Profile::Debug;
+    let (args, out_base) = take_out(args)?;
     let mut dry_run = false;
-    let mut out = root.join(&cfg.out_dir);
-    let mut i = 0;
-    while i < args.len() {
-        match args[i].as_str() {
+    for arg in &args {
+        match arg.as_str() {
             "--release" | "--debug" => {}
             "--dry-run" => dry_run = true,
-            "--out" | "--out-dir" | "-o" => {
-                i += 1;
-                let dir = args.get(i).ok_or("--out 需要一个目录")?;
-                out = root.join(dir);
+            other => {
+                return Err(format!(
+                    "未知参数 `{other}`（cargo rune-pkg ios --help 看用法）"
+                ));
             }
-            other => return Err(format!("未知参数 `{other}`（cargo pkg ios --help 看用法）")),
         }
-        i += 1;
     }
+    let layout = Layout::new(
+        root,
+        &cfg,
+        Platform::Ios,
+        out_base.as_deref(),
+        if debug { "debug" } else { "release" },
+    );
+    let out = layout.dir();
 
     let version = cargo_version(root)?;
     let code = version_code(&version)?;
@@ -45,7 +50,7 @@ pub(crate) fn ios(root: &Path, args: &[String]) -> Result<(), String> {
             );
         }
         println!(
-            "产物：{}/ios/{}.xcframework（无 xcodebuild 时为 {}/ios/lib/<sdk>/）",
+            "产物：{}/{}.xcframework（无 xcodebuild 时为 {}/lib/<sdk>/）",
             out.display(),
             cfg.name,
             out.display()
@@ -66,10 +71,10 @@ pub(crate) fn ios(root: &Path, args: &[String]) -> Result<(), String> {
             ));
         }
     }
-    let template = root.join(&cfg.paths.ios_template);
+    let template = root.join(&cfg.ios.template);
     if !template.is_dir() {
         return Err(format!(
-            "缺少 iOS 模板目录 {}（在 rune.toml 的 [rune-pkg] ios_template 指定）",
+            "缺少 iOS 模板目录 {}（在 rune.toml 的 [rune-pkg.ios] template 指定）",
             template.display()
         ));
     }
@@ -91,7 +96,7 @@ pub(crate) fn ios(root: &Path, args: &[String]) -> Result<(), String> {
             &argv,
             root,
             &[
-                ("IPHONEOS_DEPLOYMENT_TARGET", cfg.paths.ios_min.clone()),
+                ("IPHONEOS_DEPLOYMENT_TARGET", cfg.ios.min.clone()),
                 (
                     "CARGO_TARGET_AARCH64_APPLE_IOS_SIM_SDKROOT",
                     "iphonesimulator".to_string(),
@@ -115,8 +120,8 @@ pub(crate) fn ios(root: &Path, args: &[String]) -> Result<(), String> {
         }
     }
 
-    let stage = out.join("ios");
-    let _ = fs::remove_dir_all(&stage);
+    let stage = out;
+    let _ = fs::remove_dir_all(stage);
     copy_tree(&template, &stage.join("Template"))?;
     fs::write(
         stage.join("VERSION.txt"),
@@ -166,5 +171,6 @@ pub(crate) fn ios(root: &Path, args: &[String]) -> Result<(), String> {
     )?;
     println!("==> {}", stage.display());
     println!("==> {}", zip.display());
+    layout.record(&cfg)?;
     Ok(())
 }

@@ -11,11 +11,11 @@ pub(crate) const ICON_SIZES: [u32; 6] = [16, 32, 64, 128, 256, 512];
 
 /// 从 `assets/icon-1024.png` 派生所有平台图标。只依赖 macOS 自带的 sips / iconutil。
 pub(crate) fn icons(root: &Path) -> Result<(), String> {
-    let cfg = bundle_config(root)?;
-    let src = root.join(&cfg.paths.icon_source);
+    let cfg = load_config(root)?;
+    let src = root.join(&cfg.icons.source);
     if !src.is_file() {
         return Err(format!(
-            "缺少图标源 {}（在 rune.toml 的 [rune-pkg] icon_source 指定）",
+            "缺少图标源 {}（在 rune.toml 的 [rune-pkg.icons] source 指定）",
             src.display()
         ));
     }
@@ -59,13 +59,13 @@ pub(crate) fn icons(root: &Path) -> Result<(), String> {
             "icns",
             &iconset.to_string_lossy(),
             "-o",
-            &root.join(&cfg.paths.mac_icon).to_string_lossy(),
+            &root.join(&cfg.icons.mac).to_string_lossy(),
         ],
         root,
     )?;
 
     // 运行时 / 文档用 256。
-    resize(256, &root.join(&cfg.paths.runtime_icon))?;
+    resize(256, &root.join(&cfg.icons.runtime))?;
 
     // Android mipmap（mdpi..xxxhdpi）。
     for (density, size) in [
@@ -76,14 +76,14 @@ pub(crate) fn icons(root: &Path) -> Result<(), String> {
         ("xxxhdpi", 192),
     ] {
         let dir = root
-            .join(&cfg.paths.android_res)
+            .join(&cfg.icons.android)
             .join(format!("mipmap-{density}"));
         fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
         resize(size, &dir.join("ic_launcher.png"))?;
     }
 
     // iOS：单张 1024。
-    let ios_icon = root.join(&cfg.paths.ios_iconset).join("icon-1024.png");
+    let ios_icon = root.join(&cfg.icons.ios).join("icon-1024.png");
     if let Some(parent) = ios_icon.parent() {
         fs::create_dir_all(parent).map_err(|e| e.to_string())?;
     }
@@ -97,7 +97,7 @@ pub(crate) fn icons(root: &Path) -> Result<(), String> {
         images.push((size, fs::read(&png).map_err(|e| e.to_string())?));
     }
     fs::write(
-        win_asset(root, &cfg.paths.win_icon, &cfg.bin, "ico"),
+        win_asset(root, &cfg.windows.icon, &cfg.bin, "ico"),
         ico(&images),
     )
     .map_err(|e| e.to_string())?;

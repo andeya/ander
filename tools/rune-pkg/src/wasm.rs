@@ -8,35 +8,29 @@ use crate::prelude::*;
 /// Web：Rune 这一 rev 没有应用级 web 宿主，这里只产出可加载的 wasm-bindgen 包，
 /// 统一落在 `dist/web` 供后续接宿主；页面目前不会渲染内容（见 README「Web」）。
 pub(crate) fn wasm(root: &Path, args: &[String]) -> Result<(), String> {
-    let cfg = bundle_config(root)?;
+    let cfg = load_config(root)?;
     let profile = profile_of(args)?.dir();
+    let (args, out_base) = take_out(args)?;
     let mut dry_run = false;
-    let mut out_root = root.join(&cfg.out_dir);
-    let mut i = 0;
-    while i < args.len() {
-        match args[i].as_str() {
+    for arg in &args {
+        match arg.as_str() {
             "--release" | "--debug" => {}
             "--dry-run" => dry_run = true,
-            "--out" | "--out-dir" | "-o" => {
-                i += 1;
-                let dir = args.get(i).ok_or("--out-dir 需要一个目录")?;
-                out_root = root.join(dir);
-            }
             other => {
                 return Err(format!(
-                    "未知参数 `{other}`（cargo pkg wasm --help 看用法）"
+                    "未知参数 `{other}`（cargo rune-pkg wasm --help 看用法）"
                 ));
             }
         }
-        i += 1;
     }
+    let layout = Layout::new(root, &cfg, Platform::Wasm, out_base.as_deref(), profile);
     let triple = "wasm32-unknown-unknown";
     let wasm = root
         .join("target")
         .join(triple)
         .join(profile)
         .join(format!("{}.wasm", cfg.lib));
-    let out = out_root.join("web");
+    let out = layout.dir().to_path_buf();
     let release = if profile == "release" {
         vec!["--release"]
     } else {
@@ -66,10 +60,10 @@ pub(crate) fn wasm(root: &Path, args: &[String]) -> Result<(), String> {
             "缺少 wasm-bindgen（版本须与依赖一致）：cargo install wasm-bindgen-cli --version {version} --locked"
         ));
     }
-    let template = root.join(&cfg.paths.web_template);
+    let template = root.join(&cfg.web.template);
     if !template.is_file() {
         return Err(format!(
-            "缺少 Web 模板 {}（在 rune.toml 的 [rune-pkg] web_template 指定）",
+            "缺少 Web 模板 {}（在 rune.toml 的 [rune-pkg.web] template 指定）",
             template.display()
         ));
     }
@@ -104,12 +98,13 @@ pub(crate) fn wasm(root: &Path, args: &[String]) -> Result<(), String> {
     fs::write(out.join("index.html"), rewrite_web_entry(&html, &cfg.lib))
         .map_err(|e| e.to_string())?;
     // 字体目录可选：有就整份拷到 index.html 旁边，没有就交给浏览器回退。
-    let fonts = root.join(&cfg.paths.web_fonts);
+    let fonts = root.join(&cfg.web.fonts);
     if fonts.is_dir() {
         copy_tree(&fonts, &out)?;
     }
     println!("==> {}", out.join("index.html").display());
     println!("==> {}", out.join(format!("{}_bg.wasm", cfg.lib)).display());
+    layout.record(&cfg)?;
     Ok(())
 }
 

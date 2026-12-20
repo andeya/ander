@@ -11,8 +11,10 @@ mod cli;
 mod config;
 mod icons;
 mod ios;
+mod layout;
 mod linux;
 mod mac;
+mod platform;
 mod process;
 mod rune;
 mod size;
@@ -28,8 +30,10 @@ pub(crate) mod prelude {
     pub(crate) use crate::config::*;
     pub(crate) use crate::icons::*;
     pub(crate) use crate::ios::*;
+    pub(crate) use crate::layout::*;
     pub(crate) use crate::linux::*;
     pub(crate) use crate::mac::*;
+    pub(crate) use crate::platform::*;
     pub(crate) use crate::process::*;
     pub(crate) use crate::rune::*;
     pub(crate) use crate::size::*;
@@ -52,14 +56,16 @@ pub(crate) fn main() {
 
 fn run() -> Result<(), String> {
     // args_os + lossy：Windows 上带旧代码页字符的路径不该让工具直接 panic。
-    let args: Vec<String> = std::env::args_os()
-        .skip(1)
-        .map(|arg| arg.to_string_lossy().into_owned())
-        .collect();
+    let args = invoke_args(
+        std::env::args_os()
+            .skip(1)
+            .map(|arg| arg.to_string_lossy().into_owned())
+            .collect(),
+    );
     let cwd = env::current_dir().map_err(|e| format!("取当前目录失败: {e}"))?;
     let (args, manifest) = extract_global_args(&args, &cwd)?;
     if args.iter().any(|a| a == "-V" || a == "--version") {
-        println!("rune-pkg {}", env!("CARGO_PKG_VERSION"));
+        println!("{} {}", env!("CARGO_PKG_NAME"), env!("CARGO_PKG_VERSION"));
         return Ok(());
     }
     // 任何子命令后面跟 -h/--help 都印这份说明，而不是把 --help 当成下游参数。
@@ -91,47 +97,53 @@ fn run() -> Result<(), String> {
             usage();
             Ok(())
         }
-        other => Err(format!("未知子命令 `{other}`（cargo pkg --help 看用法）")),
+        other => Err(format!(
+            "未知子命令 `{other}`（cargo rune-pkg --help 看用法）"
+        )),
     }
+}
+
+/// `cargo rune-pkg ...` 会把子命令名作为第一个参数传进来；直接执行
+/// `cargo-rune-pkg ...` 时没有它。两种入口共用同一套解析。
+pub(crate) fn invoke_args(mut args: Vec<String>) -> Vec<String> {
+    if args.first().map(String::as_str) == Some("rune-pkg") {
+        args.remove(0);
+    }
+    args
 }
 
 pub(crate) fn usage() {
     print!(
         "\
-cargo pkg — Rune 应用多平台打包入口（转发给 Rune 官方 CLI）
+cargo rune-pkg — Rune 应用多平台打包入口（转发给 Rune 官方 CLI）
 
+安装：cargo install --path tools/rune-pkg，之后无需 alias 直接 `cargo rune-pkg ...`。
 在项目根运行，或加 --manifest-path <Cargo.toml>；rune 依次取 $RUNE、PATH、
 项目内按 rev 安装的副本。所有平台同一套开关：默认 release，--debug 打调试版，
---dry-run 只打印计划（不构建、不读产物、不查工具链），-o/--out-dir 改输出目录。
+--dry-run 只打印计划（不构建、不写产物），-o/--out-dir 改产物根目录
+（实际产物在 <out>/<平台>/，并写 manifest.json）。
 
-  cargo pkg mac     [--dmg] [-o DIR]             .app；--dmg 另出拖拽安装的 dmg
-  cargo pkg windows [--target TRIPLE] [-o DIR]   exe / zip / setup.exe（缺 exe 时自动交叉编译）
-  cargo pkg linux   [--target TRIPLE] [-o DIR]   deb；Linux 本机直跑，跨平台需 zig
-  cargo pkg android [--abi ABI] [-o DIR]         APK（ABI 等默认取 rune.toml）
-  cargo pkg ios     [-o DIR]                     静态库 + Xcode 模板 + zip
-  cargo pkg wasm    [-o DIR]                     dist/web（wasm-bindgen 包，宿主未接）
-  cargo pkg all                                  按 [rune-pkg] all 依次打，一个失败不影响其余
-  cargo pkg version [X.Y.Z]                      不带参数查版本，带参数同步各平台清单
-  cargo pkg icons                                重生成各平台图标（需 macOS）
-  cargo pkg verify                               跑测试 + [rune-pkg] 配置的无头场景
-  cargo pkg size                                 报告 release profile 与 dist/ 各产物体积
+  cargo rune-pkg mac     [--dmg] [-o DIR]          .app；--dmg 另出可拖拽 dmg
+  cargo rune-pkg windows [--target TRIPLE] [-o DIR] exe / zip / setup.exe
+  cargo rune-pkg linux   [--target TRIPLE] [-o DIR] deb；非 Linux 主机走 zigbuild
+  cargo rune-pkg android [--abi ABI] [-o DIR]      APK
+  cargo rune-pkg ios     [-o DIR]                  静态库 + Xcode 模板 + zip
+  cargo rune-pkg wasm    [-o DIR]                  wasm-bindgen 包
+  cargo rune-pkg all     [-o DIR]                 按 [rune-pkg] all 依次打
+  cargo rune-pkg version [X.Y.Z]                   查版本 / 同步各平台清单
+  cargo rune-pkg icons                            重生成各平台图标（需 macOS）
+  cargo rune-pkg verify                           测试 + [rune-pkg.verify] 场景
+  cargo rune-pkg size                             报告 release profile 与产物大小
 
-日常用快捷命令，等价于上面的参数组合：
-  cargo pkg-mac        cargo pkg mac --dmg
-  cargo pkg-win        cargo pkg windows
-  cargo pkg-linux      cargo pkg linux
-  cargo pkg-android    cargo pkg android
-  cargo pkg-ios        cargo pkg ios
-  cargo pkg-wasm       cargo pkg wasm
-  cargo pkg-all        cargo pkg all
-
-维护：cargo pkg-version / cargo pkg-icons / cargo pkg-verify
+产物根目录默认 dist（取 [bundle] out_dir），平台子目录固定为
+mac/ windows/ linux/ android/ ios/ web/，每目录有 manifest.json。
+本仓库的 cargo pkg / cargo pkg-* 是同一二进制的本地别名。
 
 平台依赖：macOS 要 Xcode 命令行工具（dmg 用 hdiutil）；iOS 要 macOS + rustup 的
 iOS 目标；Android 要 SDK/NDK + JDK；Windows 交叉编译要 cargo-xwin；Linux 在 Linux
 主机上直跑，跨平台要 zig + cargo-zigbuild（--target x86_64-unknown-linux-gnu）。
-打包配置在 rune.toml：[bundle] / [android] 归 Rune 官方 CLI；
-[rune-pkg] 放本项目模板、图标源、verify 场景与 all 平台列表。
+配置在 rune.toml：[bundle] / [android] 归 Rune 官方 CLI；[rune-pkg.*] 归本工具。
+
 "
     );
 }

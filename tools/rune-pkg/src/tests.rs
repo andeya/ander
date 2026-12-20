@@ -2,6 +2,7 @@ use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use crate::invoke_args;
 use crate::prelude::*;
 
 const MANIFEST: &str = "[package]\nname = \"ander\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n[dependencies]\nander = { version = \"9.9.9\" }\n";
@@ -304,17 +305,18 @@ fn plist_and_manifest_writes_are_idempotent() {
 
 #[test]
 fn mac_dmg_follows_out_dir() {
-    let root = Path::new("/repo");
+    let root = test_project("mac-out");
     let parsed =
-        parse_mac(root, &["--dmg".into(), "--out-dir".into(), "out".into()]).expect("参数合法");
+        parse_mac(&root, &["--dmg".into(), "--out-dir".into(), "out".into()]).expect("参数合法");
     assert!(parsed.dmg);
-    assert_eq!(parsed.out, root.join("out"));
-    assert_eq!(parsed.passthrough, ["--out-dir", "out"]);
+    assert_eq!(parsed.out, root.join("out/mac"));
+    assert!(parsed.passthrough.is_empty());
     assert_eq!(
-        parse_mac(root, &[]).expect("参数合法").out,
-        root.join("dist")
+        parse_mac(&root, &[]).expect("参数合法").out,
+        root.join("dist/mac")
     );
-    assert!(parse_mac(root, &["--out-dir".into()]).is_err());
+    assert!(parse_mac(&root, &["--out-dir".into()]).is_err());
+    let _ = fs::remove_dir_all(&root);
 }
 
 #[test]
@@ -376,18 +378,19 @@ fn plain_arg_chars_are_identifiers_and_path_punctuation() {
 
 #[test]
 fn mac_flag_parsing_keeps_defaults_and_passthrough() {
-    let root = Path::new("/repo");
-    let plain = parse_mac(root, &[]).expect("参数合法");
+    let root = test_project("mac-flags");
+    let plain = parse_mac(&root, &[]).expect("参数合法");
     assert!(!plain.dmg && !plain.debug && !plain.dry_run);
-    assert_eq!(plain.out, root.join("dist"));
+    assert_eq!(plain.out, root.join("dist/mac"));
 
-    let debug = parse_mac(root, &["--debug".into(), "-o".into(), "out".into()]).expect("参数合法");
+    let debug = parse_mac(&root, &["--debug".into(), "-o".into(), "out".into()]).expect("参数合法");
     assert!(debug.debug);
-    assert_eq!(debug.out, root.join("out"));
-    assert_eq!(debug.passthrough, ["-o", "out"]);
+    assert_eq!(debug.out, root.join("out/mac"));
+    assert!(debug.passthrough.is_empty());
 
-    let dry = parse_mac(root, &["--dry-run".into(), "--dmg".into()]).expect("参数合法");
+    let dry = parse_mac(&root, &["--dry-run".into(), "--dmg".into()]).expect("参数合法");
     assert!(dry.dry_run && dry.dmg);
+    let _ = fs::remove_dir_all(&root);
 }
 
 #[test]
@@ -437,7 +440,7 @@ fn version_sync_touches_only_files_whose_text_changed() {
 }
 
 #[test]
-fn bundle_config_defaults_to_cargo_and_reads_rune_toml() {
+fn load_config_defaults_to_cargo_and_reads_rune_toml() {
     let root = std::env::temp_dir().join(format!("ander-rune-pkg-config-{}", std::process::id()));
     let _ = fs::remove_dir_all(&root);
     fs::create_dir_all(&root).unwrap();
@@ -447,7 +450,7 @@ fn bundle_config_defaults_to_cargo_and_reads_rune_toml() {
     )
     .unwrap();
 
-    let cfg = bundle_config(&root).expect("只有 Cargo.toml 时也能读");
+    let cfg = load_config(&root).expect("只有 Cargo.toml 时也能读");
     assert_eq!(cfg.package, "demo");
     assert_eq!(cfg.name, "demo");
     assert_eq!(cfg.bin, "demo");
@@ -460,7 +463,7 @@ fn bundle_config_defaults_to_cargo_and_reads_rune_toml() {
         "[bundle]\nname = \"Demo App\"\nbin = \"demo-bin\"\nout_dir = \"out\"\n",
     )
     .unwrap();
-    let cfg = bundle_config(&root).expect("rune.toml 覆盖");
+    let cfg = load_config(&root).expect("rune.toml 覆盖");
     assert_eq!(cfg.name, "Demo App");
     assert_eq!(cfg.bin, "demo-bin");
     assert_eq!(cfg.out_dir, "out");
@@ -488,43 +491,48 @@ fn project_paths_come_from_rune_pkg_table_with_sane_defaults() {
     )
     .unwrap();
 
-    let cfg = bundle_config(&root).expect("无 rune.toml 也能读");
-    assert_eq!(cfg.paths.ios_template, "packaging/ios");
-    assert_eq!(cfg.paths.ios_min, "16.0");
-    assert_eq!(cfg.paths.web_template, "packaging/web/index.html");
-    assert_eq!(cfg.paths.icon_source, "assets/icon.png");
-    assert_eq!(cfg.paths.linux_icon, "assets/icon.svg");
-    assert_eq!(cfg.paths.linux_category, "Utility");
-    assert!(cfg.paths.verify_scenes.is_empty(), "通用项目默认不猜场景");
-    assert_eq!(cfg.paths.all, ["mac", "windows", "android", "ios"]);
+    let cfg = load_config(&root).expect("无 rune.toml 也能读");
+    assert_eq!(cfg.ios.template, "packaging/ios");
+    assert_eq!(cfg.ios.min, "16.0");
+    assert_eq!(cfg.web.template, "packaging/web/index.html");
+    assert_eq!(cfg.icons.source, "assets/icon.png");
+    assert_eq!(cfg.linux.icon, "assets/icon.svg");
+    assert_eq!(cfg.linux.category, "Utility");
+    assert!(cfg.verify.scenes.is_empty(), "通用项目默认不猜场景");
+    assert_eq!(cfg.all, ["mac", "windows", "android", "ios"]);
 
     fs::write(
         root.join("rune.toml"),
-        "[rune-pkg]\nios_template = \"ios-template\"\nios_min = \"17.0\"\n\
-         icon_source = \"art/icon.png\"\nlinux_category = \"Graphics\"\nverify_scenes = [\"main\", \"detail\"]\n\
-         all = [\"mac\", \"linux\"]\n",
+        "[rune-pkg]\nall = [\"mac\", \"linux\"]\n\
+         [rune-pkg.ios]\ntemplate = \"ios-template\"\nmin = \"17.0\"\n\
+         [rune-pkg.icons]\nsource = \"art/icon.png\"\n\
+         [rune-pkg.linux]\ncategory = \"Graphics\"\n\
+         [rune-pkg.verify]\nscenes = [\"main\", \"detail\"]\n",
     )
     .unwrap();
-    let cfg = bundle_config(&root).expect("覆盖");
-    assert_eq!(cfg.paths.ios_template, "ios-template");
-    assert_eq!(cfg.paths.ios_min, "17.0");
-    assert_eq!(cfg.paths.icon_source, "art/icon.png");
-    assert_eq!(cfg.paths.linux_category, "Graphics");
-    assert_eq!(cfg.paths.verify_scenes, ["main", "detail"]);
-    assert_eq!(cfg.paths.all, ["mac", "linux"]);
+    let cfg = load_config(&root).expect("覆盖");
+    assert_eq!(cfg.ios.template, "ios-template");
+    assert_eq!(cfg.ios.min, "17.0");
+    assert_eq!(cfg.icons.source, "art/icon.png");
+    assert_eq!(cfg.linux.category, "Graphics");
+    assert_eq!(cfg.verify.scenes, ["main", "detail"]);
+    assert_eq!(cfg.all, ["mac", "linux"]);
 
     let _ = fs::remove_dir_all(&root);
 }
 
 #[test]
 fn table_array_handles_spaces_quotes_and_missing_keys() {
-    let text = "[rune-pkg]\nverify_scenes = [ \"a\", 'b' , \"c\" ]\nempty = []\n";
+    let text = "[rune-pkg.verify]\nscenes = [ \"a\", 'b' , \"c\" ]\nempty = []\n";
     assert_eq!(
-        table_array(text, "rune-pkg", "verify_scenes"),
+        table_array(text, "rune-pkg.verify", "scenes"),
         Some(vec!["a".to_string(), "b".to_string(), "c".to_string()])
     );
-    assert_eq!(table_array(text, "rune-pkg", "empty"), Some(Vec::new()));
-    assert_eq!(table_array(text, "rune-pkg", "missing"), None);
+    assert_eq!(
+        table_array(text, "rune-pkg.verify", "empty"),
+        Some(Vec::new())
+    );
+    assert_eq!(table_array(text, "rune-pkg.verify", "missing"), None);
 }
 
 #[test]
@@ -662,9 +670,9 @@ fn windows_assets_use_configured_paths_or_bin_convention() {
 #[test]
 fn all_platforms_follow_config_order_and_reject_typos() {
     let names = ["linux".to_string(), "mac".to_string(), "web".to_string()];
-    let platforms = all_platforms(&names).unwrap();
+    let platforms = parse_platforms(&names).unwrap();
     assert_eq!(platforms, [Platform::Linux, Platform::Mac, Platform::Wasm]);
-    assert!(all_platforms(&["window".into()]).is_err());
+    assert!(parse_platforms(&["window".into()]).is_err());
 }
 
 #[test]
@@ -701,9 +709,125 @@ fn size_report_reads_profile_and_artifacts() {
     fs::create_dir_all(dir.join("App.app/Contents")).unwrap();
     fs::write(dir.join("a.zip"), vec![0u8; 100]).unwrap();
     fs::write(dir.join("App.app/Contents/bin"), vec![0u8; 50]).unwrap();
-    let sizes = artifact_sizes(&dir).unwrap();
-    assert_eq!(sizes[0], ("a.zip".to_string(), 100));
-    assert_eq!(sizes[1], ("App.app".to_string(), 50));
-    assert!(artifact_sizes(&dir.join("missing")).unwrap().is_empty());
+    let sizes = scan(&dir).unwrap();
+    assert_eq!(sizes[0], ("App.app".to_string(), 50));
+    assert_eq!(sizes[1], ("a.zip".to_string(), 100));
+    assert!(scan(&dir.join("missing")).is_err());
     let _ = fs::remove_dir_all(&dir);
+}
+
+fn test_project(tag: &str) -> PathBuf {
+    let root = std::env::temp_dir().join(format!("ander-rune-pkg-{tag}-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    fs::create_dir_all(&root).unwrap();
+    fs::write(
+        root.join("Cargo.toml"),
+        "[package]\nname = \"demo\"\nversion = \"0.1.0\"\n",
+    )
+    .unwrap();
+    root
+}
+
+#[test]
+fn rune_pkg_schema_rejects_unknown_and_legacy_keys() {
+    assert!(validate_rune_pkg("[rune-pkg]\nall = [\"mac\"]\n").is_ok());
+    assert!(
+        validate_rune_pkg("[rune-pkg.icons] # 图标\nsource = \"x\"\n").is_ok(),
+        "表头允许行尾注释"
+    );
+    let legacy = validate_rune_pkg("[rune-pkg]\nios_template = \"x\"\n").unwrap_err();
+    assert!(legacy.contains("[rune-pkg.ios]"), "{legacy}");
+    let unknown = validate_rune_pkg("[rune-pkg.ios]\ntemplat = \"x\"\n").unwrap_err();
+    assert!(unknown.contains("templat"), "{unknown}");
+    assert!(validate_rune_pkg("[rune-pkg.nope]\nx = 1\n").is_err());
+    assert!(validate_rune_pkg("[rune-pkg]\nall = [\"mac\", \"web\"]\n").is_ok());
+    assert!(validate_rune_pkg("[rune-pkg]\nall = [\"window\"]\n").is_err());
+    assert!(validate_rune_pkg("[rune-pkg.verify]\nsize = \"1x1\"\n").is_ok());
+    assert!(validate_rune_pkg("[rune-pkg.verify]\nsize = \"wide\"\n").is_err());
+    assert!(validate_rune_pkg("[rune-pkg.verify]\nsize = \"0x736\"\n").is_err());
+}
+
+#[test]
+fn take_out_normalizes_all_spellings() {
+    let (rest, out) = take_out(&[
+        "--release".into(),
+        "-o".into(),
+        "build".into(),
+        "--dry-run".into(),
+    ])
+    .unwrap();
+    assert_eq!(rest, ["--release", "--dry-run"]);
+    assert_eq!(out.as_deref(), Some("build"));
+
+    let (rest, out) = take_out(&["--out-dir=artifacts".into(), "--debug".into()]).unwrap();
+    assert_eq!(rest, ["--debug"]);
+    assert_eq!(out.as_deref(), Some("artifacts"));
+    assert!(take_out(&["--out-dir".into()]).is_err());
+    assert!(take_out(&["-o".into(), "a".into(), "--out".into(), "b".into()]).is_err());
+}
+
+#[test]
+fn cargo_subcommand_name_is_not_a_platform() {
+    assert_eq!(invoke_args(vec!["rune-pkg".into(), "mac".into()]), ["mac"]);
+    assert_eq!(invoke_args(vec!["mac".into()]), ["mac"]);
+    assert!(invoke_args(Vec::new()).is_empty());
+}
+
+#[test]
+fn layout_writes_platform_and_root_manifests() {
+    let root = test_project("layout");
+    let cfg = load_config(&root).expect("配置可读");
+    let layout = Layout::new(&root, &cfg, Platform::Mac, Some("out"), "release");
+    assert_eq!(layout.dir(), root.join("out/mac"));
+    fs::create_dir_all(layout.dir().join("Demo.app")).unwrap();
+    fs::write(layout.dir().join("a.zip"), [1u8, 2, 3]).unwrap();
+    fs::write(layout.dir().join("Demo.app/bin"), [0u8; 5]).unwrap();
+    fs::write(layout.dir().join("manifest.json"), "stale").unwrap();
+    layout.record(&cfg).unwrap();
+
+    let platform = fs::read_to_string(layout.dir().join("manifest.json")).unwrap();
+    assert!(platform.contains("\"platform\": \"mac\""), "{platform}");
+    assert!(
+        platform.contains("\"path\": \"a.zip\", \"bytes\": 3"),
+        "{platform}"
+    );
+    assert!(
+        platform.contains("\"path\": \"Demo.app\", \"bytes\": 5"),
+        "{platform}"
+    );
+    assert!(!platform.contains("manifest.json"), "{platform}");
+
+    let root_manifest = fs::read_to_string(root.join("out/manifest.json")).unwrap();
+    assert!(root_manifest.contains("\"platforms\""), "{root_manifest}");
+    assert!(
+        root_manifest.contains("\"path\": \"mac\""),
+        "{root_manifest}"
+    );
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn root_manifest_aggregates_successful_platforms() {
+    let root = test_project("manifest");
+    let cfg = load_config(&root).expect("配置可读");
+    for platform in [Platform::Mac, Platform::Wasm] {
+        fs::create_dir_all(root.join("dist").join(platform.dir())).unwrap();
+        fs::write(
+            root.join("dist").join(platform.dir()).join("artifact"),
+            [0u8; 7],
+        )
+        .unwrap();
+    }
+    write_root_manifest(
+        &root.join("dist"),
+        &cfg,
+        &[(Platform::Mac, "release"), (Platform::Wasm, "debug")],
+    )
+    .unwrap();
+    let json = fs::read_to_string(root.join("dist/manifest.json")).unwrap();
+    assert!(json.contains("\"platform\": \"mac\""), "{json}");
+    assert!(json.contains("\"platform\": \"wasm\""), "{json}");
+    assert!(json.contains("\"profile\": \"debug\""), "{json}");
+    assert!(json.contains("\"path\": \"web\""), "{json}");
+    let _ = fs::remove_dir_all(&root);
 }

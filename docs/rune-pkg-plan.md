@@ -91,9 +91,9 @@ argv ──> main::main(root) ──> platform::{mac,android,ios,windows,linux,w
 | 检查 | 命令/方式 | 通过标准 |
 |---|---|---|
 | 单元与行为测试 | `cargo test --manifest-path tools/rune-pkg/Cargo.toml` | 全绿，数量 ≥ 25 |
-| 计划输出 | `rune-pkg {mac,linux,windows,android,ios,wasm,all} --dry-run` | 命令与产物路径正确，无需工具链已装 |
+| 计划输出 | `cargo rune-pkg {mac,linux,windows,android,ios,wasm,all} --dry-run` | 命令与产物路径正确，无需工具链已装 |
 | 真实产物 | `cargo pkg mac --dmg`（或复用已有二进制） | `dist/` 结构与当前一致 |
-| 启动性能 | `time target/release/rune-pkg --help` 与 dry-run | < 50 ms（本机） |
+| 启动性能 | `time target/release/cargo-rune-pkg --help` 与 dry-run | < 50 ms（本机） |
 | 静态质量 | rustfmt、clippy、crapper、dryer、mutator | 0 警告 / 0 重复 / 0 survivors |
 | 兼容性 | 旧命令逐条对照 | 参数、产物名、错误语义不变 |
 
@@ -147,7 +147,7 @@ argv ──> main::main(root) ──> platform::{mac,android,ios,windows,linux,w
   因此可在任意 Rune 项目里运行。
 - `rune` 解析顺序：`$RUNE` → `PATH`（先比对 pin 的 rev）→ 项目内按 rev 缓存的安装 → 按 pin 安装；
   没有 pin 的项目不尝试安装。
-- `[rune-pkg]` 承载项目 glue：iOS 模板目录/部署版本、Web 模板/字体、图标源与各平台输出、
+- `[rune-pkg.*]` 承载项目 glue：iOS 模板目录/部署版本、Web 模板/字体、图标源与各平台输出、
   verify 场景/尺寸、`all` 平台列表。上游 `[bundle]`/`[android]` 语义不变。
 - iOS 模板改为递归复制整个目录；Web 支持 `./%LIB%.js` 占位；Windows 清单只在文件存在时校验；
   Linux 图标/分类可配置。

@@ -79,7 +79,8 @@ driver 里出现 `Ander`、`packaging/ios`、`assets/icon-1024.png`，就说明�
 
 * 不复制 `rune` 的 dmg / MSIX / deb / AppImage 组装逻辑。
 * 不引入 npm/make/Gradle，也不给 xtask 增加第三方依赖。
-* 不为“通用”改产物命名、目录或收据格式。
+* 不为“通用”改平台内产物命名；目录统一为 `<out>/<platform>/` 并加 `manifest.json`，
+  以 `tools/rune-pkg/README.md` 为准。
 * 不在 driver 里保留应用名、模板路径等 glue 常量。
 
 ## 一句话

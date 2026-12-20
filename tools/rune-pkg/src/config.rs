@@ -1,7 +1,16 @@
-//! 唯一读取 `Cargo.toml` / `rune.toml` 的地方：包名、版本、显示名、bin、产物目录。
+//! 项目配置：解析 `Cargo.toml` / `rune.toml`，校验 `[rune-pkg.*]`，给出唯一配置模型。
+//!
+//! 配置分为三层，读取者也固定：
+//! - `[bundle]` / `[android]`：Rune 官方 CLI 的字段，本工具只读少数需要对齐的项；
+//! - `[rune-pkg]`：编排（平台顺序）；
+//! - `[rune-pkg.<area>]`：项目 glue（模板、图标、验证）。
+//!
+//! 未列出的 `[rune-pkg*]` 键会在加载时报错，避免拼错键后静默用默认值。
 
 use std::fs;
 use std::path::{Path, PathBuf};
+
+use crate::platform::Platform;
 
 pub(crate) fn read_text(root: &Path, file: &str) -> Result<String, String> {
     fs::read_to_string(root.join(file)).map_err(|e| format!("{file}: {e}"))
@@ -18,96 +27,122 @@ pub(crate) fn package_key(text: &str, key: &str) -> Option<String> {
     table_key(text, "package", key)
 }
 
-/// 打包身份：默认全部来自 Cargo.toml，`rune.toml` 的 `[bundle]` 可覆盖显示名与 bin。
-pub(crate) struct BundleConfig {
+/// 一次运行需要的全部项目配置。
+pub(crate) struct Config {
     pub(crate) package: String,
     pub(crate) name: String,
     pub(crate) bin: String,
     /// 库名：`[lib] name`，wasm 与 iOS 静态库按它命名。
     pub(crate) lib: String,
+    /// 产物根目录（来自 `[bundle] out_dir`，缺省 `dist`）；每个平台固定落在其子目录。
     pub(crate) out_dir: String,
     pub(crate) version: String,
-    pub(crate) paths: ProjectPaths,
-}
-
-/// `[rune-pkg]`：属于项目 glue 的路径与验证场景；未配置时用通用默认值。
-pub(crate) struct ProjectPaths {
-    pub(crate) ios_template: String,
-    pub(crate) ios_min: String,
-    pub(crate) web_template: String,
-    pub(crate) web_fonts: String,
-    pub(crate) icon_source: String,
-    pub(crate) linux_icon: String,
-    pub(crate) linux_category: String,
-    pub(crate) mac_icon: String,
-    pub(crate) win_icon: String,
-    pub(crate) win_manifest: String,
-    pub(crate) android_res: String,
-    pub(crate) ios_iconset: String,
-    pub(crate) runtime_icon: String,
-    pub(crate) verify_scenes: Vec<String>,
-    pub(crate) verify_size: String,
+    pub(crate) ios: IosConfig,
+    pub(crate) web: WebConfig,
+    pub(crate) icons: IconConfig,
+    pub(crate) windows: WindowsConfig,
+    pub(crate) linux: LinuxConfig,
+    pub(crate) verify: VerifyConfig,
+    /// `cargo rune-pkg all` 的平台与顺序。
     pub(crate) all: Vec<String>,
 }
 
-impl Default for ProjectPaths {
-    fn default() -> Self {
+pub(crate) struct IosConfig {
+    pub(crate) template: String,
+    pub(crate) min: String,
+}
+
+pub(crate) struct WebConfig {
+    pub(crate) template: String,
+    pub(crate) fonts: String,
+}
+
+pub(crate) struct IconConfig {
+    pub(crate) source: String,
+    pub(crate) mac: String,
+    pub(crate) android: String,
+    pub(crate) ios: String,
+    pub(crate) runtime: String,
+}
+
+#[derive(Default)]
+pub(crate) struct WindowsConfig {
+    /// 空表示按 `packaging/windows/<bin>.ico` 约定。
+    pub(crate) icon: String,
+    /// 空表示按 `packaging/windows/<bin>.manifest` 约定；文件不存在时跳过校验。
+    pub(crate) manifest: String,
+}
+
+pub(crate) struct LinuxConfig {
+    pub(crate) icon: String,
+    pub(crate) category: String,
+}
+
+pub(crate) struct VerifyConfig {
+    pub(crate) scenes: Vec<String>,
+    pub(crate) size: String,
+}
+
+impl Config {
+    fn load(rune: &str, package: String, version: String, lib: String) -> Self {
+        let windows = WindowsConfig::default();
         Self {
-            ios_template: "packaging/ios".into(),
-            ios_min: "16.0".into(),
-            web_template: "packaging/web/index.html".into(),
-            web_fonts: "packaging/web/fonts".into(),
-            icon_source: "assets/icon.png".into(),
-            linux_icon: "assets/icon.svg".into(),
-            linux_category: "Utility".into(),
-            mac_icon: "packaging/macos/AppIcon.icns".into(),
-            win_icon: String::new(),
-            win_manifest: String::new(),
-            android_res: "packaging/android/res".into(),
-            ios_iconset: "packaging/ios/AppIcon.appiconset".into(),
-            runtime_icon: "assets/icon-256.png".into(),
-            verify_scenes: Vec::new(),
-            verify_size: "1120x736".into(),
-            all: vec![
-                "mac".into(),
-                "windows".into(),
-                "android".into(),
-                "ios".into(),
-            ],
+            name: table_key(rune, "bundle", "name").unwrap_or_else(|| package.clone()),
+            bin: table_key(rune, "bundle", "bin").unwrap_or_else(|| package.clone()),
+            out_dir: table_key(rune, "bundle", "out_dir").unwrap_or_else(|| "dist".to_string()),
+            package,
+            lib,
+            version,
+            ios: IosConfig {
+                template: text_or(rune, "rune-pkg.ios", "template", "packaging/ios"),
+                min: text_or(rune, "rune-pkg.ios", "min", "16.0"),
+            },
+            web: WebConfig {
+                template: text_or(rune, "rune-pkg.web", "template", "packaging/web/index.html"),
+                fonts: text_or(rune, "rune-pkg.web", "fonts", "packaging/web/fonts"),
+            },
+            icons: IconConfig {
+                source: text_or(rune, "rune-pkg.icons", "source", "assets/icon.png"),
+                mac: text_or(
+                    rune,
+                    "rune-pkg.icons",
+                    "mac",
+                    "packaging/macos/AppIcon.icns",
+                ),
+                android: text_or(rune, "rune-pkg.icons", "android", "packaging/android/res"),
+                ios: text_or(
+                    rune,
+                    "rune-pkg.icons",
+                    "ios",
+                    "packaging/ios/AppIcon.appiconset",
+                ),
+                runtime: text_or(rune, "rune-pkg.icons", "runtime", "assets/icon-256.png"),
+            },
+            windows: WindowsConfig {
+                icon: text_or(rune, "rune-pkg.windows", "icon", &windows.icon),
+                manifest: text_or(rune, "rune-pkg.windows", "manifest", &windows.manifest),
+            },
+            linux: LinuxConfig {
+                icon: text_or(rune, "rune-pkg.linux", "icon", "assets/icon.svg"),
+                category: text_or(rune, "rune-pkg.linux", "category", "Utility"),
+            },
+            verify: VerifyConfig {
+                scenes: table_array(rune, "rune-pkg.verify", "scenes").unwrap_or_default(),
+                size: text_or(rune, "rune-pkg.verify", "size", "1120x736"),
+            },
+            all: table_array(rune, "rune-pkg", "all").unwrap_or_else(|| {
+                vec![
+                    "mac".into(),
+                    "windows".into(),
+                    "android".into(),
+                    "ios".into(),
+                ]
+            }),
         }
     }
 }
 
-fn text_or(rune: &str, table: &str, key: &str, default: &str) -> String {
-    table_key(rune, table, key).unwrap_or_else(|| default.to_string())
-}
-
-impl ProjectPaths {
-    fn load(rune: &str) -> Self {
-        let d = Self::default();
-        Self {
-            ios_template: text_or(rune, "rune-pkg", "ios_template", &d.ios_template),
-            ios_min: text_or(rune, "rune-pkg", "ios_min", &d.ios_min),
-            web_template: text_or(rune, "rune-pkg", "web_template", &d.web_template),
-            web_fonts: text_or(rune, "rune-pkg", "web_fonts", &d.web_fonts),
-            icon_source: text_or(rune, "rune-pkg", "icon_source", &d.icon_source),
-            linux_icon: text_or(rune, "rune-pkg", "linux_icon", &d.linux_icon),
-            linux_category: text_or(rune, "rune-pkg", "linux_category", &d.linux_category),
-            mac_icon: text_or(rune, "rune-pkg", "mac_icon", &d.mac_icon),
-            win_icon: text_or(rune, "rune-pkg", "win_icon", &d.win_icon),
-            win_manifest: text_or(rune, "rune-pkg", "win_manifest", &d.win_manifest),
-            android_res: text_or(rune, "rune-pkg", "android_res", &d.android_res),
-            ios_iconset: text_or(rune, "rune-pkg", "ios_iconset", &d.ios_iconset),
-            runtime_icon: text_or(rune, "rune-pkg", "runtime_icon", &d.runtime_icon),
-            verify_scenes: table_array(rune, "rune-pkg", "verify_scenes")
-                .unwrap_or(d.verify_scenes),
-            verify_size: text_or(rune, "rune-pkg", "verify_size", &d.verify_size),
-            all: table_array(rune, "rune-pkg", "all").unwrap_or(d.all),
-        }
-    }
-}
-
-pub(crate) fn bundle_config(root: &Path) -> Result<BundleConfig, String> {
+pub(crate) fn load_config(root: &Path) -> Result<Config, String> {
     let cargo =
         fs::read_to_string(root.join("Cargo.toml")).map_err(|e| format!("Cargo.toml: {e}"))?;
     let package = package_key(&cargo, "name")
@@ -115,15 +150,104 @@ pub(crate) fn bundle_config(root: &Path) -> Result<BundleConfig, String> {
     let version = package_key(&cargo, "version")
         .ok_or_else(|| "Cargo.toml 的 [package] 段里没有 version".to_string())?;
     let rune = fs::read_to_string(root.join("rune.toml")).unwrap_or_default();
-    Ok(BundleConfig {
-        name: table_key(&rune, "bundle", "name").unwrap_or_else(|| package.clone()),
-        bin: table_key(&rune, "bundle", "bin").unwrap_or_else(|| package.clone()),
-        lib: table_key(&cargo, "lib", "name").unwrap_or_else(|| package.clone()),
-        out_dir: table_key(&rune, "bundle", "out_dir").unwrap_or_else(|| "dist".to_string()),
-        paths: ProjectPaths::load(&rune),
-        package,
-        version,
-    })
+    validate_rune_pkg(&rune)?;
+    let lib = table_key(&cargo, "lib", "name").unwrap_or(package.clone());
+    Ok(Config::load(&rune, package, version, lib))
+}
+
+/// 允许的 `[rune-pkg*]` 表与键；表外键、未知键都报错，配错不会静默落回默认值。
+const SCHEMA: &[(&str, &[&str])] = &[
+    ("rune-pkg", &["all"]),
+    ("rune-pkg.ios", &["template", "min"]),
+    ("rune-pkg.web", &["template", "fonts"]),
+    (
+        "rune-pkg.icons",
+        &["source", "mac", "android", "ios", "runtime"],
+    ),
+    ("rune-pkg.windows", &["icon", "manifest"]),
+    ("rune-pkg.linux", &["icon", "category"]),
+    ("rune-pkg.verify", &["scenes", "size"]),
+];
+
+pub(crate) fn validate_rune_pkg(text: &str) -> Result<(), String> {
+    let mut section = "";
+    for (line_no, line) in text.lines().enumerate() {
+        let trimmed = line.trim();
+        if trimmed.starts_with('[') {
+            section = section_of(trimmed);
+            if section.starts_with("rune-pkg") && !SCHEMA.iter().any(|(name, _)| *name == section) {
+                return Err(format!(
+                    "rune.toml:{}: 未知配置表 [{section}]（允许：[rune-pkg]、[rune-pkg.ios]、\
+                     [rune-pkg.web]、[rune-pkg.icons]、[rune-pkg.windows]、[rune-pkg.linux]、\
+                     [rune-pkg.verify]）",
+                    line_no + 1
+                ));
+            }
+            continue;
+        }
+        if !section.starts_with("rune-pkg") || trimmed.is_empty() || trimmed.starts_with('#') {
+            continue;
+        }
+        let Some((key, _)) = trimmed.split_once('=') else {
+            continue;
+        };
+        let key = key.trim();
+        let allowed = SCHEMA
+            .iter()
+            .find(|(name, _)| *name == section)
+            .map(|(_, keys)| *keys)
+            .unwrap_or(&[]);
+        if !allowed.contains(&key) {
+            let hint = match (section, key) {
+                ("rune-pkg", "ios_template" | "ios_min" | "web_template" | "web_fonts") => {
+                    "（已迁移到 [rune-pkg.ios] / [rune-pkg.web]）"
+                }
+                (
+                    "rune-pkg",
+                    "icon_source" | "mac_icon" | "android_res" | "ios_iconset" | "runtime_icon",
+                ) => "（已迁移到 [rune-pkg.icons]）",
+                ("rune-pkg", "win_icon" | "win_manifest") => "（已迁移到 [rune-pkg.windows]）",
+                ("rune-pkg", "linux_icon" | "linux_category") => "（已迁移到 [rune-pkg.linux]）",
+                ("rune-pkg", "verify_scenes" | "verify_size") => "（已迁移到 [rune-pkg.verify]）",
+                _ => "",
+            };
+            return Err(format!(
+                "rune.toml:{}: [{section}] 不认识 `{key}`{hint}",
+                line_no + 1
+            ));
+        }
+    }
+    // 平台名与快照尺寸在这里就校验：`all` 中途才发现拼错会浪费前面的构建。
+    if let Some(all) = table_array(text, "rune-pkg", "all") {
+        for name in &all {
+            if !Platform::is_known(name) {
+                return Err(format!(
+                    "rune.toml: [rune-pkg] all 里的 `{name}` 不是平台（mac/windows/android/ios/linux/wasm）"
+                ));
+            }
+        }
+    }
+    if let Some(size) = table_key(text, "rune-pkg.verify", "size") {
+        let valid = size.split_once('x').is_some_and(|(w, h)| {
+            w.parse::<u32>().is_ok_and(|n| n > 0) && h.parse::<u32>().is_ok_and(|n| n > 0)
+        });
+        if !valid {
+            return Err(format!(
+                "rune.toml: [rune-pkg.verify] size = \"{size}\" 需要 WIDTHxHEIGHT，例如 1120x736"
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// `[table] # 注释` → `table`；只取第一个 `]`，其余交给 TOML 注释。
+fn section_of(line: &str) -> &str {
+    let rest = line.trim().strip_prefix('[').unwrap_or(line.trim());
+    rest.split(']').next().unwrap_or(rest)
+}
+
+fn text_or(rune: &str, table: &str, key: &str, default: &str) -> String {
+    table_key(rune, table, key).unwrap_or_else(|| default.to_string())
 }
 
 /// `[table]` 段里的字符串值；只认 `key = "value"`，注释与其它类型不猜。
@@ -132,7 +256,7 @@ pub(crate) fn table_key(text: &str, table: &str, key: &str) -> Option<String> {
     for line in text.lines() {
         let trimmed = line.trim();
         if trimmed.starts_with('[') {
-            section = trimmed.trim_matches(['[', ']']);
+            section = section_of(trimmed);
             continue;
         }
         if section != table {
@@ -152,13 +276,6 @@ pub(crate) fn table_key(text: &str, table: &str, key: &str) -> Option<String> {
             .map(str::to_owned);
     }
     None
-}
-
-/// 默认产物目录：`rune.toml` 的 `[bundle] out_dir`，缺失时 `dist`。
-pub(crate) fn default_out_dir(root: &Path) -> String {
-    bundle_config(root)
-        .map(|cfg| cfg.out_dir)
-        .unwrap_or_else(|_| "dist".to_string())
 }
 
 /// `[table]` 里的字符串数组；只接受 `["a", "b"]` 这种一行写法。
@@ -185,7 +302,7 @@ fn table_raw<'a>(text: &'a str, table: &str, key: &str) -> Option<&'a str> {
     for line in text.lines() {
         let trimmed = line.trim();
         if trimmed.starts_with('[') {
-            section = trimmed.trim_matches(['[', ']']);
+            section = section_of(trimmed);
             continue;
         }
         if section != table {

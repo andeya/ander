@@ -17,56 +17,76 @@ pub(crate) struct MacArgs {
     pub(crate) dmg: bool,
     pub(crate) debug: bool,
     pub(crate) dry_run: bool,
+    /// `<out>/mac`
     pub(crate) out: PathBuf,
+    /// 用户给的产物根；None 表示用 `[bundle] out_dir`。
+    pub(crate) out_base: Option<String>,
     pub(crate) passthrough: Vec<String>,
 }
 
 pub(crate) fn mac(root: &Path, args: &[String]) -> Result<(), String> {
-    run_mac(root, parse_mac(root, args)?)
+    let cfg = load_config(root)?;
+    let parsed = parse_mac_with(root, &cfg, args)?;
+    run_mac(root, &parsed)?;
+    if !parsed.dry_run {
+        let layout = Layout::new(
+            root,
+            &cfg,
+            Platform::Mac,
+            parsed.out_base.as_deref(),
+            if parsed.debug { "debug" } else { "release" },
+        );
+        layout.record(&cfg)?;
+    }
+    Ok(())
 }
 
-/// `--dmg` 由本文件组装，所以 `--out-dir` 也得自己认：否则 app 落在别处，
-/// dmg 组装还在 `dist` 里找工作副本。
+/// `--dmg` 由本文件组装，所以输出目录统一由 Layout 决定：app 与 dmg 必须同目录。
+#[cfg(test)]
 pub(crate) fn parse_mac(root: &Path, args: &[String]) -> Result<MacArgs, String> {
-    let out_dir = bundle_config(root)
-        .map(|cfg| cfg.out_dir)
-        .unwrap_or_else(|_| "dist".to_string());
+    let cfg = load_config(root)?;
+    parse_mac_with(root, &cfg, args)
+}
+
+fn parse_mac_with(root: &Path, cfg: &Config, args: &[String]) -> Result<MacArgs, String> {
+    let (passthrough, out_base) = take_out(args)?;
+    let layout = Layout::new(
+        root,
+        cfg,
+        Platform::Mac,
+        out_base.as_deref(),
+        profile_of(args)?.dir(),
+    );
     let mut parsed = MacArgs {
         dmg: false,
         debug: profile_of(args)? == Profile::Debug,
         dry_run: false,
-        out: root.join(out_dir),
+        out: layout.dir().to_path_buf(),
+        out_base,
         passthrough: Vec::new(),
     };
-    let mut i = 0;
-    while i < args.len() {
-        match args[i].as_str() {
+    for arg in passthrough {
+        match arg.as_str() {
             "--release" | "--debug" => {}
             "--dmg" => parsed.dmg = true,
             "--dry-run" => {
                 parsed.dry_run = true;
-                parsed.passthrough.push(args[i].clone());
-            }
-            "--out-dir" | "--out" | "-o" => {
-                let dir = args.get(i + 1).ok_or("--out-dir 需要一个目录")?;
-                parsed.out = root.join(dir);
-                parsed.passthrough.push(args[i].clone());
-                parsed.passthrough.push(dir.clone());
-                i += 1;
+                parsed.passthrough.push(arg);
             }
             other => parsed.passthrough.push(other.to_string()),
         }
-        i += 1;
     }
     Ok(parsed)
 }
 
-pub(crate) fn run_mac(root: &Path, parsed: MacArgs) -> Result<(), String> {
+pub(crate) fn run_mac(root: &Path, parsed: &MacArgs) -> Result<(), String> {
     let mut argv = vec!["bundle".to_string()];
-    argv.extend(parsed.passthrough);
+    argv.extend(parsed.passthrough.iter().cloned());
     if parsed.debug {
         argv.push("--debug".to_string());
     }
+    argv.push("--out-dir".to_string());
+    argv.push(parsed.out.to_string_lossy().into_owned());
     if !argv.iter().any(|a| a == "--format") {
         // 只要 .app：dmg 由 write_dmg 组装，别让上游漏掉 Applications 快捷方式。
         argv.push("--format".to_string());
@@ -86,7 +106,7 @@ pub(crate) fn run_mac(root: &Path, parsed: MacArgs) -> Result<(), String> {
 /// 组装可直接拖拽安装的 dmg：`<name>.app` + `/Applications` 符号链接。
 #[cfg(target_os = "macos")]
 pub(crate) fn write_dmg(root: &Path, out: &Path) -> Result<(), String> {
-    let cfg = bundle_config(root)?;
+    let cfg = load_config(root)?;
     let app = out.join(format!("{}.app", cfg.name));
     if !app.is_dir() {
         return Err(format!(
