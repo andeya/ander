@@ -135,7 +135,10 @@ pub(crate) fn run_env(
 /// The kotlinc bundled with Android Studio lacks the executable bit, but `rune android
 /// build` execs it directly. Here `KOTLIN_HOME` points at a shadow directory whose
 /// `bin/kotlinc` is a `sh` wrapper and whose `lib` symlinks to the real one.
-pub(crate) fn kotlin_env(root: &Path) -> Result<Vec<(&'static str, String)>, String> {
+pub(crate) fn kotlin_env(
+    root: &Path,
+    dry_run: bool,
+) -> Result<Vec<(&'static str, String)>, String> {
     if env::var_os("KOTLIN_HOME").is_some() {
         return Ok(Vec::new());
     }
@@ -152,7 +155,9 @@ pub(crate) fn kotlin_env(root: &Path) -> Result<Vec<(&'static str, String)>, Str
         if !kotlinc.is_file() {
             continue;
         }
-        if executable(&kotlinc) {
+        // `rune android build --dry-run` only validates that kotlinc exists; it does not
+        // execute it. Point at the real install so printing a plan never writes the shim.
+        if executable(&kotlinc) || dry_run {
             return Ok(vec![("KOTLIN_HOME", dir.to_string_lossy().into_owned())]);
         }
         let shim = root.join("target/kotlin-home");
