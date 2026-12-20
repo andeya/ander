@@ -26,8 +26,7 @@ pub(crate) fn wasm(root: &Path, args: &[String]) -> Result<(), String> {
     }
     let layout = Layout::new(root, &cfg, Platform::Wasm, out_base.as_deref(), profile);
     let triple = "wasm32-unknown-unknown";
-    let wasm = root
-        .join("target")
+    let wasm = target_dir(root)
         .join(triple)
         .join(profile)
         .join(format!("{}.wasm", cfg.lib));

@@ -356,7 +356,8 @@ fn home_card_content_stays_inside_the_card() {
 fn accessibility_bounds_nest() {
     use rune::{Env, Runtime};
 
-    let cases: [(&str, fn(&mut AppState)); 5] = [
+    type Case = (&'static str, fn(&mut AppState));
+    let cases: [Case; 5] = [
         ("home", |s| s.screen = Screen::Home),
         ("settings", |s| s.screen = Screen::Settings),
         ("rent", |s| s.screen = Screen::Tool("rent")),

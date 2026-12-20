@@ -18,9 +18,10 @@ pub(crate) fn verify(root: &Path) -> Result<(), String> {
     }
     // The scenes share one binary: `cargo run` would re-run cargo's lock and version checks for every scene.
     run("cargo", &["build"], root)?;
-    let bin = root
-        .join("target/debug")
-        .join(format!("{}{}", cfg.bin, env::consts::EXE_SUFFIX));
+    let bin =
+        target_dir(root)
+            .join("debug")
+            .join(format!("{}{}", cfg.bin, env::consts::EXE_SUFFIX));
     let out = std::env::temp_dir();
     for scene in &cfg.verify.scenes {
         let png = out.join(format!("{}-verify-{scene}.png", cfg.bin));

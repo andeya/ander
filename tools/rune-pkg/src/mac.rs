@@ -82,6 +82,16 @@ fn parse_mac_with(root: &Path, cfg: &Config, args: &[String]) -> Result<MacArgs,
     Ok(parsed)
 }
 
+/// A flag is present in either `--flag value` or `--flag=value` form.
+pub(crate) fn has_flag(argv: &[String], flag: &str) -> bool {
+    argv.iter().any(|arg| {
+        arg == flag
+            || arg
+                .strip_prefix(flag)
+                .is_some_and(|rest| rest.starts_with('='))
+    })
+}
+
 pub(crate) fn run_mac(root: &Path, parsed: &MacArgs) -> Result<(), String> {
     let mut argv = vec!["bundle".to_string()];
     argv.extend(parsed.passthrough.iter().cloned());
@@ -90,13 +100,13 @@ pub(crate) fn run_mac(root: &Path, parsed: &MacArgs) -> Result<(), String> {
     }
     argv.push("--out-dir".to_string());
     argv.push(parsed.out.to_string_lossy().into_owned());
-    if !argv.iter().any(|a| a == "--format") {
+    if !has_flag(&argv, "--format") {
         // Only the .app: the dmg is assembled by write_dmg, so don't let upstream drop the
         // Applications shortcut.
         argv.push("--format".to_string());
         argv.push("app".to_string());
     }
-    if !argv.iter().any(|a| a == "--build-version") {
+    if !has_flag(&argv, "--build-version") {
         argv.push("--build-version".to_string());
         argv.push(version_code(&cargo_version(root)?)?.to_string());
     }

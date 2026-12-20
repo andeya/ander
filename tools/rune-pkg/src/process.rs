@@ -53,6 +53,26 @@ fn read_installed_rustup_targets() -> Result<Vec<String>, String> {
         .collect())
 }
 
+/// Cargo output root: `CARGO_TARGET_DIR` wins (absolute or relative to the project),
+/// otherwise the conventional `target`.
+pub(crate) fn target_dir(root: &Path) -> PathBuf {
+    target_dir_from(root, env::var_os("CARGO_TARGET_DIR"))
+}
+
+pub(crate) fn target_dir_from(root: &Path, dir: Option<OsString>) -> PathBuf {
+    match dir {
+        Some(dir) => {
+            let dir = PathBuf::from(dir);
+            if dir.is_absolute() {
+                dir
+            } else {
+                root.join(dir)
+            }
+        }
+        None => root.join("target"),
+    }
+}
+
 /// Search only for the executable in PATH, without running it: neither sips nor
 /// iconutil accepts `-version` (exit code 1), so a "try running it" check would
 /// wrongly report them as missing.
@@ -61,10 +81,23 @@ pub(crate) fn in_path(program: &str) -> bool {
 }
 
 pub(crate) fn in_path_at(paths: &std::ffi::OsStr, program: &str) -> bool {
-    env::split_paths(paths).any(|dir| {
-        let candidate = dir.join(program);
-        candidate.is_file() && executable(&candidate)
-    })
+    env::split_paths(paths).any(|dir| find_in_dir(&dir, program).is_some())
+}
+
+/// Resolve a program in one PATH entry. Windows tools usually live behind
+/// `PATHEXT` (`.exe`, `.cmd`, ...); a bare `dir.join(program)` misses all of them.
+pub(crate) fn find_in_dir(dir: &Path, program: &str) -> Option<PathBuf> {
+    #[allow(unused_mut)]
+    let mut candidates = vec![dir.join(program)];
+    #[cfg(windows)]
+    if Path::new(program).extension().is_none() {
+        for ext in ["exe", "cmd", "bat", "com"] {
+            candidates.push(dir.join(format!("{program}.{ext}")));
+        }
+    }
+    candidates
+        .into_iter()
+        .find(|candidate| candidate.is_file() && executable(candidate))
 }
 
 pub(crate) fn run(program: &str, args: &[&str], cwd: &Path) -> Result<(), String> {

@@ -41,7 +41,7 @@ pub fn decimal(v: f64) -> String {
         out.push('-');
     }
     for (i, b) in digits.bytes().enumerate() {
-        if i > 0 && (len - i) % 3 == 0 {
+        if i > 0 && (len - i).is_multiple_of(3) {
             out.push(',');
         }
         out.push(b as char);

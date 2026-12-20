@@ -121,6 +121,21 @@ pub(crate) fn ios(root: &Path, args: &[String]) -> Result<(), String> {
         }
     }
 
+    // App Store bitcode is deprecated and unused by current Xcode, but rustc embeds LLVM
+    // bitcode in every LTO staticlib: it is ~76% of each archive. Strip it before both the
+    // xcframework and the fallback lib layout are assembled.
+    for lib in &libs {
+        let tmp = lib.with_extension("a.stripped");
+        let input = lib.to_string_lossy().into_owned();
+        let output = tmp.to_string_lossy().into_owned();
+        run(
+            "xcrun",
+            &["bitcode_strip", "-r", &input, "-o", &output],
+            root,
+        )?;
+        fs::rename(&tmp, lib).map_err(|e| format!("{}: {e}", lib.display()))?;
+    }
+
     let stage = out;
     let _ = fs::remove_dir_all(stage);
     copy_tree(&template, &stage.join("Template"))?;

@@ -41,70 +41,57 @@ pub(crate) fn version(root: &Path, args: &[String]) -> Result<(), String> {
     Ok(())
 }
 
-/// Write the version number into the three manifests and return the files that actually changed.
+/// Write the version number into the manifests that exist and return the files that
+/// actually changed. Every transform runs before the first write, so a bad plist or
+/// manifest cannot leave `Cargo.toml` half-bumped.
 pub(crate) fn sync_version(root: &Path, next: &str) -> Result<Vec<&'static str>, String> {
     let code = version_code(next)?;
+    let cargo = read_text(root, "Cargo.toml")?;
+    let cargo_next = set_cargo_version(&cargo, next)?;
+    let plist = optional_text(root, "packaging/ios/Info.plist")?.map(|text| {
+        let text = set_plist_string(&text, "CFBundleShortVersionString", next);
+        set_plist_string(&text, "CFBundleVersion", &code.to_string())
+    });
+    let android = optional_text(root, "packaging/android/AndroidManifest.xml")?
+        .map(|text| -> Result<String, String> {
+            let text = set_xml_attr(&text, "android:versionCode", &code.to_string())?;
+            set_xml_attr(&text, "android:versionName", next)
+        })
+        .transpose()?;
+
     let mut changed = Vec::new();
-    sync_cargo_version(root, next, &mut changed)?;
-    sync_plist_version(root, next, &code, &mut changed)?;
-    sync_android_version(root, next, &code, &mut changed)?;
+    if let Some(text) = plist {
+        write_if_changed(
+            &root.join("packaging/ios/Info.plist"),
+            &text,
+            "packaging/ios/Info.plist",
+            &mut changed,
+        )?;
+    }
+    if let Some(text) = android {
+        write_if_changed(
+            &root.join("packaging/android/AndroidManifest.xml"),
+            &text,
+            "packaging/android/AndroidManifest.xml",
+            &mut changed,
+        )?;
+    }
+    // Write the source of truth last: if any platform file failed, the version did not move.
+    write_if_changed(
+        &root.join("Cargo.toml"),
+        &cargo_next,
+        "Cargo.toml",
+        &mut changed,
+    )?;
     Ok(changed)
 }
 
-pub(crate) fn sync_cargo_version(
-    root: &Path,
-    next: &str,
-    changed: &mut Vec<&'static str>,
-) -> Result<(), String> {
-    sync_file(root, "Cargo.toml", changed, |text| {
-        set_cargo_version(text, next)
-    })
-}
-
-pub(crate) fn sync_plist_version(
-    root: &Path,
-    next: &str,
-    code: &u32,
-    changed: &mut Vec<&'static str>,
-) -> Result<(), String> {
-    sync_file(root, "packaging/ios/Info.plist", changed, |text| {
-        let text = set_plist_string(text, "CFBundleShortVersionString", next);
-        Ok(set_plist_string(
-            &text,
-            "CFBundleVersion",
-            &code.to_string(),
-        ))
-    })
-}
-
-pub(crate) fn sync_android_version(
-    root: &Path,
-    next: &str,
-    code: &u32,
-    changed: &mut Vec<&'static str>,
-) -> Result<(), String> {
-    sync_file(
-        root,
-        "packaging/android/AndroidManifest.xml",
-        changed,
-        |text| {
-            let text = set_xml_attr(text, "android:versionCode", &code.to_string())?;
-            set_xml_attr(&text, "android:versionName", next)
-        },
-    )
-}
-
-/// Read manifest → transform text → write back only if the content changed; the three manifests differ only in which lines change.
-pub(crate) fn sync_file(
-    root: &Path,
-    file: &'static str,
-    changed: &mut Vec<&'static str>,
-    transform: impl FnOnce(&str) -> Result<String, String>,
-) -> Result<(), String> {
-    let path = root.join(file);
-    let text = fs::read_to_string(&path).map_err(|err| format!("{file}: {err}"))?;
-    let text = transform(&text)?;
-    write_if_changed(&path, &text, file, changed)
+fn optional_text(root: &Path, file: &str) -> Result<Option<String>, String> {
+    match fs::read_to_string(root.join(file)) {
+        Ok(text) => Ok(Some(text)),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(err) => Err(format!("{file}: {err}")),
+    }
 }
 
 /// Skip writing when the content is unchanged: rewriting an unchanged file bumps its mtime and forces a full rebuild on the next `cargo build`.

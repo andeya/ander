@@ -13,7 +13,12 @@ pub(crate) fn android(root: &Path, args: &[String]) -> Result<(), String> {
     let mut argv = android_args(&args)?;
     argv.push("--out-dir".into());
     argv.push(layout.dir().to_string_lossy().into_owned());
-    let envs = kotlin_env(root)?;
+    // --dry-run must not create target/kotlin-home just to print the command.
+    let envs = if args.iter().any(|a| a == "--dry-run") {
+        Vec::new()
+    } else {
+        kotlin_env(root)?
+    };
     rune(root, &argv, &envs)?;
     if !args.iter().any(|a| a == "--dry-run") {
         layout.record(&cfg)?;

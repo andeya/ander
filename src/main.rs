@@ -1,5 +1,6 @@
 // Windows 是 GUI 程序：不带这个属性会在应用窗口后面多开一个控制台窗口。
 #![cfg_attr(windows, windows_subsystem = "windows")]
+#![deny(unsafe_code)]
 
 // 双击 setup.exe 时的原生安装向导；只有 windows 目标编译。
 #[cfg(windows)]

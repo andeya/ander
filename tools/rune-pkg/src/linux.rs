@@ -154,7 +154,12 @@ pub(crate) fn build_linux_cross(
         args.push("--release".into());
     }
     run_env("cargo", &args, root, &[])?;
-    Ok(format!("target/{triple}/{profile}/{}", cfg.bin))
+    Ok(target_dir(root)
+        .join(triple)
+        .join(profile)
+        .join(cfg.bin)
+        .to_string_lossy()
+        .into_owned())
 }
 
 /// Artifact name for `rune bundle --format deb`: `<package>_<version>_<deb arch>.deb`.

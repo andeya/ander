@@ -214,6 +214,15 @@ fn resource_object(entries: &[(u32, u32, Vec<u8>)]) -> Vec<u8> {
 }
 
 /// 单段 COFF：段头 + 原始数据 + ADDR32NB 重定位（指向 `.rsrc` 段符号）+ 符号表。
+fn machine_type() -> u16 {
+    match std::env::var("CARGO_CFG_TARGET_ARCH").as_deref() {
+        Ok("x86_64") => 0x8664,
+        Ok("aarch64") => 0xAA64,
+        Ok("x86") => 0x014C,
+        other => panic!("unsupported Windows target architecture for .rsrc: {other:?}"),
+    }
+}
+
 fn coffer_section(name: &str, data: &[u8], reloc_at: &[usize]) -> Vec<u8> {
     let header_len = 20 + 40;
     let raw_ptr = header_len;
@@ -223,8 +232,8 @@ fn coffer_section(name: &str, data: &[u8], reloc_at: &[usize]) -> Vec<u8> {
     let sym_count = 2u32; // 段符号 + 它的 aux 记录
 
     let mut out = Vec::with_capacity(sym_ptr + 18 * sym_count as usize + 4);
-    // IMAGE_FILE_HEADER：x86-64、1 个段、无时间戳。
-    out.extend(le16(0x8664));
+    // IMAGE_FILE_HEADER：目标 Windows 架构、1 个段、无时间戳。
+    out.extend(le16(machine_type()));
     out.extend(le16(1));
     out.extend(le32(0));
     out.extend(le32(sym_ptr as u32));

@@ -11,6 +11,9 @@
 //! TaskDialog 需要 comctl32 v6，由 `packaging/windows/ander.manifest` 激活；没有清单时
 //! `TaskDialogIndirect` 的导入在进程加载阶段就会失败（0xC0000139），所以清单和资源段
 //! 一起由 `build.rs` 编进 exe。
+//!
+//! 本模块是唯一的 `unsafe` 例外：TaskDialog 消息常量与窗口消息投递必须直接调用
+//! Win32；每处都限定在同一次回调内，并保留安全注释。
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -112,6 +115,10 @@ fn confirm(root: &Path) -> Option<bool> {
 }
 
 /// 以子进程跑上游安装器，安装期间显示 marquee 进度条；失败时返回要展示的原因。
+#[expect(
+    unsafe_code,
+    reason = "TaskDialog messages are Win32 FFI, confined to this callback"
+)]
 fn install(exe: &Path, root: &Path, create_shortcut: bool) -> Result<(), String> {
     let done = Arc::new(AtomicBool::new(false));
     let (tx, rx) = mpsc::channel();
@@ -146,20 +153,26 @@ fn install(exe: &Path, root: &Path, create_shortcut: bool) -> Result<(), String>
             match note {
                 Tdn::Created => {
                     let marquee = winsafe::msg::Wm {
+                        // SAFETY: TDM_SET_PROGRESS_BAR_MARQUEE 是 commctrl.h 的固定常量；from_raw 只包装它，
+                        // 不读取或释放任何资源。
                         msg_id: unsafe { co::WM::from_raw(TDM_SET_PROGRESS_BAR_MARQUEE) },
                         wparam: 1,
                         lparam: 30,
                     };
+                    // SAFETY: hwnd 由 winsafe 在仍在栈上的 TaskDialog 回调中给出；消息与参数均来自
+                    // 上面的常量，SendMessage 不跨越该回调的生命周期。
                     let _ = unsafe { hwnd.SendMessage(marquee) };
                 }
                 // 装完就点一下「取消」把对话框关掉；TDN_BUTTON_CLICKED 里再放行。
                 // 用 PostMessage 而不是 SendMessage：不在回调里同步重入对话框窗口过程。
                 Tdn::Timer(_) if finished.load(Ordering::SeqCst) => {
                     let click = winsafe::msg::Wm {
+                        // SAFETY: TDM_CLICK_BUTTON 是 commctrl.h 的固定常量；包装不涉及资源所有权。
                         msg_id: unsafe { co::WM::from_raw(TDM_CLICK_BUTTON) },
                         wparam: co::DLGID::CANCEL.raw() as usize,
                         lparam: 0,
                     };
+                    // SAFETY: hwnd 在该 task dialog 消息循环内有效；PostMessage 只入队，不同步重入。
                     let _ = unsafe { hwnd.PostMessage(click) };
                 }
                 // 文件已经换到一半，取消不了：吞掉点击，等子进程退出后由定时器关闭。

@@ -46,7 +46,7 @@ rune::android_main!(start);
 /// 链接 `libander.a` 后由 `RuneHostView(factory:)` / `RuneViewController` 调用；
 /// 用 `rune_ios_view_destroy` 或交给 Swift 的 `Unmanaged<UIView>` 释放。
 #[cfg(target_os = "ios")]
-#[allow(unsafe_code)]
+#[expect(unsafe_code, reason = "C ABI entry called by the iOS host")]
 #[unsafe(no_mangle)]
 pub extern "C" fn ander_create_view() -> *mut std::ffi::c_void {
     rune::ios::view_app(app::app())

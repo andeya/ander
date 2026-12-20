@@ -82,13 +82,14 @@ fn run() -> Result<(), String> {
         usage();
         return Ok(());
     }
-    let root = discover_root(&cwd, manifest.as_deref())?;
-    let root = root.as_path();
     // No subcommand means print usage, not an error: `cargo pkg` is how developers find the entry point.
+    // Check this before root discovery so running outside a project still prints help.
     let Some((cmd, rest)) = args.split_first() else {
         usage();
         return Ok(());
     };
+    let root = discover_root(&cwd, manifest.as_deref())?;
+    let root = root.as_path();
 
     match cmd.as_str() {
         "all" => all(root, rest),

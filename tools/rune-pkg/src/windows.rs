@@ -26,8 +26,7 @@ pub(crate) fn windows(root: &Path, args: &[String]) -> Result<(), String> {
     let layout = Layout::new(root, &cfg, Platform::Windows, out.as_deref(), profile);
     let dry_run = args.iter().any(|a| a == "--dry-run");
     let triple = required_value(&args, "--target")?.unwrap_or(WINDOWS_TRIPLE);
-    let exe = root
-        .join("target")
+    let exe = target_dir(root)
         .join(triple)
         .join(profile)
         .join(format!("{}.exe", cfg.bin));

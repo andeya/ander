@@ -129,9 +129,7 @@ fn command_version(program: &Path) -> Option<String> {
 /// The executable on PATH; no version check.
 pub(crate) fn which(program: &str) -> Option<PathBuf> {
     let path = env::var_os("PATH")?;
-    env::split_paths(&path)
-        .map(|dir| dir.join(program))
-        .find(|candidate| candidate.is_file() && executable(candidate))
+    env::split_paths(&path).find_map(|dir| find_in_dir(&dir, program))
 }
 
 /// The Rune rev pinned in `Cargo.toml`.

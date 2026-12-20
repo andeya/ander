@@ -623,7 +623,8 @@ fn tool_card(t: &'static Tool, k: &Kit) -> El {
 // ---------------------------------------------------------------- 启动
 
 /// 快照场景：`cargo run -- --snap out.png --scene settings`。
-const SCENES: &[(&str, fn(&mut AppState))] = &[
+type SceneSetup = fn(&mut AppState);
+const SCENES: &[(&str, SceneSetup)] = &[
     ("home", |s| s.screen = Screen::Home),
     ("rent", |s| s.screen = Screen::Tool("rent")),
     ("settings", |s| s.screen = Screen::Settings),

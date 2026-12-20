@@ -23,6 +23,17 @@ fn in_path_finds_programs_without_running_them() {
     assert!(!in_path_at(&only, "tool"));
     assert!(!in_path_at(&only, "plain"));
     let _ = fs::remove_dir_all(&dir);
+
+    let root = Path::new("/work/app");
+    assert_eq!(target_dir_from(root, None), root.join("target"));
+    assert_eq!(
+        target_dir_from(root, Some("build".into())),
+        root.join("build")
+    );
+    assert_eq!(
+        target_dir_from(root, Some("/tmp/cargo-target".into())),
+        PathBuf::from("/tmp/cargo-target")
+    );
 }
 
 /// Build a minimal PE32+ that has only a `.rsrc` section. The resource tree is the
@@ -574,6 +585,16 @@ fn table_array_handles_spaces_quotes_and_missing_keys() {
         Some(Vec::new())
     );
     assert_eq!(table_array(text, "rune-pkg.verify", "missing"), None);
+
+    let multiline = "[rune-pkg.verify]\nscenes = [\n    \"home\",\n    \"settings\", # comment\n]\n[rune-pkg]\nall = [\n    \"mac\",\n    \"wasm\",\n]\n";
+    assert_eq!(
+        table_array(multiline, "rune-pkg.verify", "scenes"),
+        Some(vec!["home".to_string(), "settings".to_string()])
+    );
+    assert_eq!(
+        table_array(multiline, "rune-pkg", "all"),
+        Some(vec!["mac".to_string(), "wasm".to_string()])
+    );
 }
 
 #[test]
@@ -771,6 +792,19 @@ fn executable_rejects_missing_and_non_executable_paths() {
     let _ = fs::remove_dir_all(&root);
 }
 
+#[test]
+#[cfg(windows)]
+fn in_path_at_tries_pathext_on_windows() {
+    let dir = std::env::temp_dir().join(format!("ander-rune-pkg-pathext-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(dir.join("tool.exe"), "").unwrap();
+    let only = env::join_paths([&dir]).unwrap();
+    assert!(in_path_at(&only, "tool"));
+    assert!(!in_path_at(&only, "other"));
+    let _ = fs::remove_dir_all(&dir);
+}
+
 fn test_project(tag: &str) -> PathBuf {
     let root = std::env::temp_dir().join(format!("ander-rune-pkg-{tag}-{}", std::process::id()));
     let _ = fs::remove_dir_all(&root);
@@ -928,7 +962,7 @@ fn init_scaffolds_a_rune_app_and_keeps_existing_files() {
     assert_eq!(cfg.icons.source, "assets/icon-1024.png");
 
     let toml = fs::read_to_string(root.join("rune.toml")).unwrap();
-    assert!(toml.contains("id = \"dev.demo_app.app\""), "{toml}");
+    assert!(toml.contains("id = \"dev.demoapp.app\""), "{toml}");
     assert!(toml.contains("[rune-pkg.icons]"), "{toml}");
 
     for path in [
@@ -953,10 +987,7 @@ fn init_scaffolds_a_rune_app_and_keeps_existing_files() {
     let icns = fs::read(root.join("packaging/macos/AppIcon.icns")).unwrap();
     assert_eq!(&icns[..4], b"icns");
     let android = fs::read_to_string(root.join("packaging/android/AndroidManifest.xml")).unwrap();
-    assert!(
-        android.contains("package=\"dev.demo_app.app\""),
-        "{android}"
-    );
+    assert!(android.contains("package=\"dev.demoapp.app\""), "{android}");
     assert!(
         android.contains("android:versionCode=\"10203\""),
         "{android}"
@@ -964,12 +995,12 @@ fn init_scaffolds_a_rune_app_and_keeps_existing_files() {
     assert!(android.contains("android:label=\"Demo App\""), "{android}");
     assert!(android.contains("android:value=\"demo_core\""), "{android}");
     assert!(
-        android.contains("dev.demo_app.app.rune.clipboard"),
+        android.contains("dev.demoapp.app.rune.clipboard"),
         "{android}"
     );
     let plist = fs::read_to_string(root.join("packaging/ios/Info.plist")).unwrap();
     assert!(
-        plist.contains("<string>dev.demo_app.app</string>"),
+        plist.contains("<string>dev.demoapp.app</string>"),
         "{plist}"
     );
     assert!(plist.contains("<string>10203</string>"), "{plist}");
@@ -1151,7 +1182,9 @@ fn default_icons_are_embedded_and_valid() {
     );
     assert_eq!(display_name("demo_app"), "Demo App");
     assert_eq!(display_name(""), "");
-    assert_eq!(derived_id("My App"), "dev.my_app.app");
+    assert_eq!(derived_id("My App"), "dev.myapp.app");
+    assert_eq!(derived_id("demo_app"), "dev.demoapp.app");
+    assert_eq!(derived_id("3d"), "dev.app3d.app");
     assert_eq!(slug("a/b c"), "a_b_c");
     assert_eq!(swift_ident("9-lives"), "_9_lives");
     assert_eq!(toml_escape("a\"b\\c"), "a\\\"b\\\\c");
@@ -1170,4 +1203,22 @@ fn rune_project(tag: &str) -> PathBuf {
     )
     .unwrap();
     root
+}
+
+#[test]
+fn version_sync_skips_missing_platform_manifests() {
+    let root = test_project("version-missing");
+    let changed = sync_version(&root, "0.2.0").expect("Cargo.toml alone must be enough");
+    assert_eq!(changed, ["Cargo.toml"]);
+    let cargo = fs::read_to_string(root.join("Cargo.toml")).unwrap();
+    assert!(cargo.contains("version = \"0.2.0\""), "{cargo}");
+    assert!(!root.join("packaging/ios/Info.plist").exists());
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn mac_flags_accept_the_equals_form() {
+    assert!(has_flag(&["--build-version=42".into()], "--build-version"));
+    assert!(has_flag(&["--format".into(), "dmg".into()], "--format"));
+    assert!(!has_flag(&["--formatting".into()], "--format"));
 }

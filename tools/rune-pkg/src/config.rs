@@ -154,7 +154,11 @@ pub(crate) fn load_config(root: &Path) -> Result<Config, String> {
         .ok_or_else(|| "Cargo.toml: no `name` in the [package] table".to_string())?;
     let version = package_key(&cargo, "version")
         .ok_or_else(|| "Cargo.toml: no `version` in the [package] table".to_string())?;
-    let rune = fs::read_to_string(root.join("rune.toml")).unwrap_or_default();
+    let rune = match fs::read_to_string(root.join("rune.toml")) {
+        Ok(text) => text,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(err) => return Err(format!("rune.toml: {err}")),
+    };
     validate_rune_pkg(&rune)?;
     let lib = table_key(&cargo, "lib", "name").unwrap_or(package.clone());
     Ok(Config::load(&rune, package, version, lib))
@@ -287,30 +291,12 @@ pub(crate) fn table_key(text: &str, table: &str, key: &str) -> Option<String> {
     None
 }
 
-/// The string array in a `[table]`; only the single-line `["a", "b"]` form is
-/// accepted.
+/// The string array in a `[table]`, single-line or multi-line. TOML allows a
+/// trailing comma; it is accepted here.
 pub(crate) fn table_array(text: &str, table: &str, key: &str) -> Option<Vec<String>> {
-    let raw = table_raw(text, table, key)?;
-    let body = raw.trim().strip_prefix('[')?.strip_suffix(']')?;
-    if body.trim().is_empty() {
-        return Some(Vec::new());
-    }
-    let mut out = Vec::new();
-    for item in body.split(',') {
-        let item = item.trim().trim_matches(['"', '\'']);
-        if item.is_empty() {
-            return None;
-        }
-        out.push(item.to_string());
-    }
-    Some(out)
-}
-
-/// Raw value (quotes not stripped), so array parsing can reuse the same
-/// find-table/find-key logic.
-fn table_raw<'a>(text: &'a str, table: &str, key: &str) -> Option<&'a str> {
     let mut section = "";
-    for line in text.lines() {
+    let mut lines = text.lines();
+    while let Some(line) = lines.next() {
         let trimmed = line.trim();
         if trimmed.starts_with('[') {
             section = section_of(trimmed);
@@ -319,12 +305,32 @@ fn table_raw<'a>(text: &'a str, table: &str, key: &str) -> Option<&'a str> {
         if section != table {
             continue;
         }
-        let Some((name, value)) = line.split_once('=') else {
+        let Some((name, value)) = trimmed.split_once('=') else {
             continue;
         };
-        if name.trim() == key {
-            return Some(value.trim());
+        if name.trim() != key {
+            // Skip the body of another multi-line array instead of treating its closing
+            // `]` line as a new table header.
+            if value.trim().starts_with('[') && !value.contains(']') {
+                while !lines.next()?.contains(']') {}
+            }
+            continue;
         }
+        let mut raw = value.trim().to_string();
+        while !raw.contains(']') {
+            raw.push('\n');
+            raw.push_str(lines.next()?.trim());
+        }
+        let body = raw.strip_prefix('[')?;
+        let body = &body[..body.find(']')?];
+        let mut out = Vec::new();
+        for item in body.split(',') {
+            let item = item.split('#').next()?.trim().trim_matches(['"', '\'']);
+            if !item.is_empty() {
+                out.push(item.to_string());
+            }
+        }
+        return Some(out);
     }
     None
 }

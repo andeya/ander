@@ -325,7 +325,19 @@ pub(crate) fn first_bin_name(cargo: &str) -> Option<String> {
 }
 
 pub(crate) fn derived_id(package: &str) -> String {
-    let segment = swift_ident(package).to_lowercase();
+    // CFBundleIdentifier only allows ASCII alphanumerics, `-`, and `.`; Android also
+    // requires each segment to start with a letter. Underscores from Rust package names
+    // must not leak into either store's identifier.
+    let mut segment: String = package
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric())
+        .map(|c| c.to_ascii_lowercase())
+        .collect();
+    if segment.is_empty() {
+        segment.push_str("app");
+    } else if segment.starts_with(|c: char| c.is_ascii_digit()) {
+        segment.insert_str(0, "app");
+    }
     format!("dev.{segment}.app")
 }
 
