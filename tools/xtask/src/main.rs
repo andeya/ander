@@ -112,6 +112,7 @@ fn without_profile(args: &[String]) -> Vec<String> {
 /// 打包产物就是交付物，所以默认 release；要 debug 得显式 `--debug`。
 fn all(root: &Path, rest: &[String]) -> Result<(), String> {
     let flags = all_flags(rest)?;
+    let started = std::time::Instant::now();
     let mac_args = with_dmg(&flags);
     let mut failed = Vec::new();
     let mut step =
@@ -137,7 +138,11 @@ fn all(root: &Path, rest: &[String]) -> Result<(), String> {
     match failure_summary(&failed) {
         Some(why) => Err(why),
         None => {
-            println!("\n全部完成，产物在 {}", root.join("dist").display());
+            println!(
+                "\n全部完成（{:.0}s），产物在 {}",
+                started.elapsed().as_secs_f64(),
+                root.join("dist").display()
+            );
             Ok(())
         }
     }
@@ -430,7 +435,7 @@ fn ios(root: &Path, args: &[String]) -> Result<(), String> {
         match args[i].as_str() {
             "--release" | "--debug" => {}
             "--dry-run" => dry_run = true,
-            "--out" => {
+            "--out" | "--out-dir" => {
                 i += 1;
                 let dir = args.get(i).ok_or("--out 需要一个目录")?;
                 out = root.join(dir);
@@ -544,7 +549,7 @@ fn ios(root: &Path, args: &[String]) -> Result<(), String> {
     .map_err(|e| e.to_string())?;
 
     let xcframework = stage.join("Ander.xcframework");
-    if command_exists("xcodebuild") {
+    if in_path("xcodebuild") {
         run(
             "xcodebuild",
             &[
@@ -604,14 +609,15 @@ fn installed_rustup_targets() -> Result<Vec<String>, String> {
         .collect())
 }
 
-fn command_exists(program: &str) -> bool {
-    Command::new(program)
-        .arg("-version")
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status()
-        .map(|s| s.success())
-        .unwrap_or(false)
+/// 只在 PATH 里找可执行文件，不执行它：sips/iconutil 都不认 `-version`（退出码 1），
+/// 用「试着跑一下」判断会误报缺失。
+fn in_path(program: &str) -> bool {
+    env::var_os("PATH").is_some_and(|paths| {
+        env::split_paths(&paths).any(|dir| {
+            let candidate = dir.join(program);
+            candidate.is_file() && executable(&candidate)
+        })
+    })
 }
 
 /// Windows：交叉编译产物存在时直接打包，否则交给 rune 在当前主机上构建。
@@ -898,6 +904,9 @@ fn icons(root: &Path) -> Result<(), String> {
     if !src.is_file() {
         return Err("缺少 assets/icon-1024.png（先用 SVG 工具从 assets/icon.svg 导出）".into());
     }
+    if !in_path("sips") || !in_path("iconutil") {
+        return Err("重生成图标需要 macOS 自带的 sips 与 iconutil".into());
+    }
     // 带 pid：两个终端同时跑 `cargo pkg icons` 不会互删对方的中间产物。
     let tmp = std::env::temp_dir().join(format!("ander-iconset-{}", std::process::id()));
     let _ = fs::remove_dir_all(&tmp);
@@ -1056,6 +1065,13 @@ mod tests {
     use super::*;
 
     const MANIFEST: &str = "[package]\nname = \"ander\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n[dependencies]\nander = { version = \"9.9.9\" }\n";
+
+    #[test]
+    #[cfg(unix)]
+    fn in_path_finds_programs_without_running_them() {
+        assert!(in_path("sh"));
+        assert!(!in_path("ander-no-such-program-xyz"));
+    }
 
     #[test]
     fn all_packaging_always_asks_for_the_dmg() {
