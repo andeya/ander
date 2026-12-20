@@ -1019,6 +1019,72 @@ fn init_reuses_existing_config_metadata_for_missing_templates() {
 }
 
 #[test]
+fn init_writes_the_complete_embedded_template_set() {
+    let root = rune_project("init-complete");
+    let summary = init_report(&root, &[]).unwrap();
+    assert!(
+        summary.contains("wrote 19 files, skipped 0 existing files"),
+        "{summary}"
+    );
+    let mut files = Vec::new();
+    for dir in ["assets", "packaging"] {
+        collect_files(&root.join(dir), &root, &mut files);
+    }
+    files.sort();
+    assert_eq!(
+        files,
+        [
+            "assets/icon-1024.png",
+            "assets/icon-256.png",
+            "assets/icon.svg",
+            "packaging/android/AndroidManifest.xml",
+            "packaging/android/res/mipmap-hdpi/ic_launcher.png",
+            "packaging/android/res/mipmap-mdpi/ic_launcher.png",
+            "packaging/android/res/mipmap-xhdpi/ic_launcher.png",
+            "packaging/android/res/mipmap-xxhdpi/ic_launcher.png",
+            "packaging/android/res/mipmap-xxxhdpi/ic_launcher.png",
+            "packaging/ios/AnderView.swift",
+            "packaging/ios/AppIcon.appiconset/Contents.json",
+            "packaging/ios/AppIcon.appiconset/icon-1024.png",
+            "packaging/ios/Info.plist",
+            "packaging/macos/AppIcon.icns",
+            "packaging/web/index.html",
+            "packaging/windows/demo-app.ico",
+            "packaging/windows/demo-app.manifest",
+            "packaging/windows/demo-app.rc",
+        ]
+    );
+    assert!(root.join("rune.toml").is_file());
+    let summary = init_report(&root, &[]).unwrap();
+    assert!(
+        summary.contains("wrote 0 files, skipped 19 existing files"),
+        "{summary}"
+    );
+    let summary = init_report(&root, &["--force".into()]).unwrap();
+    assert!(
+        summary.contains("wrote 19 files, skipped 0 existing files (--force overwrites)"),
+        "{summary}"
+    );
+    let _ = fs::remove_dir_all(&root);
+}
+
+fn collect_files(dir: &Path, base: &Path, out: &mut Vec<String>) {
+    for entry in fs::read_dir(dir).unwrap() {
+        let path = entry.unwrap().path();
+        if path.is_dir() {
+            collect_files(&path, base, out);
+        } else {
+            out.push(
+                path.strip_prefix(base)
+                    .unwrap()
+                    .to_string_lossy()
+                    .into_owned(),
+            );
+        }
+    }
+}
+
+#[test]
 fn init_dry_run_writes_nothing_and_rejects_non_rune_crates() {
     let root = rune_project("init-dry");
     init(&root, &["--dry-run".into()]).unwrap();

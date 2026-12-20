@@ -22,7 +22,8 @@ of the installed invocation.
 `cargo rune-pkg init` is scaffolding, not a packaging step: it generates a minimal
 `rune.toml`, a `packaging/` directory, and a set of replaceable default icons at the
 root of a Rune application crate. Existing files are not overwritten by default;
-`--force` rewrites them.
+`--force` rewrites them. All templates are embedded in the crate, so `init` is
+self-contained and works from an installed binary.
 
 ## Preflight
 

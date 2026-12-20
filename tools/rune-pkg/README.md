@@ -50,8 +50,10 @@ cargo rune-pkg init --dry-run     # list the files that would be written
 cargo rune-pkg init --force       # overwrite existing templates (loses user edits)
 ```
 
-`init` reads `package.name/version`, `[lib] name`, and `[[bin]] name` from
-`Cargo.toml` and generates:
+`init` is self-contained: every template lives in `templates/` and is compiled into
+the binary, so the installed crate works without this repository or the target app's
+packaging files. It reads only the target `Cargo.toml` (and an existing `rune.toml`)
+for metadata and generates:
 
 - `rune.toml`: minimal working `[bundle]` / `[android]` and `[rune-pkg.*]`
   configuration;
@@ -60,9 +62,9 @@ cargo rune-pkg init --force       # overwrite existing templates (loses user edi
 - `assets/icon-1024.png` + `icon-256.png` + `icon.svg`, plus the `.icns`, `.ico`,
   Android mipmaps, and iOS appiconset derived from them.
 
-The default icon is an in-process white circle on a blue background with a
-1 px white border; it does not depend on `sips`/`iconutil`. Replace `assets/icon-1024.png` and run
-`cargo rune-pkg icons` (macOS) to regenerate the whole set. Without `--force`,
+The default icon is an in-process white circle on a blue background with a 1px white
+border; it does not depend on `sips`/`iconutil`. Replace `assets/icon-1024.png` and
+run `cargo rune-pkg icons` (macOS) to regenerate the whole set. Without `--force`,
 only missing files are added; `rune.toml`, icons, and platform manifests are not
 overwritten. An existing `rune.toml` keeps being used as the metadata source.
 
