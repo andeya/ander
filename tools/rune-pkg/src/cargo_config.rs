@@ -502,7 +502,7 @@ fn ensure_blank_line(lines: &mut Vec<String>) {
     }
 }
 
-fn bare_key(key: &str) -> &str {
+pub(crate) fn bare_key(key: &str) -> &str {
     for quote in ['"', '\''] {
         if key.len() >= 2 && key.starts_with(quote) && key.ends_with(quote) {
             return &key[1..key.len() - 1];

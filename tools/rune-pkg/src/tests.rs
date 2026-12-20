@@ -2,6 +2,7 @@ use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use crate::cargo_config::bare_key;
 use crate::invoke_args;
 use crate::prelude::*;
 
@@ -382,6 +383,15 @@ fn mac_dmg_follows_out_dir() {
     );
     assert!(parse_mac(&root, &["--out-dir".into()]).is_err());
     let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn bare_key_strips_only_balanced_quotes() {
+    assert_eq!(bare_key("\"name\""), "name");
+    assert_eq!(bare_key("'name'"), "name");
+    assert_eq!(bare_key("name"), "name");
+    assert_eq!(bare_key("\""), "\"");
+    assert_eq!(bare_key(""), "");
 }
 
 #[test]
@@ -1266,6 +1276,15 @@ fn init_adds_rustflags_to_existing_and_empty_target_tables() {
         assert!(target < flags && flags < net, "{merged}");
         let _ = fs::remove_dir_all(&root);
     }
+}
+
+#[test]
+fn init_reports_the_line_of_an_unterminated_rustflags_array() {
+    assert_init_refuses_config(
+        "init-cargo-config-unterminated",
+        "[target.x86_64-pc-windows-msvc]\nrustflags = [\n    \"-C\"\n",
+        ".cargo/config.toml:2:",
+    );
 }
 
 #[test]
