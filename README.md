@@ -65,12 +65,12 @@
 | 平台 | 状态 | 说明 |
 | --- | --- | --- |
 | macOS 12+ | ✅ 构建、`.app` 打包、安装到 `/Applications`、ad-hoc 签名已验证 | `LSMinimumSystemVersion` 默认写 12.0，12.x 也能双击启动；GPU（Metal）仍要求 13+，12.x 自动走 CPU 渲染器 |
-| Windows 10 / 11 (x64) | ✅ 走 `win32` + DX12 后端 | 需在 Windows 上构建（或交叉编译 + MSVC 链接器）；本仓库未在 Windows 实机验证 |
-| Linux (x11 / Wayland) | 🧪 可构建，未在 Linux 实机验证 | Rune 的 Vulkan 后端；在 Linux 主机上直接 `rune bundle` 出 deb/AppImage，`cargo pkg` 暂无 linux 子命令 |
+| Windows 10 / 11 (x64) | ✅ 走 `win32` + DX12 后端 | Windows 原生构建，或任意主机 `cargo pkg-win` 自动用 cargo-xwin 交叉；本仓库未在 Windows 实机验证 |
+| Linux (x11 / Wayland) | 🧪 可构建，未在 Linux 实机验证 | Rune 的 Vulkan 后端；Linux 主机上 `cargo pkg-linux` 出 deb（`--format appimage` 换 AppImage）；Rune 无 Linux 交叉目标 |
 | iOS 16+ | ✅ `aarch64-apple-ios` 静态库交叉编译已验证 | `cargo pkg ios` 产出静态库 + Xcode 模板（`packaging/ios/`） |
 | Android 8.0+ (API 26) | ✅ `arm64-v8a` 交叉编译 + 签名 APK 已验证 | 需 NDK、SDK build-tools ≥ 35、kotlinc（自动找 Android Studio 自带的） |
 | HarmonyOS NEXT | ❌ 暂不支持 | Rune 没有 OHOS 后端（见下文「鸿蒙」） |
-| Web (wasm32) | 🧪 可编译，未做场景验证 | `wasm_start` 已导出；桌面外壳布局在浏览器里未经验证 |
+| Web (wasm32) | 🧪 仅验证能编译 | `wasm_start` 入口在，但 Rune 的 web 宿主未接：浏览器里没有 canvas、应用不启动，所以不提供打包命令 |
 
 ## 快速开始
 
@@ -101,20 +101,23 @@ cargo snap out.png --size 1120x736 --theme dark   # = cargo run -- --snap ...
 cargo layout out.json --scene rent                # = cargo run -- --tree ...
 cargo scenes                                      # = cargo run -- --list-scenes
 
-# 打包与维护：cargo pkg <平台>，转发给 Rune 官方 CLI
-# 默认 release；--debug 调试版；--dry-run 只打印计划（不构建、不读产物、不查工具链）
+# 打包（默认 release；--debug 调试版；--dry-run 只打计划；-o DIR 改输出目录）
 cargo pkg-mac                           # = cargo pkg mac --dmg    .app + 可拖拽 dmg
-cargo pkg-win                           # = cargo pkg windows      zip + setup.exe
+cargo pkg-win                           # = cargo pkg windows      zip + setup.exe（缺 exe 自动交叉编译）
+cargo pkg-linux                         # = cargo pkg linux        deb（需 Linux 主机）
 cargo pkg-android                       # = cargo pkg android      APK（ABI 等取自 rune.toml）
 cargo pkg-ios                           # = cargo pkg ios          静态库 + Xcode 模板 + zip
-cargo pkg all                           # 四平台依次打包，一个失败不影响其余
-cargo pkg version [X.Y.Z]               # 不带参数查版本；带参数同步 Cargo.toml / iOS / Android
-cargo pkg icons                         # 从 assets/icon-1024.png 重生成各平台图标（需 macOS）
-cargo pkg verify                        # cargo test + 三个场景的快照体检
+cargo pkg-all                           # = cargo pkg all          四平台依次打包
 
-# 需要单次改参数时用完整命令（四平台开关形状一致：[-o DIR] [--debug] [--dry-run]）
+# 维护
+cargo pkg-version [X.Y.Z]               # 不带参数查版本；带参数同步 Cargo.toml / iOS / Android
+cargo pkg-icons                         # 从 assets/icon-1024.png 重生成各平台图标（需 macOS）
+cargo pkg-verify                        # cargo test + 三个场景的快照体检
+
+# 需要单次改参数时用完整命令（五平台开关形状一致：[-o DIR] [--debug] [--dry-run]）
 cargo pkg mac     [--dmg] [-o DIR]
 cargo pkg windows [--target TRIPLE] [-o DIR]
+cargo pkg linux   [--format FMT] [-o DIR]
 cargo pkg android [--abi ABI] [-o DIR]
 cargo pkg ios     [-o DIR]
 ```
@@ -131,10 +134,11 @@ cargo pkg ios     [-o DIR]
 | 平台 | 命令 | 产物（`dist/`） | 主机要求 |
 |---|---|---|---|
 | macOS | `cargo pkg-mac` | `Ander.app`、`ander-macos-<arch>.dmg` | macOS |
-| Windows | `cargo pkg-win` | `ander-windows-<arch>.zip`、`-setup.exe` | 已有 exe（`cargo xwin`）或 Windows |
+| Windows | `cargo pkg-win` | `ander-windows-<arch>.zip`、`-setup.exe` | Windows，或任意主机（自动 cargo-xwin） |
+| Linux | `cargo pkg-linux` | `ander-<arch>.deb` | Linux 主机 |
 | Android | `cargo pkg-android` | `ander-<abi>.apk` | SDK/NDK/JDK，任意主机 |
 | iOS | `cargo pkg-ios` | `ios/Ander.xcframework`（或 `lib/`）、`Ander-ios.zip` | macOS + Xcode |
-| 四平台 | `cargo pkg all` | 以上全部 | 上述条件的并集 |
+| macOS + Windows + Android + iOS | `cargo pkg-all` | 上述四项 | 上述条件的并集（Linux 需单独跑） |
 
 配置在 `rune.toml`：`[bundle]`（macOS / Windows 的名称、id、图标、类别、版权、输出目录）与
 `[android]`（清单、资源、ABI、输出目录）。命令行只覆盖本次需要的项。
@@ -222,12 +226,11 @@ cargo pkg windows
 - 交叉编译静态链接 CRT（`.cargo/config.toml` 的 `+crt-static`）：干净的 Windows 11 没有 VCRUNTIME140.dll。
   实测 hello 世界：动态 CRT 导入 `VCRUNTIME140.dll` + `api-ms-win-crt-*`（125 KB），静态 CRT 只导入
   `KERNEL32.dll`（226 KB）。安装包必须自带运行时，否则双击就是「找不到 VCRUNTIME140.dll」。
-- 从 macOS/Linux 交叉编译（`cargo pkg all` 不替你跑这一步）：`cargo install cargo-xwin --locked` +
-  `rustup target add x86_64-pc-windows-msvc` + `cargo xwin build --release --target x86_64-pc-windows-msvc`，
-  然后把得到的 exe 交给 `cargo pkg windows`（存在 `target/x86_64-pc-windows-msvc/<profile>/ander.exe` 时自动用它打包，
-  不再要求 Windows 主机；缺 exe 时 `cargo pkg all` 的 Windows 一步会失败并给出这条命令）。
-  Windows on ARM 换成 `--target aarch64-pc-windows-msvc`：exe 落在 `target/aarch64-pc-windows-msvc/<profile>/`，
-  `cargo pkg windows --target aarch64-pc-windows-msvc` 直接认。
+- 交叉编译不用手动跑：`cargo pkg-win` 发现 `target/<triple>/<profile>/ander.exe` 不存在时，
+  自动执行 `cargo xwin build --release --target x86_64-pc-windows-msvc`（需要 `cargo install cargo-xwin --locked`
+  与 `rustup target add x86_64-pc-windows-msvc`）；Windows 主机上自动换成 `cargo build`。
+  已存在 exe 就直接打包，不会重编。Windows on ARM 用
+  `cargo pkg windows --target aarch64-pc-windows-msvc`，编译与打包都按这个 triple 走。
 - `cargo pkg windows` 打包前会读 exe 的段表与资源：缺 `.rsrc`（图标不生效）或缺应用程序清单（TaskDialog 会加载失败）都直接报错。
 
 ### Android
@@ -286,6 +289,22 @@ Xcode 里新建 iOS App，链接上面的静态库与系统框架 `UIKit`、`Qua
 `CoreGraphics`、`CoreFoundation`，然后把 `Template/AnderView.swift` 与 `Template/AppIcon.appiconset`
 拖进工程（`AnderView` 内部调 `ander_create_view()`，见 `src/lib.rs`）。仓库里的 `unsafe` 只剩这个 C 入口
 一处，带 `#[allow(unsafe_code)]` 与安全注释。
+
+### Linux
+
+```sh
+cargo pkg-linux                     # → dist/*.deb（默认只出 deb，不依赖 appimagetool）
+cargo pkg linux --format appimage   # AppImage（需要 appimagetool 在 PATH）
+```
+
+只能在 Linux 主机上运行：Rune 没有 Linux 交叉目标。`--dry-run` 在 macOS 上也能看到计划。
+
+### Web（wasm32）
+
+目前只有编译入口：`wasm_start`（`wasm_bindgen(start)`），
+`cargo build --target wasm32-unknown-unknown --lib` 能过。Rune 这一 rev 还没有应用级 web 挂载入口：
+实测 wasm-bindgen 产物能加载、无报错，但页面里没有 canvas，应用不启动。
+因此不提供 `cargo pkg web`——不产出「打开是空白」的包；等上游给出 web 宿主 API 再接。
 
 ### 鸿蒙（HarmonyOS NEXT）
 
