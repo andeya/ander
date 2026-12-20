@@ -18,7 +18,11 @@ fn main() {
         .expect("tools/xtask 位于仓库根下")
         .to_path_buf();
 
-    let args: Vec<String> = std::env::args().skip(1).collect();
+    // args_os + lossy：Windows 上带旧代码页字符的路径不该让工具直接 panic。
+    let args: Vec<String> = std::env::args_os()
+        .skip(1)
+        .map(|arg| arg.to_string_lossy().into_owned())
+        .collect();
     // 任何子命令后面跟 -h/--help 都印这份说明，而不是把 --help 当成下游参数。
     if args.iter().any(|a| a == "-h" || a == "--help") {
         usage();
@@ -462,9 +466,6 @@ fn android(root: &Path, args: &[String]) -> Result<(), String> {
 
 /// iOS：上游没有对应命令，直接用 rustup 目标 + `xcodebuild -create-xcframework` 出模板。
 fn ios(root: &Path, args: &[String]) -> Result<(), String> {
-    if !cfg!(target_os = "macos") {
-        return Err("iOS 打包需要 macOS：Apple SDK、xcodebuild 与 ditto 都不在其它平台上".into());
-    }
     let debug = profile_of(args)? == Profile::Debug;
     let mut dry_run = false;
     let mut out = root.join("dist");
@@ -509,7 +510,11 @@ fn ios(root: &Path, args: &[String]) -> Result<(), String> {
         return Ok(());
     }
 
-    // 目标与模板只在真构建前要求：--dry-run 是给人看计划的，不该先逼着装工具链。
+    // 目标、模板与平台都只在真构建前要求：--dry-run 是给人看计划的，
+    // 不该先逼着装工具链。
+    if !cfg!(target_os = "macos") {
+        return Err("iOS 打包需要 macOS：Apple SDK、xcodebuild 与 ditto 都不在其它平台上".into());
+    }
     let installed = installed_rustup_targets()?;
     for (target, _) in targets {
         if !installed.iter().any(|t| t == target) {
