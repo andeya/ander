@@ -26,5 +26,8 @@ rustc-ice-*.txt
 # 本仓库自用
 /dist
 /tools/xtask/target
+
+# crapper/dryer/mutator 的指标输出
+/tools/xtask/.metrics
 Cargo.lock
 .DS_Store

@@ -462,6 +462,9 @@ fn android(root: &Path, args: &[String]) -> Result<(), String> {
 
 /// iOS：上游没有对应命令，直接用 rustup 目标 + `xcodebuild -create-xcframework` 出模板。
 fn ios(root: &Path, args: &[String]) -> Result<(), String> {
+    if !cfg!(target_os = "macos") {
+        return Err("iOS 打包需要 macOS：Apple SDK、xcodebuild 与 ditto 都不在其它平台上".into());
+    }
     let debug = profile_of(args)? == Profile::Debug;
     let mut dry_run = false;
     let mut out = root.join("dist");
@@ -912,6 +915,9 @@ fn version(root: &Path, args: &[String]) -> Result<(), String> {
         println!("当前版本 {now}（versionCode {}）", version_code(&now)?);
         return Ok(());
     };
+    if let Some(extra) = args.get(1) {
+        return Err(format!("只接受一个版本号，多余的参数：{extra}"));
+    }
     let parts: Vec<&str> = next.split('.').collect();
     if parts.len() != 3 || parts.iter().any(|p| p.parse::<u32>().is_err()) {
         return Err(format!("版本号要写成 X.Y.Z：{next}"));
@@ -933,29 +939,52 @@ fn version(root: &Path, args: &[String]) -> Result<(), String> {
 fn sync_version(root: &Path, next: &str) -> Result<Vec<&'static str>, String> {
     let code = version_code(next)?;
     let mut changed = Vec::new();
+    sync_cargo_version(root, next, &mut changed)?;
+    sync_plist_version(root, next, &code, &mut changed)?;
+    sync_android_version(root, next, &code, &mut changed)?;
+    Ok(changed)
+}
 
-    let cargo = root.join("Cargo.toml");
-    let text = fs::read_to_string(&cargo).map_err(|e| format!("{}: {e}", cargo.display()))?;
+fn sync_cargo_version(
+    root: &Path,
+    next: &str,
+    changed: &mut Vec<&'static str>,
+) -> Result<(), String> {
+    let path = root.join("Cargo.toml");
+    let text = fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
     let text = set_cargo_version(&text, next)?;
-    write_if_changed(&cargo, &text, "Cargo.toml", &mut changed)?;
+    write_if_changed(&path, &text, "Cargo.toml", changed)
+}
 
-    let plist = root.join("packaging/ios/Info.plist");
-    let text = fs::read_to_string(&plist).map_err(|e| format!("{}: {e}", plist.display()))?;
+fn sync_plist_version(
+    root: &Path,
+    next: &str,
+    code: &u32,
+    changed: &mut Vec<&'static str>,
+) -> Result<(), String> {
+    let path = root.join("packaging/ios/Info.plist");
+    let text = fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
     let text = set_plist_string(&text, "CFBundleShortVersionString", next);
     let text = set_plist_string(&text, "CFBundleVersion", &code.to_string());
-    write_if_changed(&plist, &text, "packaging/ios/Info.plist", &mut changed)?;
+    write_if_changed(&path, &text, "packaging/ios/Info.plist", changed)
+}
 
-    let manifest = root.join("packaging/android/AndroidManifest.xml");
-    let text = fs::read_to_string(&manifest).map_err(|e| format!("{}: {e}", manifest.display()))?;
+fn sync_android_version(
+    root: &Path,
+    next: &str,
+    code: &u32,
+    changed: &mut Vec<&'static str>,
+) -> Result<(), String> {
+    let path = root.join("packaging/android/AndroidManifest.xml");
+    let text = fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
     let text = set_xml_attr(&text, "android:versionCode", &code.to_string())?;
     let text = set_xml_attr(&text, "android:versionName", next)?;
     write_if_changed(
-        &manifest,
+        &path,
         &text,
         "packaging/android/AndroidManifest.xml",
-        &mut changed,
-    )?;
-    Ok(changed)
+        changed,
+    )
 }
 
 /// 内容没变就不写：重写未变的文件会把 mtime 推新，下一次 `cargo build` 整棵重编。
@@ -1441,6 +1470,76 @@ mod tests {
             home_dir_from(Some("/h".into()), Some("C:\\Users\\a".into())),
             Some(PathBuf::from("/h"))
         );
+    }
+
+    #[test]
+    fn manifest_probe_needs_the_exact_dependency_string() {
+        // 长输入但没有清单依赖：不能因为「字节够长」就放行。
+        assert!(!has_manifest(&[b'A'; 128]));
+        assert!(!has_manifest(b"Microsoft.Windows.Common-Contro1s"));
+        assert!(has_manifest(
+            b"<assembly>Microsoft.Windows.Common-Controls</assembly>"
+        ));
+    }
+
+    #[test]
+    fn rsrc_probe_rejects_malformed_pe_headers() {
+        // lfanew 指向文件外。
+        let mut beyond = vec![0u8; 0x40];
+        beyond[0x3c..0x40].copy_from_slice(&0xffffu32.to_le_bytes());
+        assert!(!has_rsrc_section(&beyond));
+
+        // 签名不是 PE。
+        let mut bad_sig = vec![0u8; 0x40];
+        bad_sig[0x3c..0x40].copy_from_slice(&0x40u32.to_le_bytes());
+        bad_sig.extend(b"NE\0\0");
+        bad_sig.extend([0u8; 32]);
+        assert!(!has_rsrc_section(&bad_sig));
+
+        // 段数比实际条目多：越界读取不能当成命中。
+        let mut short = vec![0u8; 0x40];
+        short[0x3c..0x40].copy_from_slice(&0x40u32.to_le_bytes());
+        short.extend(b"PE\0\0");
+        short.extend(0u16.to_le_bytes());
+        short.extend(9u16.to_le_bytes());
+        short.extend([0u8; 16]);
+        assert!(!has_rsrc_section(&short));
+    }
+
+    #[test]
+    fn plain_arg_chars_are_identifiers_and_path_punctuation() {
+        for c in ['a', 'Z', '0', '-', '_', '.', '/', '=', ':', ',', '@', '+'] {
+            assert!(is_plain_arg_char(c), "{c:?}");
+        }
+        for c in [' ', '"', '\'', '\\', '$', '&', ';'] {
+            assert!(!is_plain_arg_char(c), "{c:?}");
+        }
+    }
+
+    #[test]
+    fn mac_flag_parsing_keeps_defaults_and_passthrough() {
+        let root = Path::new("/repo");
+        let plain = parse_mac(root, &[]).expect("参数合法");
+        assert!(!plain.dmg && !plain.debug && !plain.dry_run);
+        assert_eq!(plain.out, root.join("dist"));
+
+        let debug =
+            parse_mac(root, &["--debug".into(), "-o".into(), "out".into()]).expect("参数合法");
+        assert!(debug.debug);
+        assert_eq!(debug.out, root.join("out"));
+        assert_eq!(debug.passthrough, ["-o", "out"]);
+
+        let dry = parse_mac(root, &["--dry-run".into(), "--dmg".into()]).expect("参数合法");
+        assert!(dry.dry_run && dry.dmg);
+    }
+
+    #[test]
+    fn version_codes_match_the_store_formula() {
+        assert_eq!(version_code("0.1.0"), Ok(100));
+        assert_eq!(version_code("1.2.3"), Ok(10203));
+        assert_eq!(version_code("12.34.56"), Ok(123456));
+        assert!(version_code("1.2").is_err());
+        assert!(version_code("1.2.x").is_err());
     }
 
     #[test]
