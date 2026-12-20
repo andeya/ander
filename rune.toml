@@ -35,5 +35,5 @@ manifest = "packaging/windows/ander.manifest"
 scenes = ["home", "settings", "rent"]
 
 [rune-pkg.linux]
-# WSLg 不渲染 SVG；任务栏/窗口按 app_id 从 hicolor 的 256px PNG 取图标。
+# WSLg 不渲染 SVG；任务栏按 app_id 从 hicolor 的 256px PNG 取图标。
 icon = "assets/icon-256.png"

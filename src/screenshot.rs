@@ -22,8 +22,8 @@ pub const fn share_sheet() -> bool {
 
 /// 整页 PNG 的剪贴板载荷。
 ///
-/// 正常 Linux 桌面用 `image/png`，粘贴时由接收方解码。WSLg 的剪贴板桥只支持
-/// `image/bmp`（Weston 把它映射成 Windows 的 `CF_DIB`），所以 Linux 上同时给一份 BMP；
+/// 正常 Linux 桌面用 `image/png`，粘贴时由接收方解码。WSLg 的剪贴板桥只把
+/// `image/bmp` 映射成 Windows 的 `CF_DIB`，所以 Linux 上同时给一份 BMP；
 /// 不支持 BMP 的接收方仍会选 PNG。超过剪贴板位图上限的截图返回 `None`。
 #[must_use]
 pub fn clipboard_offer(png: Vec<u8>) -> Option<rune::ClipboardOffer> {
@@ -37,31 +37,32 @@ pub fn clipboard_offer(png: Vec<u8>) -> Option<rune::ClipboardOffer> {
     Some(offer)
 }
 
-/// WSLg/Weston 只桥接 `image/bmp`：把剪贴板图像解成 RGBA 再编码成 24 位 BMP。
+/// WSLg/Weston 的图片桥接只认 `image/bmp`：把剪贴板图像解成 RGBA 再编码成 24 位 BMP。
 #[cfg(target_os = "linux")]
 fn bmp_from_image(image: &rune::ClipboardImage) -> Option<Vec<u8>> {
     let rgba = image.to_rgba()?;
     bmp_from_rgba(rgba.width(), rgba.height(), rgba.as_raw())
 }
 
-/// 24 位、BI_RGB、自下而上的 BMP（含 `BITMAPFILEHEADER`）。
+/// 24 位、`BI_RGB`、自下而上的 BMP（含 `BITMAPFILEHEADER`）。
 ///
-/// WSLg 的 Weston 桥接 24 位 BMP；32 位带 alpha 的 DIB 在某些粘贴目标里会变黑。
+/// `WSLg` 的 Weston 桥接 24 位 BMP；32 位带 alpha 的 DIB 在某些粘贴目标里会变黑。
 /// 超过 Rune 的 32 MiB 单个格式上限时返回 `None`，避免白白分配后又被静默丢弃。
 #[cfg(any(target_os = "linux", test))]
 fn bmp_from_rgba(width: u32, height: u32, rgba: &[u8]) -> Option<Vec<u8>> {
+    // BITMAPFILEHEADER 14 字节 + BITMAPINFOHEADER 40 字节，Windows 3.x 的最小 BMP 头。
     const FILE_HEADER: usize = 14;
     const INFO_HEADER: usize = 40;
-    const MAX_BMP_BYTES: usize = 32 * 1024 * 1024;
+    // 和 Rune 写入剪贴板时接受的上限保持同一来源；超限的格式会被静默丢弃。
+    const MAX_BMP_BYTES: usize = rune::clipboard::MAX_FORMAT_BYTES;
 
     if width == 0 || height == 0 {
         return None;
     }
     let width = usize::try_from(width).ok()?;
     let height = usize::try_from(height).ok()?;
-    if width > i32::MAX as usize || height > i32::MAX as usize {
-        return None;
-    }
+    let width_i32 = i32::try_from(width).ok()?;
+    let height_i32 = i32::try_from(height).ok()?;
     let row = width.checked_mul(3)?;
     let stride = row.checked_add(3)? & !3;
     let pixels = stride.checked_mul(height)?;
@@ -76,9 +77,9 @@ fn bmp_from_rgba(width: u32, height: u32, rgba: &[u8]) -> Option<Vec<u8>> {
     out.extend_from_slice(&[0; 4]);
     out.extend_from_slice(&u32::try_from(FILE_HEADER + INFO_HEADER).ok()?.to_le_bytes());
     let info = |value: u32| value.to_le_bytes();
-    out.extend_from_slice(&info(INFO_HEADER as u32));
-    out.extend_from_slice(&(width as i32).to_le_bytes());
-    out.extend_from_slice(&(height as i32).to_le_bytes());
+    out.extend_from_slice(&info(u32::try_from(INFO_HEADER).ok()?));
+    out.extend_from_slice(&width_i32.to_le_bytes());
+    out.extend_from_slice(&height_i32.to_le_bytes());
     out.extend_from_slice(&1u16.to_le_bytes());
     out.extend_from_slice(&24u16.to_le_bytes());
     out.extend_from_slice(&info(0)); // BI_RGB
@@ -250,7 +251,7 @@ mod tests {
         assert_eq!(offer.resolve("image/png").as_deref(), Some(png.as_slice()));
     }
 
-    /// WSLg 只桥接 `image/bmp`：BMP 必须是 24 位、BI_RGB、自下而上，并保留 BITMAPFILEHEADER。
+    /// `WSLg` 只桥接 `image/bmp`：BMP 必须是 24 位、`BI_RGB`、自下而上，并保留 `BITMAPFILEHEADER`。
     #[test]
     fn bmp_is_a_bottom_up_24_bit_dib() {
         // 2×2：上行红绿，下行蓝白。
@@ -282,6 +283,25 @@ mod tests {
         let bmp = bmp_from_rgba(1, 1, &[1, 2, 3, 255]).expect("1×1 fits");
         assert_eq!(bmp.len(), 58);
         assert_eq!(&bmp[54..], &[3, 2, 1, 0]);
+
+        // 空尺寸、长度不符、超出 i32 都必须在分配前拒绝。
+        assert!(bmp_from_rgba(0, 1, &[]).is_none());
+        assert!(bmp_from_rgba(1, 0, &[]).is_none());
+        assert!(bmp_from_rgba(2, 2, &[0; 3]).is_none());
+        assert!(bmp_from_rgba(u32::MAX, u32::MAX, &[]).is_none());
+    }
+
+    /// Linux 的剪贴板同时提供 PNG 和 WSLg 能桥接的 BMP。
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn linux_offer_carries_a_bmp() {
+        let offer = clipboard_offer(one_pixel_png()).expect("1×1 PNG is a valid clipboard image");
+        assert!(offer.formats().contains(&"image/bmp"));
+        let bmp = offer
+            .resolve("image/bmp")
+            .expect("Linux offer carries image/bmp");
+        assert_eq!(&bmp[..2], b"BM");
+        assert_eq!(bmp.len(), 58, "1×1、24 位、4 字节对齐 = 54 + 4");
     }
 
     /// 启动清理只动本应用前缀且超过一天的普通文件，最近分享与用户自己的图片不能误删。
