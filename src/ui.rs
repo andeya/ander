@@ -29,8 +29,9 @@ pub fn decimal(v: f64) -> String {
     if !v.is_finite() {
         return "0.00".to_owned();
     }
-    let neg = v < 0.0;
     let cents = (v.abs() * 100.0).round() as u64;
+    // 四舍五入到零之后不能再带负号，否则会显示成 `-0.00`。
+    let neg = cents != 0 && v < 0.0;
     let int = cents / 100;
     let frac = (cents % 100) as u32;
     let digits = int.to_string();
@@ -51,12 +52,13 @@ pub fn decimal(v: f64) -> String {
     out
 }
 
-/// `1234.5` → `¥1,234.50`。
+/// `1234.5` → `¥1,234.50`，`-42.4` → `-¥42.40`（负号在货币符号前）。
 pub fn money(v: f64) -> String {
-    let mut s = String::with_capacity(16);
-    s.push('¥');
-    s.push_str(&decimal(v));
-    s
+    let amount = decimal(v);
+    match amount.strip_prefix('-') {
+        Some(rest) => format!("-¥{rest}"),
+        None => format!("¥{amount}"),
+    }
 }
 
 /// 图标徽标本：强调色低透明度底 + 强调色图标。
@@ -83,6 +85,15 @@ pub fn page_header(k: &Kit, icon: &'static Icon, title: &str, subtitle: &str) ->
                 .child(text(title).font(display(k, 23.0)).color(k.c.text_base))
                 .child(text(subtitle).font(k.ty.ui).color(k.c.text_muted).wrap()),
         )
+}
+
+/// 移动端页面说明：页面名已经在顶栏里，内容区不再重复标题，只留一句话说明。
+pub fn page_caption(k: &Kit, subtitle: &str) -> El {
+    text(subtitle)
+        .font(k.ty.ui)
+        .color(k.c.text_muted)
+        .wrap()
+        .w_full()
 }
 
 /// 内容卡片：一层底色 + 弱边框，内容纵向堆叠。
@@ -175,9 +186,12 @@ mod tests {
         assert_eq!(decimal(1234.5), "1,234.50");
         assert_eq!(decimal(1234567.891), "1,234,567.89");
         assert_eq!(decimal(-42.4), "-42.40");
+        assert_eq!(decimal(-0.001), "0.00", "舍入到零后不该保留负号");
         assert_eq!(decimal(f64::NAN), "0.00");
         // 金额上限（calc::MAX_AMOUNT）下仍要精确，不能把「分」撑出 u64。
         assert_eq!(decimal(1e9), "1,000,000,000.00");
         assert_eq!(money(1575.0), "¥1,575.00");
+        assert_eq!(money(-42.4), "-¥42.40");
+        assert_eq!(money(-0.001), "¥0.00", "舍入到零后不该出现负号");
     }
 }

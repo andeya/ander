@@ -31,8 +31,36 @@ pub fn save(label: &str, png: &[u8]) -> Result<PathBuf, String> {
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_millis());
     let path = std::env::temp_dir().join(file_name(label, stamp));
-    std::fs::write(&path, png).map_err(|e| format!("写不进 {}：{e}", path.display()))?;
+    write_private(&path, png).map_err(|e| format!("写不进 {}：{e}", path.display()))?;
     Ok(path)
+}
+
+/// 截图里有房租和收入：文件只给当前用户读写，同机的其他账号不该看得到。
+fn write_private(path: &std::path::Path, png: &[u8]) -> std::io::Result<()> {
+    #[cfg(unix)]
+    {
+        use std::io::Write;
+        use std::os::unix::fs::OpenOptionsExt;
+        let mut file = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(path)?;
+        if let Err(err) = file.write_all(png) {
+            drop(file);
+            let _ = std::fs::remove_file(path);
+            return Err(err);
+        }
+        Ok(())
+    }
+    #[cfg(not(unix))]
+    {
+        if let Err(err) = std::fs::write(path, png) {
+            let _ = std::fs::remove_file(path);
+            return Err(err);
+        }
+        Ok(())
+    }
 }
 
 /// 临时文件名：`Ander-<label>-<stamp>.png`；标签里的路径分隔符与冒号换成 `-`，
@@ -81,6 +109,12 @@ mod tests {
         let png = crate::screenshot::tests::one_pixel_png();
         let path = save("工作台", &png).expect("temp dir is writable");
         assert_eq!(std::fs::read(&path).unwrap(), png);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(&path).unwrap().permissions().mode();
+            assert_eq!(mode & 0o077, 0, "临时截图不能让同机其他账号读到");
+        }
         let _ = std::fs::remove_file(path);
     }
 
