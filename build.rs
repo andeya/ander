@@ -13,6 +13,8 @@ use std::path::{Path, PathBuf};
 const RT_ICON: u32 = 3;
 const RT_GROUP_ICON: u32 = 14;
 const RT_MANIFEST: u32 = 24;
+/// 资源语言：`rc.exe` 默认写 1033（en-US），这里保持一致。
+const LANG_EN_US: u32 = 0x0409;
 
 fn main() {
     println!("cargo:rerun-if-changed=packaging/windows/ander.rc");
@@ -131,8 +133,8 @@ fn group_icon(icons: &[Icon<'_>]) -> Vec<u8> {
     group
 }
 
-/// `.rsrc` 布局：根目录 → 每个资源类型一个目录 → 每个资源 id 一个数据条目，随后是各资源
-/// 负载。类型/条目 id 升序（调用方排好序），偏移相对段起点。
+/// `.rsrc` 布局：根目录 → 类型目录 → 名字目录 → 语言目录 → 数据条目，随后是各资源负载。
+/// Windows 只认这四级树；类型/条目 id 升序（调用方排好序），偏移相对段起点。
 fn resource_object(entries: &[(u32, u32, Vec<u8>)]) -> Vec<u8> {
     let mut types: Vec<(u32, usize, usize)> = Vec::new(); // (类型, 起始下标, 条目数)
     for (i, (kind, _, _)) in entries.iter().enumerate() {
@@ -147,6 +149,13 @@ fn resource_object(entries: &[(u32, u32, Vec<u8>)]) -> Vec<u8> {
     for (_, _, count) in &types {
         type_dirs.push(cursor);
         cursor += 16 + 8 * count;
+    }
+    // 每个名字再带一个语言目录：Windows 按 类型 → 名字 → 语言 → 数据 逐级查找，
+    // 少了语言这一级，任务栏图标和应用程序清单都查不到。
+    let mut name_dirs = Vec::with_capacity(entries.len());
+    for _ in entries {
+        name_dirs.push(cursor);
+        cursor += 16 + 8;
     }
     let leaf_base = cursor;
     let mut blobs = Vec::with_capacity(entries.len());
@@ -178,10 +187,17 @@ fn resource_object(entries: &[(u32, u32, Vec<u8>)]) -> Vec<u8> {
                 &mut data,
                 at + 16 + 8 * j,
                 entries[start + j].1,
-                leaf_base + 16 * (start + j),
-                false,
+                name_dirs[start + j],
+                true,
             );
         }
+    }
+
+    // 语言级：一个名字下挂一个语言目录（资源都标成 en-US，和 rc.exe 的默认一致）。
+    for (i, _) in entries.iter().enumerate() {
+        let at = name_dirs[i];
+        dir_header(&mut data, at, 1);
+        dir_entry(&mut data, at + 16, LANG_EN_US, leaf_base + 16 * i, false);
     }
 
     let mut leaves = Vec::with_capacity(entries.len());

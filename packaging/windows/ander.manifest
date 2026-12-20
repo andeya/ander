@@ -3,7 +3,9 @@
      没有这份清单时 comctl32 会绑定到 System32 下的 v5.82，TaskDialogIndirect 的导入
      在进程加载阶段就会失败（0xC0000139）。 -->
 <assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
-  <assemblyIdentity type="win32" name="Ander" version="1.0.0.0" processorArchitecture="*"/>
+  <!-- 应用自己的身份不写 processorArchitecture：这是生成应用清单的常规写法，
+       `*` 只在依赖项里使用。 -->
+  <assemblyIdentity type="win32" name="Ander" version="1.0.0.0"/>
   <dependency>
     <dependentAssembly>
       <assemblyIdentity type="win32" name="Microsoft.Windows.Common-Controls" version="6.0.0.0" processorArchitecture="*" publicKeyToken="6595b64144ccf1df" language="*"/>
