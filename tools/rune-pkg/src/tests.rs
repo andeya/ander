@@ -988,7 +988,7 @@ fn cargo_subcommand_name_is_not_a_platform() {
 }
 
 #[test]
-fn layout_writes_platform_and_root_manifests() {
+fn layout_writes_only_the_platform_manifest() {
     let root = test_project("layout");
     let cfg = load_config(&root).expect("config readable");
     let layout = Layout::new(&root, &cfg, Platform::Mac, Some("out"), "release");
@@ -1011,12 +1011,8 @@ fn layout_writes_platform_and_root_manifests() {
     );
     assert!(!platform.contains("manifest.json"), "{platform}");
 
-    let root_manifest = fs::read_to_string(root.join("out/manifest.json")).unwrap();
-    assert!(root_manifest.contains("\"platforms\""), "{root_manifest}");
-    assert!(
-        root_manifest.contains("\"path\": \"mac\""),
-        "{root_manifest}"
-    );
+    // A single-platform command must not replace the aggregate written by `all`.
+    assert!(!root.join("out/manifest.json").exists());
     let _ = fs::remove_dir_all(&root);
 }
 

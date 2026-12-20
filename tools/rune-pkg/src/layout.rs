@@ -12,7 +12,6 @@ use crate::prelude::*;
 
 /// Output location for one platform's packaging run.
 pub(crate) struct Layout {
-    base: PathBuf,
     /// `<base>/<platform.dir()>`
     dir: PathBuf,
     platform: Platform,
@@ -30,7 +29,6 @@ impl Layout {
         let base = root.join(out_dir.unwrap_or(&cfg.out_dir));
         let dir = base.join(platform.dir());
         Self {
-            base,
             dir,
             platform,
             profile,
@@ -41,8 +39,9 @@ impl Layout {
         &self.dir
     }
 
-    /// Called after real artifacts are written: writes the platform manifest and folds
-    /// this run into the root manifest. `--dry-run` must not call this; when the
+    /// Called after real artifacts are written: writes this platform's manifest.
+    /// The root manifest belongs to `all`; a single-platform run must not replace the
+    /// aggregate with a one-entry summary. `--dry-run` must not call this; when the
     /// directory is absent it is skipped silently (some platforms only accept the
     /// upstream output name).
     pub(crate) fn record(&self, cfg: &Config) -> Result<(), String> {
@@ -53,12 +52,12 @@ impl Layout {
         let json = platform_manifest(cfg, self.platform, self.profile, &artifacts);
         fs::write(self.dir.join("manifest.json"), json)
             .map_err(|e| format!("{}/manifest.json: {e}", self.dir.display()))?;
-        write_root_manifest(&self.base, cfg, &[(self.platform, self.profile)])
+        Ok(())
     }
 }
 
-/// Aggregates the root manifest after full (or partial) success; platform manifests
-/// are written by each platform.
+/// Aggregates the root manifest after `all`; platform manifests are written by each
+/// platform, and single-platform commands leave the root summary alone.
 pub(crate) fn write_root_manifest(
     base: &Path,
     cfg: &Config,

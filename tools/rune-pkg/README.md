@@ -162,7 +162,7 @@ own subdirectory and never overwrites another:
 
 ```text
 <out>/
-├── manifest.json           # summary of the platforms that succeeded on the last run
+├── manifest.json           # summary written by `all`; single-platform runs leave it alone
 ├── mac/
 │   ├── <Name>.app
 │   ├── <bin>-macos-<arch>.dmg
@@ -190,10 +190,10 @@ own subdirectory and never overwrites another:
   **stable directories + manifest indexing**.
 - `--dry-run` creates no directories and writes no manifests; they are written
   only after a real build succeeds.
-- Each run rebuilds that platform directory's `manifest.json` (listing top-level
-  files/directories with recursive byte counts) and writes `<out>/manifest.json`
-  recording the platforms that succeeded this run. `all` writes one summary
-  after all platforms finish.
+- Each platform command rebuilds that platform directory's `manifest.json` (listing
+  top-level files/directories with recursive byte counts). `all` additionally writes
+  `<out>/manifest.json` summarizing the platforms that succeeded in that run; a
+  single-platform command never replaces that aggregate with a one-entry summary.
 - Manifests are deterministic JSON (sorted by file name, no timestamps), so they
   work directly with CI caching/diffing; consumers only change code when
   `schema` changes.

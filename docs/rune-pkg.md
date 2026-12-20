@@ -82,8 +82,9 @@ dist/
 
 Artifacts written directly under `dist/` by older versions are not moved or deleted;
 new builds land in the platform subdirectories. `cargo pkg size` lists the size of
-each of these directories; `dist/manifest.json` is the summary of the most recently
-successful platform.
+each of these directories. `dist/manifest.json` is the summary written by
+`cargo pkg all`; a single-platform command updates only its own
+`<platform>/manifest.json` and leaves the aggregate alone.
 
 ## Boundaries of the platform scripts
 
