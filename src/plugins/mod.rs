@@ -3,7 +3,7 @@
 //! 新增一个工具只需三步，外壳代码零改动：
 //! 1. 新建自包含模块，导出 `pub static TOOL: Tool`、`State` 与 `render`；
 //! 2. 把 `&模块::TOOL` 加进 [`TOOLS`]；
-//! 3. 在 [`Tools`] 里加一个状态字段（持久化走 `State::load/save`）。
+//! 3. 在 [`Tools`] 里加一个状态字段（状态要 `Clone`，持久化走 `State::load/save`）。
 //!
 //! 外壳只依赖 [`Tool`] 的元数据与 `render`，不关心工具内部。
 
@@ -86,6 +86,24 @@ pub fn visible(query: &str) -> Vec<&'static Tool> {
     TOOLS.iter().copied().filter(|t| t.matches(&q)).collect()
 }
 
+/// 各工具自己的可变状态。截图要在离屏运行时里重画同一页，所以状态必须可克隆。
+#[derive(Clone)]
+pub struct Tools {
+    pub rent: rent::State,
+}
+
+impl Tools {
+    pub fn load(prefs: &rune::prefs::Prefs) -> Self {
+        Tools {
+            rent: rent::State::load(prefs),
+        }
+    }
+
+    pub fn save(&self, prefs: &mut rune::prefs::Prefs) {
+        self.rent.save(prefs);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -110,22 +128,5 @@ mod tests {
         assert!(!contains_ci("房租分摊", "房水"));
         assert!(contains_ci("Rent", "rent"));
         assert!(!contains_ci("rent", "rental"));
-    }
-}
-
-/// 各工具自己的可变状态。
-pub struct Tools {
-    pub rent: rent::State,
-}
-
-impl Tools {
-    pub fn load(prefs: &rune::prefs::Prefs) -> Self {
-        Tools {
-            rent: rent::State::load(prefs),
-        }
-    }
-
-    pub fn save(&self, prefs: &mut rune::prefs::Prefs) {
-        self.rent.save(prefs);
     }
 }

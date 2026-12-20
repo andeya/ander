@@ -22,6 +22,7 @@ pub static TOOL: Tool = Tool {
 };
 
 /// 工具自身的状态：只有两个输入框，结果由文本即时算出，不存在不同步的派生字段。
+#[derive(Clone)]
 pub struct State {
     pub base: TextEdit,
     pub total: TextEdit,
