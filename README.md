@@ -148,12 +148,14 @@ cargo pkg ios     [-o DIR]
 
 ### 打包耗时
 
-打包不另起构建：`cargo pkg mac` 就是 `cargo build --release` + 组装，增量时通常十秒级。
+打包不另起构建：`cargo pkg mac` 就是 `cargo build --release` + 组装。
+热缓存实测：`mac` 10 s、`windows` 11 s、`android` 45 s、`ios` 20 s，`cargo pkg all` 共 89 s。
 全量重编只在构建输入真的变了时发生，而输入不止源码：
 
-- **`CARGO_HOME` 必须固定**。Rune 是 git 依赖，源码路径（含 `CARGO_HOME`）在 cargo 指纹里；
-  临时换一个 `CARGO_HOME`（如 `CARGO_HOME=/tmp/...`）会让所有 Rune crate 重编一次（实测 4–24 分钟，取决于目标）。
-- Rune 的 `rev`、`.cargo/config.toml` 的 `rustflags`、profile、`Cargo.lock` 改动同样会让对应目标全量重编。
+- **`CARGO_HOME` 必须固定**。Rune 是 git 依赖，换一个 `CARGO_HOME` 后 Rune 依赖链会重建：
+  同一台机器上实测换走 21 分钟、换回 4 分钟（并行度不同）。临时 `CARGO_HOME=/tmp/...` 再改回来，
+  等于每次打包前先做两次全量重建。
+- Rune 的 `rev`、`.cargo/config.toml` 的 `rustflags`、profile、`Cargo.lock` 改动同样会让对应目标重编。
 - 首次打包额外编译 `target/rune-cli` 里的 Rune CLI（约 1–2 分钟），按 `rev` 记账，之后复用。
 
 ### macOS
