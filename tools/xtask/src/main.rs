@@ -68,7 +68,7 @@ cargo pkg — Ander 的打包入口（转发给 Rune 官方 CLI）
 
   cargo pkg mac     [--dmg] [-o DIR]             .app；--dmg 另出拖拽安装的 dmg
   cargo pkg windows [--target TRIPLE] [-o DIR]   exe / zip / setup.exe（缺 exe 时自动交叉编译）
-  cargo pkg linux   [--format FMT] [-o DIR]      deb（需 Linux 主机）
+  cargo pkg linux   [--target TRIPLE] [-o DIR]   deb；Linux 本机直跑，跨平台需 zig
   cargo pkg android [--abi ABI] [-o DIR]         APK（ABI 等默认取 rune.toml）
   cargo pkg ios     [-o DIR]                     静态库 + Xcode 模板 + zip
   cargo pkg wasm    [-o DIR]                     dist/web（wasm-bindgen 包，宿主未接）
@@ -89,8 +89,8 @@ cargo pkg — Ander 的打包入口（转发给 Rune 官方 CLI）
 维护：cargo pkg-version / cargo pkg-icons / cargo pkg-verify
 
 平台依赖：macOS 要 Xcode 命令行工具（dmg 用 hdiutil）；iOS 要 macOS + rustup 的
-iOS 目标；Android 要 SDK/NDK + JDK；Windows 交叉编译要 cargo-xwin；Linux 只能在
-Linux 主机上打包（Rune 没有 Linux 交叉目标）。
+iOS 目标；Android 要 SDK/NDK + JDK；Windows 交叉编译要 cargo-xwin；Linux 在 Linux
+主机上直跑，跨平台要 zig + cargo-zigbuild（--target x86_64-unknown-linux-gnu）。
 打包配置在 rune.toml（[bundle] / [android]）。
 "
     );
@@ -760,29 +760,78 @@ fn windows(root: &Path, args: &[String]) -> Result<(), String> {
 
 /// Linux：Rune 不支持 Linux 交叉，只有 Linux 主机能出包。
 fn linux(root: &Path, args: &[String]) -> Result<(), String> {
-    profile_of(args)?;
+    let profile = profile_of(args)?;
+    let target = required_value(args, "--target")?.map(str::to_owned);
+    let cross = !cfg!(target_os = "linux");
+    if cross {
+        let triple = target.as_deref().ok_or_else(|| {
+            "Linux 打包要在 Linux 主机上运行；跨平台请加 --target x86_64-unknown-linux-gnu（需 zig + cargo-zigbuild）"
+                .to_string()
+        })?;
+        if !triple.contains("-linux-") {
+            return Err(format!("--target {triple} 不是 Linux 目标"));
+        }
+    }
     let mut argv = vec!["bundle".to_string()];
     argv.extend(linux_formats(args));
     argv.extend(args.iter().filter(|a| *a != "--release").cloned());
+    // rune.toml 的图标/分类是 macOS 的 .icns 与 UTI；Linux 桌面要 png/svg 与 FreeDesktop 分类。
+    if !args
+        .iter()
+        .any(|a| a == "--icon" || a.starts_with("--icon="))
+    {
+        argv.push("--icon".into());
+        argv.push("assets/icon.svg".into());
+    }
+    if !args
+        .iter()
+        .any(|a| a == "--category" || a.starts_with("--category="))
+    {
+        argv.push("--category".into());
+        argv.push("Utility".into());
+    }
+    let arch = target
+        .as_deref()
+        .and_then(target_arch)
+        .or_else(|| Some(std::env::consts::ARCH).filter(|a| deb_arch(a).is_some()))
+        .ok_or_else(|| "Rune 的 deb 只支持 x86_64 / aarch64".to_string())?;
     if args.iter().any(|a| a == "--dry-run") {
         println!("需要 Linux 主机：rune {}", argv.join(" "));
+        if cross {
+            println!(
+                "跨平台：cargo zigbuild {}--target {}",
+                if matches!(profile, Profile::Release) {
+                    "--release "
+                } else {
+                    ""
+                },
+                target.as_deref().unwrap_or_default()
+            );
+        }
         if linux_wants_deb(args) {
             let out_dir = linux_out_dir(args).unwrap_or_else(|| "dist".to_string());
             println!(
                 "预计产物：{out_dir}/{}（目录取 rune.toml 的 [bundle] out_dir，-o 可覆盖）",
-                deb_artifact_name(root)?
+                deb_artifact_name(root, arch)?
             );
         }
         return Ok(());
     }
-    if !cfg!(target_os = "linux") {
-        return Err("Linux 打包要在 Linux 主机上运行：Rune 没有 Linux 交叉目标".into());
+    if cross
+        && !args
+            .iter()
+            .any(|a| a == "--bin-path" || a.starts_with("--bin-path="))
+    {
+        let triple = target.as_deref().unwrap_or_default();
+        let bin = build_linux_cross(root, triple, profile.dir())?;
+        argv.push("--bin-path".into());
+        argv.push(bin);
     }
     rune(root, &argv, &[])?;
     let out_dir = linux_out_dir(args).unwrap_or_else(|| "dist".to_string());
     let dir = root.join(&out_dir);
     if linux_wants_deb(args) {
-        let deb = dir.join(deb_artifact_name(root)?);
+        let deb = dir.join(deb_artifact_name(root, arch)?);
         if deb.is_file() {
             println!("==> {}", deb.display());
         } else {
@@ -959,14 +1008,42 @@ fn linux_out_dir(args: &[String]) -> Option<String> {
         .map(str::to_owned)
 }
 
+/// 跨平台打 Linux 包要先 `cargo zigbuild` 出 ELF，再让 rune 直接打包这份二进制。
+fn build_linux_cross(root: &Path, triple: &str, profile: &str) -> Result<String, String> {
+    if !in_path("zig") {
+        return Err(
+            "跨平台打 Linux 包需要 zig：brew install zig（或 pip install ziglang 后把 zig 放进 PATH）"
+                .into(),
+        );
+    }
+    if !in_path("cargo-zigbuild") {
+        return Err("缺少 cargo-zigbuild：cargo install cargo-zigbuild --locked".into());
+    }
+    let mut args = vec!["zigbuild".to_string(), "--bin".into(), "ander".into()];
+    args.extend(["--target".to_string(), triple.to_string()]);
+    if profile == "release" {
+        args.push("--release".into());
+    }
+    run_env("cargo", &args, root, &[])?;
+    Ok(format!("target/{triple}/{profile}/ander"))
+}
+
 /// `rune bundle --format deb` 的产物名：`<包名>_<版本>_<deb 架构>.deb`。
-fn deb_artifact_name(root: &Path) -> Result<String, String> {
+fn deb_artifact_name(root: &Path, arch: &str) -> Result<String, String> {
     let text = fs::read_to_string(root.join("Cargo.toml")).map_err(|e| e.to_string())?;
     let package = package_key(&text, "name").ok_or("Cargo.toml 的 [package] 段里没有 name")?;
     let version =
         package_key(&text, "version").ok_or("Cargo.toml 的 [package] 段里没有 version")?;
-    deb_file_name(&package, &version, std::env::consts::ARCH)
-        .ok_or_else(|| format!("Rune 的 deb 不支持 {} 架构", std::env::consts::ARCH))
+    deb_file_name(&package, &version, arch).ok_or_else(|| format!("Rune 的 deb 不支持 {arch} 架构"))
+}
+
+/// 目标 triple 的 CPU 部分（只认 Rune 能出 deb 的两个）。
+fn target_arch(triple: &str) -> Option<&'static str> {
+    match triple.split('-').next()? {
+        "x86_64" => Some("x86_64"),
+        "aarch64" => Some("aarch64"),
+        _ => None,
+    }
 }
 
 fn deb_file_name(package: &str, version: &str, arch: &str) -> Option<String> {
@@ -1798,6 +1875,14 @@ mod tests {
         assert_eq!(wasm_bindgen_version_in("[[package]]\nname = \"x\"\n"), None);
         // 没有 `[[package]]` 头的 `version` 不属于任何包，不能当 wasm-bindgen。
         assert_eq!(wasm_bindgen_version_in("version = \"9.9.9\"\n"), None);
+    }
+
+    #[test]
+    fn deb_arch_comes_from_target_triple() {
+        assert_eq!(target_arch("x86_64-unknown-linux-gnu"), Some("x86_64"));
+        assert_eq!(target_arch("aarch64-unknown-linux-gnu"), Some("aarch64"));
+        assert_eq!(target_arch("x86_64-pc-windows-msvc"), Some("x86_64"));
+        assert_eq!(target_arch("riscv64gc-unknown-linux-gnu"), None);
     }
 
     #[test]
