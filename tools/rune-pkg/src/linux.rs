@@ -16,16 +16,21 @@ pub(crate) fn linux(root: &Path, args: &[String]) -> Result<(), String> {
         .iter()
         .any(|a| a == "--target" || a.starts_with("--target="));
     let mut target = required_value(args, "--target")?.map(str::to_owned);
-    let cross = !cfg!(target_os = "linux");
-    if cross {
-        if target.is_none() {
-            target = Some(linux_triple_for(std::env::consts::ARCH).to_string());
-        }
-        let triple = target.as_deref().unwrap_or_default();
-        if !triple.contains("-linux-") {
-            return Err(format!("--target {triple} is not a Linux target"));
-        }
+    // On a non-Linux host, default to the host architecture. On Linux, an omitted
+    // target means a native build; an explicit different target still needs zig.
+    if !cfg!(target_os = "linux") && target.is_none() {
+        target = Some(linux_triple_for(std::env::consts::ARCH).to_string());
     }
+    if let Some(triple) = target.as_deref()
+        && !triple.contains("-linux-")
+    {
+        return Err(format!("--target {triple} is not a Linux target"));
+    }
+    let cross = needs_zig(
+        std::env::consts::OS,
+        std::env::consts::ARCH,
+        target.as_deref(),
+    );
     let mut argv = vec!["bundle".to_string()];
     argv.extend(linux_formats(args));
     argv.extend(args.iter().filter(|a| *a != "--release").cloned());
@@ -137,13 +142,11 @@ pub(crate) fn build_linux_cross(
     triple: &str,
     profile: &str,
 ) -> Result<String, String> {
-    if !in_path("zig") {
-        return Err(
-            "cross-compiling a Linux package needs zig: `brew install zig` (or `pip install ziglang` \
-             and put zig on PATH)"
-                .into(),
-        );
-    }
+    let zig = zig_path().ok_or_else(|| {
+        "cross-compiling a Linux package needs zig: install `zig`, set ZIG, or \
+         `pip install ziglang` (rune-pkg discovers the compiler bundled by that package)"
+            .to_string()
+    })?;
     if !in_path("cargo-zigbuild") {
         return Err("missing cargo-zigbuild: `cargo install cargo-zigbuild --locked`".into());
     }
@@ -153,7 +156,8 @@ pub(crate) fn build_linux_cross(
     if profile == "release" {
         args.push("--release".into());
     }
-    run_env("cargo", &args, root, &[])?;
+    let zig = zig.to_string_lossy().into_owned();
+    run_env("cargo", &args, root, &[("CARGO_ZIGBUILD_ZIG_PATH", zig)])?;
     Ok(target_dir(root)
         .join(triple)
         .join(profile)
@@ -167,6 +171,20 @@ pub(crate) fn deb_artifact_name(root: &Path, arch: &str) -> Result<String, Strin
     let cfg = load_config(root)?;
     deb_file_name(&cfg.package, &cfg.version, arch)
         .ok_or_else(|| format!("Rune deb packages don't support the {arch} architecture"))
+}
+
+/// A Linux host can build for its own architecture natively; every non-Linux host and
+/// every different target architecture goes through `cargo zigbuild`.
+pub(crate) fn needs_zig(host_os: &str, host_arch: &str, target: Option<&str>) -> bool {
+    if host_os != "linux" {
+        return true;
+    }
+    match target {
+        None => false,
+        // Compare the whole triple, not only the CPU: an explicit musl target on a
+        // glibc host is still a cross build and needs zig.
+        Some(triple) => triple != format!("{host_arch}-unknown-linux-gnu"),
+    }
 }
 
 /// On non-Linux hosts, default to cross-compiling to the Linux target with the host's

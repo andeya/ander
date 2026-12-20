@@ -17,7 +17,7 @@
 | 项目字面量 | 身份/产物名读 `Cargo.toml` + `rune.toml [bundle]`；剩余字面量集中在 iOS/Web 模板、图标源与测试夹具 |
 | 委托 | `rune bundle`：app、app-zip、dmg、win-dir、win-zip、win-setup、msix、linux-dir、tar-gz、deb、appimage；`rune android build`：APK |
 | 本地补齐 | iOS xcframework + zip、Web（wasm-bindgen + 模板）、Linux 交叉（zigbuild）、Windows 交叉（xwin）、按 rev 安装 `rune-cli`、图标/版本同步、`verify` |
-| 外部工具 | cargo/rustup、`hdiutil`、`sips`/`iconutil`/`xcodebuild`、`zig`+`cargo-zigbuild`、`cargo-xwin`、`wasm-bindgen`、Android SDK/NDK/JDK |
+| 外部工具 | cargo/rustup、`hdiutil`、`sips`/`iconutil`/`xcodebuild`、`zig`（PATH / `ZIG` / Python `ziglang`）+`cargo-zigbuild`、`cargo-xwin`、`wasm-bindgen`、Android SDK/NDK/JDK |
 | 自写解析 | `package_key`（TOML 子集）、`pe_layout`/`rva_to_offset`/`embedded_manifest`（PE）、`ico`（ICO 编码），合计约 130 行 |
 
 ## 第一性原理

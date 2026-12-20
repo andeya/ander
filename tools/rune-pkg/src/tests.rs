@@ -429,6 +429,65 @@ fn deb_artifact_name_follows_rune_naming() {
 }
 
 #[test]
+fn linux_cross_compilation_is_chosen_from_host_and_target_arch() {
+    // Native Linux: no zig.
+    assert!(!needs_zig("linux", "x86_64", None));
+    assert!(!needs_zig(
+        "linux",
+        "x86_64",
+        Some("x86_64-unknown-linux-gnu")
+    ));
+    assert!(!needs_zig(
+        "linux",
+        "aarch64",
+        Some("aarch64-unknown-linux-gnu")
+    ));
+    // A different architecture on a Linux host still needs zig.
+    assert!(needs_zig(
+        "linux",
+        "x86_64",
+        Some("aarch64-unknown-linux-gnu")
+    ));
+    assert!(needs_zig(
+        "linux",
+        "x86_64",
+        Some("x86_64-unknown-linux-musl")
+    ));
+    assert!(needs_zig(
+        "linux",
+        "aarch64",
+        Some("x86_64-unknown-linux-gnu")
+    ));
+    // Every non-Linux host is a cross build, including the default same-arch target.
+    assert!(needs_zig("macos", "x86_64", None));
+    assert!(needs_zig(
+        "macos",
+        "x86_64",
+        Some("x86_64-unknown-linux-gnu")
+    ));
+    assert!(needs_zig(
+        "windows",
+        "x86_64",
+        Some("x86_64-unknown-linux-gnu")
+    ));
+}
+
+#[test]
+fn zig_exe_is_read_from_python_ziglang_env() {
+    let text = r#".{
+    .zig_exe = "/Users/me/Library/Python/3.9/lib/python/site-packages/ziglang/zig",
+    .lib_dir = "/Users/me/Library/Python/3.9/lib/python/site-packages/ziglang/lib",
+    .version = "0.16.0",
+}"#;
+    assert_eq!(
+        zig_exe_from_env(text).as_deref(),
+        Some("/Users/me/Library/Python/3.9/lib/python/site-packages/ziglang/zig")
+    );
+    assert_eq!(zig_exe_from_env(".zig_exe = null"), None);
+    assert_eq!(zig_exe_from_env("no zig here"), None);
+}
+
+#[test]
 fn linux_injects_deb_unless_format_given() {
     let args = [String::from("--dry-run")];
     assert_eq!(linux_formats(&args), ["--format", "deb"]);

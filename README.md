@@ -66,7 +66,7 @@
 | --- | --- | --- |
 | macOS 12+ | ✅ 构建、`.app` 打包、安装到 `/Applications`、ad-hoc 签名已验证 | `LSMinimumSystemVersion` 默认写 12.0，12.x 也能双击启动；GPU（Metal）仍要求 13+，12.x 自动走 CPU 渲染器 |
 | Windows 10 / 11 (x64) | ✅ 走 `win32` + DX12 后端 | Windows 原生构建，或任意主机 `cargo pkg-win` 自动用 cargo-xwin 交叉；本仓库未在 Windows 实机验证 |
-| Linux (x11 / Wayland) | 🧪 交叉构建 deb 实测（macOS + zig，amd64），未在 Linux 实机启动 | Rune 的 Vulkan 后端；`cargo pkg-linux` 出 deb，Linux 本机直跑，跨平台加 `--target`（zig + cargo-zigbuild） |
+| Linux (x11 / Wayland) | 🧪 交叉构建 deb 实测（macOS + zig，amd64），未在 Linux 实机启动 | Rune 的 Vulkan 后端；`cargo pkg-linux` 出 deb，自动判断本机构建或 zigbuild，并自动发现 `ZIG` / PATH / Python `ziglang` 中的 zig |
 | iOS 16+ | ✅ `aarch64-apple-ios` 静态库交叉编译已验证 | `cargo pkg ios` 产出静态库 + Xcode 模板（`packaging/ios/`） |
 | Android 8.0+ (API 26) | ✅ `arm64-v8a` 交叉编译 + 签名 APK 已验证 | 需 NDK、SDK build-tools ≥ 35、kotlinc（自动找 Android Studio 自带的） |
 | HarmonyOS NEXT | ❌ 暂不支持 | Rune 没有 OHOS 后端（见下文「鸿蒙」） |
@@ -104,7 +104,7 @@ cargo scenes                                      # = cargo run -- --list-scenes
 # 打包（默认 release；--debug 调试版；--dry-run 只打计划；-o DIR 改产物根目录）
 cargo pkg-mac                           # = cargo pkg mac --dmg    .app + 可拖拽 dmg
 cargo pkg-win                           # = cargo pkg windows      zip + setup.exe（缺 exe 自动交叉编译）
-cargo pkg-linux                         # = cargo pkg linux        deb（Linux 本机或 --target 交叉）
+cargo pkg-linux                         # = cargo pkg linux        deb（自动判断本机构建 / zigbuild）
 cargo pkg-android                       # = cargo pkg android      APK（ABI 等取自 rune.toml）
 cargo pkg-ios                           # = cargo pkg ios          静态库 + Xcode 模板 + zip
 cargo pkg-wasm                          # = cargo pkg wasm         dist/web（wasm-bindgen 包）
@@ -156,7 +156,7 @@ cargo pkg ios     [-o DIR]
 |---|---|---|---|
 | macOS | `cargo pkg-mac` | `mac/Ander.app`、`mac/ander-macos-<arch>.dmg` | macOS |
 | Windows | `cargo pkg-win` | `windows/ander-windows-<arch>.zip`、`windows/...-setup.exe` | Windows，或任意主机（自动 cargo-xwin） |
-| Linux | `cargo pkg-linux` | `linux/ander_<version>_amd64.deb`（或 `arm64`） | Linux 主机；或任意主机 + zig/cargo-zigbuild（自动 zigbuild） |
+| Linux | `cargo pkg-linux` | `linux/ander_<version>_amd64.deb`（或 `arm64`） | 任意主机：Linux 同架构本机构建，其余自动 zigbuild；自动发现 zig（`ZIG` / PATH / Python `ziglang`） |
 | Android | `cargo pkg-android` | `android/ander-<abi>.apk` | SDK/NDK/JDK，任意主机 |
 | iOS | `cargo pkg-ios` | `ios/Ander.xcframework`（或 `lib/`）、`ios/Ander-ios.zip` | macOS + Xcode |
 | Web | `cargo pkg-wasm` | `web/index.html`、`web/ander.js`、`web/ander_bg.wasm`、`web/*.ttf` | 任意主机 + rustup 的 wasm32 目标 + 同版本的 wasm-bindgen-cli |
@@ -328,17 +328,19 @@ Linux 桌面的图标与分类由 `cargo pkg` 覆盖成 `assets/icon.svg` 与 Fr
 没有 Linux 机器也能直接打（本仓库在 macOS x86_64 实测）：
 
 ```sh
-brew install zig                      # 或 pip install ziglang 后把 zig 放进 PATH
 cargo install cargo-zigbuild --locked
 rustup target add x86_64-unknown-linux-gnu
 cargo pkg-linux                       # → dist/linux/ander_0.1.0_amd64.deb
 ```
 
+`rune-pkg` 自动判断构建方式：Linux 主机上的同架构目标直接本机打包；非 Linux 主机或
+跨架构目标先 `cargo zigbuild`。zig 的查找顺序是 `ZIG`、PATH、`python -m ziglang`——
+用 `pip install ziglang` 安装后无需再把 zig 放进 PATH；也可以 `brew install zig`。
 非 Linux 主机默认交叉到与宿主机同架构的 Linux 目标（x86_64 → x86_64-unknown-linux-gnu，
 arm64 → aarch64-unknown-linux-gnu）；要显式指定时用 `--target`。
 
-`rune-pkg` 先 `cargo zigbuild` 出 Linux ELF，再用 `--bin-path` 让 `rune bundle` 直接打包，
-避免在非 Linux 主机上重新跑一次链接不上的 cargo build。
+跨平台时 `rune-pkg` 先 `cargo zigbuild` 出 Linux ELF，再用 `--bin-path` 让 `rune bundle`
+直接打包，避免在非 Linux 主机上重新跑一次链接不上的 cargo build。
 
 ### Web（wasm32）
 

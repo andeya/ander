@@ -371,7 +371,16 @@ fn linux_checks(checks: &mut Vec<Check>) {
         checks.push(program_check("Linux", "dpkg-deb", "dpkg-deb", false));
         return;
     }
-    checks.push(program_check("Linux", "zig", "zig", false));
+    match zig_path() {
+        Some(path) => checks.push(Check::ok("Linux", "zig", path.display().to_string())),
+        None => checks.push(Check::flag(
+            Status::Missing,
+            "Linux",
+            "zig",
+            "zig was not found on PATH, in ZIG, or via `python -m ziglang`",
+            "install zig, or `pip install ziglang` (rune-pkg discovers its bundled compiler)",
+        )),
+    }
     checks.push(program_check(
         "Linux",
         "cargo-zigbuild",

@@ -84,6 +84,49 @@ pub(crate) fn in_path_at(paths: &std::ffi::OsStr, program: &str) -> bool {
     env::split_paths(paths).any(|dir| find_in_dir(&dir, program).is_some())
 }
 
+/// Locate a zig executable without requiring it on the user's PATH.
+///
+/// Order: `ZIG` (explicit), `zig` on PATH, then the compiler bundled by the
+/// `ziglang` Python package. `cargo-zigbuild` is pointed at this path through
+/// `CARGO_ZIGBUILD_ZIG_PATH`, so a Python-only install works too.
+pub(crate) fn zig_path() -> Option<PathBuf> {
+    if let Some(path) = env::var_os("ZIG")
+        .map(PathBuf::from)
+        .filter(|path| path.is_file() && executable(path))
+    {
+        return Some(path);
+    }
+    if let Some(path) = which("zig") {
+        return Some(path);
+    }
+    for python in ["python3", "python"] {
+        let Ok(out) = Command::new(python).args(["-m", "ziglang", "env"]).output() else {
+            continue;
+        };
+        if !out.status.success() {
+            continue;
+        }
+        let Some(path) = zig_exe_from_env(&String::from_utf8_lossy(&out.stdout)) else {
+            continue;
+        };
+        let path = PathBuf::from(path);
+        if path.is_file() && executable(&path) {
+            return Some(path);
+        }
+    }
+    None
+}
+
+/// Read `.zig_exe = "..."` from `python -m ziglang env` output.
+pub(crate) fn zig_exe_from_env(text: &str) -> Option<String> {
+    text.lines().find_map(|line| {
+        let rest = line.trim().strip_prefix(".zig_exe")?.trim_start();
+        let rest = rest.strip_prefix('=')?.trim().strip_prefix('"')?;
+        let value = rest.split_once('"')?.0;
+        (!value.is_empty()).then(|| value.to_owned())
+    })
+}
+
 /// Resolve a program in one PATH entry. Windows tools usually live behind
 /// `PATHEXT` (`.exe`, `.cmd`, ...); a bare `dir.join(program)` misses all of them.
 pub(crate) fn find_in_dir(dir: &Path, program: &str) -> Option<PathBuf> {

@@ -268,7 +268,7 @@ Android's upstream dry-run also validates `kotlinc`.
 |---|---|
 | `mac [--dmg]` | `.app`; `--dmg` also produces the drag-to-install image |
 | `windows [--target TRIPLE]` | zip + setup.exe; cross-compiles when the exe is missing or its embedded resources are stale |
-| `linux [--target TRIPLE]` | deb; on non-Linux hosts `cargo zigbuild` runs first |
+| `linux [--target TRIPLE]` | deb; native on a Linux host, `cargo zigbuild` otherwise; zig is found via `ZIG`, PATH, or Python `ziglang` |
 | `android [--abi ABI]` | APK |
 | `ios` | static library, xcframework, Xcode template, zip |
 | `wasm` | wasm-bindgen package |
@@ -291,7 +291,9 @@ success, `1` on any failure; errors are written to stderr.
   install as prompted when missing.
 - Android: SDK/NDK + JDK; Kotlin comes from Android Studio or `KOTLIN_HOME`.
 - Windows: `cargo-xwin` cross-compilation (on non-Windows hosts).
-- Linux: built natively; cross-platform builds use `zig` + `cargo-zigbuild`.
+- Linux: built natively on a Linux host; cross-platform builds use `zig` +
+  `cargo-zigbuild`. Zig is auto-discovered from `ZIG`, PATH, or the compiler
+  bundled with Python's `ziglang` package (`pip install ziglang`).
 - Web: `rustup target add wasm32-unknown-unknown`, with a `wasm-bindgen-cli`
   whose version matches the dependency in `Cargo.lock` exactly.
 
