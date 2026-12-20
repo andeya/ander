@@ -12,7 +12,7 @@
 
 | 项 | 事实 |
 |---|---|
-| 规模 | `tools/rune-pkg` 16 个源文件、非测试 1,933 行；最大文件 221 行 |
+| 规模 | `tools/rune-pkg` 22 个源文件；`src/` 6,587 行，其中 `tests.rs` 1,633 行；最大非测试文件 `doctor.rs` 615 行 |
 | crate 依赖 | `tools/rune-pkg/Cargo.toml` 的 `[dependencies]` 为空 |
 | 项目字面量 | 身份/产物名读 `Cargo.toml` + `rune.toml [bundle]`；剩余字面量集中在 iOS/Web 模板、图标源与测试夹具 |
 | 委托 | `rune bundle`：app、app-zip、dmg、win-dir、win-zip、win-setup、msix、linux-dir、tar-gz、deb、appimage；`rune android build`：APK |
@@ -47,7 +47,7 @@ driver 里出现 `Ander`、`packaging/ios`、`assets/icon-1024.png`，就说明�
 
 ## 依赖预算
 
-零 crate 的代价是自写 TOML 子集、PE 解析与 ICO 编码。对“只服务本仓库”的 xtask 这是划算的；
+零 crate 的代价是自写 TOML 子集、PE 解析与 ICO 编码。对“只服务本仓库”的 rune-pkg 这是划算的；
 对“任意 Rune 项目”的通用工具则不划算：它必须读别人的 `rune.toml`，而自写解析器会与上游漂移。
 
 两条路：
@@ -65,24 +65,24 @@ driver 里出现 `Ander`、`packaging/ios`、`assets/icon-1024.png`，就说明�
 
 每片单独可验收，失败可回退：
 
-1. **定边界**（本文件）：README/usage 标出“glue vs driver vs rune”，不再宣称 xtask 自研打包。
+1. **定边界**（本文件）：README/usage 标出“glue vs driver vs rune”，不再宣称 rune-pkg 自研打包。
 2. **抽配置**：新增 `BundleConfig { name, bin, id, out_dir, version, icon }`，从 `Cargo.toml` /
    `rune.toml` 读取；`mac`/`ios`/`windows`/`wasm` 改用它。验收：`cargo pkg verify` 绿，
    `dist/` 各产物 sha256 与改动前逐字节一致（签名/时间戳字段除外）。
 3. **上游缺口**：向 Rune 提 `rune bundle --format ios`、`--format web`、`--target` 自动选
    zig/xwin。上游合并后删除本地适配器（“先减后加”）。
-4. **多平台编排**：优先让 Rune 提供 `rune pkg --all`；否则 xtask 只保留矩阵与失败汇总。
+4. **多平台编排**：优先让 Rune 提供 `rune pkg --all`；否则 rune-pkg 只保留矩阵与失败汇总。
 
 前三片都不改 `dist/` 布局，也不增加 crate 依赖。
 
 ## 非目标
 
 * 不复制 `rune` 的 dmg / MSIX / deb / AppImage 组装逻辑。
-* 不引入 npm/make/Gradle，也不给 xtask 增加第三方依赖。
+* 不引入 npm/make/Gradle，也不给 rune-pkg 增加第三方依赖。
 * 不为“通用”改平台内产物命名；目录统一为 `<out>/<platform>/` 并加 `manifest.json`，
   以 `tools/rune-pkg/README.md` 为准。
 * 不在 driver 里保留应用名、模板路径等 glue 常量。
 
 ## 一句话
 
-通用能力向上游走，项目差异向下沉；xtask 的终点是一层薄编排，而不是第二个 `rune bundle`。
+通用能力向上游走，项目差异向下沉；rune-pkg 的终点是一层薄编排，而不是第二个 `rune bundle`。
