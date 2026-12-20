@@ -40,6 +40,7 @@ fn main() {
         "android" => android(&root, rest),
         "ios" => ios(&root, rest),
         "windows" => windows(&root, rest),
+        "linux" => linux(&root, rest),
         "icons" => icons(&root),
         "version" => version(&root, rest),
         "verify" => verify(&root),
@@ -65,7 +66,8 @@ cargo pkg — Ander 的打包入口（转发给 Rune 官方 CLI）
 （不构建、不读产物、不查工具链），-o/--out-dir 改输出目录（默认 dist/）。
 
   cargo pkg mac     [--dmg] [-o DIR]             .app；--dmg 另出拖拽安装的 dmg
-  cargo pkg windows [--target TRIPLE] [-o DIR]   exe / zip / setup.exe
+  cargo pkg windows [--target TRIPLE] [-o DIR]   exe / zip / setup.exe（缺 exe 时自动交叉编译）
+  cargo pkg linux   [--format FMT] [-o DIR]      deb（需 Linux 主机）
   cargo pkg android [--abi ABI] [-o DIR]         APK（ABI 等默认取 rune.toml）
   cargo pkg ios     [-o DIR]                     静态库 + Xcode 模板 + zip
   cargo pkg all                                  依次打四个平台，一个失败不影响其余
@@ -76,11 +78,16 @@ cargo pkg — Ander 的打包入口（转发给 Rune 官方 CLI）
 日常用快捷命令，等价于上面的参数组合：
   cargo pkg-mac        cargo pkg mac --dmg
   cargo pkg-win        cargo pkg windows
+  cargo pkg-linux      cargo pkg linux
   cargo pkg-android    cargo pkg android
   cargo pkg-ios        cargo pkg ios
+  cargo pkg-all        cargo pkg all
+
+维护：cargo pkg-version / cargo pkg-icons / cargo pkg-verify
 
 平台依赖：macOS 要 Xcode 命令行工具（dmg 用 hdiutil）；iOS 要 macOS + rustup 的
-iOS 目标；Android 要 SDK/NDK + JDK；Windows 交叉编译用 cargo-xwin（见 README）。
+iOS 目标；Android 要 SDK/NDK + JDK；Windows 交叉编译要 cargo-xwin；Linux 只能在
+Linux 主机上打包（Rune 没有 Linux 交叉目标）。
 打包配置在 rune.toml（[bundle] / [android]）。
 "
     );
@@ -712,6 +719,18 @@ fn windows(root: &Path, args: &[String]) -> Result<(), String> {
     let bundled = explicit_bin
         .map(PathBuf::from)
         .or_else(|| exe.is_file().then(|| exe.clone()));
+    // 懒人路径：缺 exe 就地编译一次（macOS/Linux 上走 cargo-xwin），已有时不碰。
+    let mut bundled = bundled;
+    if bundled.is_none() && !dry_run {
+        let (program, plan) = windows_build_plan(profile, triple);
+        let borrow: Vec<&str> = plan.iter().map(String::as_str).collect();
+        run(&program, &borrow, root)
+            .map_err(|why| format!("{why}（交叉编译需要 cargo install cargo-xwin --locked）"))?;
+        if !exe.is_file() {
+            return Err(format!("编译后仍找不到 {}", exe.display()));
+        }
+        bundled = Some(exe.clone());
+    }
     if let Some(bin) = &bundled {
         // `--dry-run` 只打计划：不读 33 MB 的 exe，也不因为产物缺席就判失败。
         if !dry_run {
@@ -721,17 +740,6 @@ fn windows(root: &Path, args: &[String]) -> Result<(), String> {
             argv.push("--bin-path".to_string());
             argv.push(bin.to_string_lossy().into_owned());
         }
-    } else if !dry_run && !cfg!(windows) {
-        let release = if profile == "release" {
-            "--release "
-        } else {
-            ""
-        };
-        return Err(format!(
-            "缺少 {}：先交叉编译（cargo xwin build {release}--target {triple}）\
-             或在 Windows 上执行 cargo pkg windows",
-            exe.display()
-        ));
     }
     // rune.toml 的图标是 macOS 的 .icns；Windows 包里该放 .ico。
     if !argv
@@ -745,6 +753,50 @@ fn windows(root: &Path, args: &[String]) -> Result<(), String> {
         }
     }
     rune(root, &argv, &[])
+}
+
+/// Linux：Rune 不支持 Linux 交叉，只有 Linux 主机能出包。
+fn linux(root: &Path, args: &[String]) -> Result<(), String> {
+    profile_of(args)?;
+    let mut argv = vec!["bundle".to_string()];
+    argv.extend(linux_formats(args));
+    argv.extend(args.iter().filter(|a| *a != "--release").cloned());
+    if args.iter().any(|a| a == "--dry-run") {
+        println!("需要 Linux 主机：rune {}", argv.join(" "));
+        return Ok(());
+    }
+    if !cfg!(target_os = "linux") {
+        return Err("Linux 打包要在 Linux 主机上运行：Rune 没有 Linux 交叉目标".into());
+    }
+    rune(root, &argv, &[])
+}
+
+/// 默认只出 deb（不依赖 appimagetool）；`--format` 由调用者接管。
+fn linux_formats(args: &[String]) -> Vec<String> {
+    if args
+        .iter()
+        .any(|a| a == "--format" || a.starts_with("--format="))
+    {
+        return Vec::new();
+    }
+    vec!["--format".into(), "deb".into()]
+}
+
+/// 缺 exe 时的编译命令：Windows 主机直接 `cargo build`，其它主机用 `cargo xwin`。
+fn windows_build_plan(profile: &str, triple: &str) -> (String, Vec<String>) {
+    let mut args = vec!["build".to_string()];
+    if profile == "release" {
+        args.push("--release".to_string());
+    }
+    args.push("--target".to_string());
+    args.push(triple.to_string());
+    if cfg!(windows) {
+        ("cargo".into(), args)
+    } else {
+        let mut with_xwin = vec!["xwin".to_string()];
+        with_xwin.extend(args);
+        ("cargo".into(), with_xwin)
+    }
 }
 
 /// `--flag value` 或 `--flag=value` 的值；只给了 flag 没有值时直接报错，
@@ -1495,6 +1547,36 @@ mod tests {
             "[package]\nname = \"ander\"\nversion = \"1.2.3\"\nedition = \"2024\"\n\n[dependencies]\nander = { version = \"9.9.9\" }\n"
         );
         assert_eq!(package_key(&next, "version").as_deref(), Some("1.2.3"));
+    }
+
+    #[test]
+    fn linux_injects_deb_unless_format_given() {
+        let args = [String::from("--dry-run")];
+        assert_eq!(linux_formats(&args), ["--format", "deb"]);
+        let args = [String::from("--format"), String::from("appimage")];
+        assert!(linux_formats(&args).is_empty());
+        let args = [String::from("--format=appimage")];
+        assert!(linux_formats(&args).is_empty());
+    }
+
+    #[test]
+    fn windows_plan_matches_host_and_profile() {
+        let (program, args) = windows_build_plan("release", "x86_64-pc-windows-msvc");
+        assert_eq!(program, "cargo");
+        assert_eq!(
+            args,
+            [
+                if cfg!(windows) { "build" } else { "xwin" },
+                "build",
+                "--release",
+                "--target",
+                "x86_64-pc-windows-msvc"
+            ]
+            .map(String::from)
+            .to_vec()
+        );
+        let (_, debug) = windows_build_plan("debug", "aarch64-pc-windows-msvc");
+        assert!(!debug.iter().any(|a| a == "--release"));
     }
 
     #[test]
