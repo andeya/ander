@@ -28,6 +28,21 @@ cargo layout out.json --scene rent                # 无头出布局树
 cargo scenes                                      # 列出快照场景
 ```
 
+## Rust 代码规范
+
+Rust 代码以 [Google Rust Style Guide](https://google.github.io/styleguide/rustguide.html) 为审查基准，
+并同时遵循其引用的官方 [Rust Style Guide](https://doc.rust-lang.org/nightly/style-guide/) 与
+[Rust API Guidelines](https://rust-lang.github.io/api-guidelines/)。Google 指南中 Chrome 专属的
+布局规则（例如单目录 flat layout）不适用于本 Cargo 项目；与本文不变量冲突时，以不变量为准。
+
+- 格式以 `rustfmt --edition 2024` 为准，不手工规避；不使用 unstable feature。
+- `use` 按模块组织，一条 `use` 只从一个模块导入；不新增 glob import（现有 `prelude` 入口除外）。
+- 生产代码用 `?` / `expect` 携带失败上下文，不用 `unwrap()` 控制正常路径；测试代码可省略。
+- 不可变数据优先借用（`&str` / `&[T]` / `impl AsRef`），避免不必要的 `clone`、`Rc`、`Arc`。
+- API 设计优先用 `enum` 代替 bool、具名字段代替元组；需要时使用 `#[must_use]` / `#[non_exhaustive]`。
+- 错误用 `Result` 表达，不用 `panic!` / `catch_unwind` 控制流程；`unsafe` 仍只允许 `src/lib.rs` 的 C 入口。
+- 注释解释「为什么」与不变量，不复述代码；性能/体积结论必须给出前后可复现的数字。
+
 ## 不变量
 
 1. **Rune 版本只有一个来源**：`Cargo.toml` 里 `rune` / `rune-kit` / `rune-update` 三处 `rev` 必须完全相同；
