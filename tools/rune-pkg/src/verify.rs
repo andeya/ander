@@ -12,7 +12,7 @@ use crate::prelude::*;
 /// Tests + the headless scenes listed in the config; snapshots force CPU rendering (Metal detection crashes on older macOS).
 pub(crate) fn verify(root: &Path) -> Result<(), String> {
     let cfg = load_config(root)?;
-    run("cargo", &["test"], root)?;
+    run("cargo", &["test", "--workspace"], root)?;
     if cfg.verify.scenes.is_empty() {
         return Ok(());
     }

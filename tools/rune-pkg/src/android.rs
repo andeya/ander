@@ -10,7 +10,14 @@ pub(crate) fn android(root: &Path, args: &[String]) -> Result<(), String> {
     let profile = profile_of(args)?.dir();
     let (args, out) = take_out(args)?;
     let layout = Layout::new(root, &cfg, Platform::Android, out.as_deref(), profile);
-    let mut argv = android_args(&args)?;
+    for source in &cfg.android.sources {
+        if !root.join(source).exists() {
+            return Err(format!(
+                "rune.toml: [rune-pkg.android] sources entry `{source}` does not exist"
+            ));
+        }
+    }
+    let mut argv = android_args(&args, &cfg.android.sources)?;
     argv.push("--out-dir".into());
     argv.push(layout.dir().to_string_lossy().into_owned());
     // --dry-run must not create target/kotlin-home just to print the command.
@@ -23,10 +30,14 @@ pub(crate) fn android(root: &Path, args: &[String]) -> Result<(), String> {
 }
 
 /// Upstream only supports `--release`; debug means omitting the flag. `--debug` must not be forwarded verbatim (it would fail with "unknown").
-pub(crate) fn android_args(args: &[String]) -> Result<Vec<String>, String> {
+pub(crate) fn android_args(args: &[String], sources: &[String]) -> Result<Vec<String>, String> {
     let mut argv = vec!["android".to_string(), "build".to_string()];
     if profile_of(args)? == Profile::Release {
         argv.push("--release".to_string());
+    }
+    for source in sources {
+        argv.push("--source".into());
+        argv.push(source.clone());
     }
     argv.extend(without_profile(args));
     Ok(argv)

@@ -46,6 +46,7 @@ pub(crate) struct Config {
     pub(crate) web: WebConfig,
     pub(crate) icons: IconConfig,
     pub(crate) windows: WindowsConfig,
+    pub(crate) android: AndroidConfig,
     pub(crate) linux: LinuxConfig,
     pub(crate) verify: VerifyConfig,
     /// The platforms, in order, for `cargo rune-pkg all`.
@@ -77,6 +78,11 @@ pub(crate) struct WindowsConfig {
     /// Empty means use the `packaging/windows/<bin>.manifest` convention;
     /// validation is skipped when the file does not exist.
     pub(crate) manifest: String,
+}
+
+pub(crate) struct AndroidConfig {
+    /// Extra Kotlin sources passed to `rune android build --source` (relative to the project root).
+    pub(crate) sources: Vec<String>,
 }
 
 pub(crate) struct LinuxConfig {
@@ -131,6 +137,9 @@ impl Config {
             windows: WindowsConfig {
                 icon: text_or(rune, "rune-pkg.windows", "icon", &windows.icon),
                 manifest: text_or(rune, "rune-pkg.windows", "manifest", &windows.manifest),
+            },
+            android: AndroidConfig {
+                sources: table_array(rune, "rune-pkg.android", "sources").unwrap_or_default(),
             },
             linux: LinuxConfig {
                 id: text_or(
@@ -188,6 +197,7 @@ const SCHEMA: &[(&str, &[&str])] = &[
         &["source", "mac", "android", "ios", "runtime"],
     ),
     ("rune-pkg.windows", &["icon", "manifest"]),
+    ("rune-pkg.android", &["sources"]),
     ("rune-pkg.linux", &["id", "icon", "category"]),
     ("rune-pkg.verify", &["scenes", "size"]),
 ];
@@ -209,7 +219,7 @@ pub(crate) fn validate_rune_pkg(text: &str) -> Result<(), String> {
                 return Err(format!(
                     "rune.toml:{}: unknown config table [{section}] (allowed: [rune-pkg], \
                      [rune-pkg.ios], [rune-pkg.web], [rune-pkg.icons], [rune-pkg.windows], \
-                     [rune-pkg.linux], [rune-pkg.verify])",
+                     [rune-pkg.android], [rune-pkg.linux], [rune-pkg.verify])",
                     line_no + 1
                 ));
             }

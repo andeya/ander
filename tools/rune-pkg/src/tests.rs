@@ -1162,11 +1162,11 @@ fn all_platforms_follow_config_order_and_reject_typos() {
 #[test]
 fn android_release_and_debug_map_to_upstream_flags() {
     assert_eq!(
-        android_args(&["--release".into(), "--dry-run".into()]).unwrap(),
+        android_args(&["--release".into(), "--dry-run".into()], &[]).unwrap(),
         ["android", "build", "--release", "--dry-run"]
     );
     assert_eq!(
-        android_args(&["--debug".into(), "--dry-run".into()]).unwrap(),
+        android_args(&["--debug".into(), "--dry-run".into()], &[]).unwrap(),
         ["android", "build", "--dry-run"]
     );
 }
@@ -2287,4 +2287,36 @@ fn mac_flags_accept_the_equals_form() {
     assert!(has_flag(&["--build-version=42".into()], "--build-version"));
     assert!(has_flag(&["--format".into(), "dmg".into()], "--format"));
     assert!(!has_flag(&["--formatting".into()], "--format"));
+}
+
+#[test]
+fn android_sources_are_forwarded_in_config_order() {
+    assert_eq!(
+        android_args(
+            &["--release".into(), "--dry-run".into()],
+            &["android/src".into(), "shared/kotlin".into()],
+        )
+        .unwrap(),
+        [
+            "android",
+            "build",
+            "--release",
+            "--source",
+            "android/src",
+            "--source",
+            "shared/kotlin",
+            "--dry-run",
+        ]
+    );
+}
+
+#[test]
+fn rune_pkg_android_sources_parse_and_are_validated() {
+    assert!(validate_rune_pkg("[rune-pkg.android]\nsources = [\"android/src\"]\n").is_ok());
+    assert!(validate_rune_pkg("[rune-pkg.android]\nsource = \"android/src\"\n").is_err());
+    let text = "[rune-pkg.android]\nsources = [\n    \"android/src\",\n    \"shared/kotlin\",\n]\n";
+    assert_eq!(
+        table_array(text, "rune-pkg.android", "sources"),
+        Some(vec!["android/src".into(), "shared/kotlin".into()])
+    );
 }

@@ -162,6 +162,12 @@ The template's `./%LIB%.js` entry (or the legacy `./ander.js`) is replaced with
 | `icon` | empty → `packaging/windows/<bin>.ico` | shared by packaging and `icons` |
 | `manifest` | empty → `packaging/windows/<bin>.manifest` | the embedded exe manifest is checked only when the file exists |
 
+### `[rune-pkg.android]`
+
+| Key | Default | Meaning |
+|---|---|---|
+| `sources` | `[]` | extra Kotlin source roots or files, each forwarded as `rune android build --source <path>`; paths are relative to the project root |
+
 ### `[rune-pkg.linux]`
 
 | Key | Default | Notes |
@@ -174,7 +180,7 @@ The template's `./%LIB%.js` entry (or the legacy `./ander.js`) is replaced with
 
 | Key | Default | Meaning |
 |---|---|---|
-| `scenes` | `[]` | when empty, `verify` only runs `cargo test` |
+| `scenes` | `[]` | when empty, `verify` only runs `cargo test --workspace` |
 | `size` | `1120x736` | headless snapshot size |
 
 **Validation rules**: unknown tables, unknown keys, misspelled platform names,
