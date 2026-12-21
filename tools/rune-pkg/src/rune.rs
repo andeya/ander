@@ -3,11 +3,35 @@
 use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::process::Command;
 use std::sync::OnceLock;
 
 use crate::prelude::*;
 
 // ---------------------------------------------------------------- Rune CLI
+
+/// The commit `HEAD` points at in a git remote, if `git` can ask it.
+///
+/// Used by `init` to pin a new app to the newest Rune instead of whatever rev this
+/// release of the tool happened to ship with. Offline or without `git` it returns
+/// `None` and the caller keeps its bundled pin, so an installed tool still works
+/// without a network.
+pub(crate) fn latest_commit(url: &str) -> Option<String> {
+    let out = Command::new("git")
+        .args(["ls-remote", url, "HEAD"])
+        // Never block on a credential prompt: an unreachable or private remote must
+        // fall back, not hang `init`.
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let listing = String::from_utf8(out.stdout).ok()?;
+    let hash = listing.split_whitespace().next()?;
+    (hash.len() == 40 && hash.bytes().all(|byte| byte.is_ascii_hexdigit()))
+        .then(|| hash.to_ascii_lowercase())
+}
 
 /// A `rune` at the same rev as the Cargo.toml dependency; install it from the cargo git
 /// checkout on demand when missing. Installs into `target/rune-cli` in the repo, so it
@@ -135,20 +159,193 @@ pub(crate) fn which(program: &str) -> Option<PathBuf> {
 /// The Rune rev pinned in `Cargo.toml`.
 pub(crate) fn pinned_rev(root: &Path) -> Result<String, String> {
     let text = fs::read_to_string(root.join("Cargo.toml")).map_err(|e| e.to_string())?;
-    let anchor = text
-        .find("anomalyco/rune")
-        .ok_or_else(|| "Cargo.toml has no anomalyco/rune dependency".to_string())?;
-    let rest = &text[anchor..];
-    // Cargo accepts both quote styles; keep the search textual rather than pulling in a
-    // TOML parser, but accept either spelling of the value.
-    let (start, quote) = [("rev = \"", '"'), ("rev = '", '\'')]
-        .into_iter()
-        .find_map(|(key, quote)| rest.find(key).map(|at| (at + key.len(), quote)))
-        .ok_or_else(|| "Rune dependency has no `rev = \"...\"`".to_string())?;
-    let len = rest[start..]
-        .find(quote)
-        .ok_or_else(|| "rev value has no closing quote".to_string())?;
-    Ok(rest[start..start + len].to_string())
+    rev_in(&text)
+        .ok_or_else(|| "Cargo.toml has no `anomalyco/rune` dependency with a rev".to_string())
+}
+
+/// The `rev` of the Rune dependency in a manifest, if that dependency has one.
+///
+/// Textual on purpose: the tool has no TOML parser, and Cargo accepts both quote styles.
+/// The search is scoped to the dependency's own value — the inline table (which may span
+/// lines) or the `[dependencies.rune]` body — so an unrelated `rev` from another crate,
+/// a metadata URL, or a comment is never mistaken for the Rune pin.
+pub(crate) fn rev_in(text: &str) -> Option<String> {
+    let lines: Vec<&str> = text.lines().collect();
+    let mut at = 0;
+    while at < lines.len() {
+        let header = table_header(lines[at]);
+        if let Some(section) = header
+            && is_rune_dependency_table(&section)
+        {
+            let end = (at + 1..lines.len())
+                .find(|&next| table_header(lines[next]).is_some())
+                .unwrap_or(lines.len());
+            let body: String = lines[at + 1..end]
+                .iter()
+                .map(|line| code_part(line))
+                .collect::<Vec<_>>()
+                .join("\n");
+            if let Some(rev) = rev_in_value(&body) {
+                return Some(rev);
+            }
+            at = end;
+            continue;
+        }
+        if let Some((value, next)) = inline_rune_value(&lines, at) {
+            if let Some(rev) = rev_in_value(&value) {
+                return Some(rev);
+            }
+            at = next;
+            continue;
+        }
+        at += 1;
+    }
+    None
+}
+
+/// `[dependencies.rune]`-style tables, including target- and workspace-qualified ones.
+fn is_rune_dependency_table(section: &str) -> bool {
+    let Some((table, dep)) = section.rsplit_once('.') else {
+        return false;
+    };
+    matches!(dep, "rune" | "rune-kit" | "rune-update")
+        && (table == "dependencies" || table.ends_with(".dependencies"))
+}
+
+/// The value of `rune = { ... }` starting at `start`, following the table to its closing
+/// brace even across lines. `None` for any other key, so unrelated dependencies are skipped.
+fn inline_rune_value(lines: &[&str], start: usize) -> Option<(String, usize)> {
+    let first = code_part(lines[start]);
+    let eq = first.find('=')?;
+    // The last segment names the dependency: `rune = …`, but also the dotted
+    // `dependencies.rune = …` form that root-level manifests may use.
+    let key = first[..eq].trim().trim_matches(['"', '\'']);
+    if !matches!(
+        key.split('.').next_back()?.trim().trim_matches(['"', '\'']),
+        "rune" | "rune-kit" | "rune-update"
+    ) {
+        return None;
+    }
+    let open = first[eq..].find('{')? + eq;
+    let mut value = String::new();
+    let mut depth = 0usize;
+    let mut quote = None;
+    let mut escaped = false;
+    for (offset, line) in lines[start..].iter().enumerate() {
+        let code = if offset == 0 {
+            &first[open..]
+        } else {
+            code_part(line)
+        };
+        for ch in code.chars() {
+            if let Some(active) = quote {
+                if escaped {
+                    escaped = false;
+                } else if ch == '\\' && active == '"' {
+                    escaped = true;
+                } else if ch == active {
+                    quote = None;
+                }
+                value.push(ch);
+                continue;
+            }
+            match ch {
+                '"' | '\'' => quote = Some(ch),
+                '{' => depth += 1,
+                '}' if depth == 0 => return None,
+                '}' => depth -= 1,
+                _ => {}
+            }
+            value.push(ch);
+            if depth == 0 && ch == '}' {
+                return Some((value, start + offset + 1));
+            }
+        }
+    }
+    None
+}
+
+/// The `rev` of one dependency value whose `git` URL is `anomalyco/rune`.
+/// `anomalyco/rune-fork` and other neighbors do not match, and fields may come in any
+/// order (`rev` before `git` is valid TOML).
+fn rev_in_value(value: &str) -> Option<String> {
+    if !is_rune_git_value(value) {
+        return None;
+    }
+    rev_of(value)
+}
+
+/// Whether the value assigns a `git` URL that points at `anomalyco/rune`.
+fn is_rune_git_value(value: &str) -> bool {
+    let Some(anchor) = value.find("anomalyco/rune") else {
+        return false;
+    };
+    let boundary = value[anchor + "anomalyco/rune".len()..].chars().next();
+    if boundary.is_some_and(|ch| ch.is_alphanumeric() || matches!(ch, '-' | '_' | '/')) {
+        return false;
+    }
+    // The URL must be the string that `git` was assigned: in `package = "…"` or a
+    // comment the nearest preceding quote is not opened by a `git` key.
+    let Some(open) = value[..anchor].rfind(['"', '\'']) else {
+        return false;
+    };
+    let key: String = value[..open]
+        .rsplit(['\n', ',', '{'])
+        .next()
+        .unwrap_or_default()
+        .split_whitespace()
+        .collect();
+    key == "git="
+}
+
+/// The first `rev` value in one dependency value, tolerating `rev="x"`, `rev = 'x'`,
+/// and fields before or after it.
+fn rev_of(value: &str) -> Option<String> {
+    let mut rest = value;
+    while let Some(at) = rest.find("rev") {
+        let after = &rest[at + "rev".len()..];
+        let key_end = rest[..at].chars().next_back();
+        let key_next = after.chars().next();
+        let boundary = |ch: char| !(ch.is_alphanumeric() || matches!(ch, '-' | '_'));
+        let boundary = key_end.is_none_or(boundary) && key_next.is_none_or(boundary);
+        if boundary && let Some(assigned) = after.trim_start().strip_prefix('=') {
+            let assigned = assigned.trim_start();
+            for quote in ['"', '\''] {
+                if let Some(body) = assigned.strip_prefix(quote) {
+                    if let Some(len) = body.find(quote) {
+                        return Some(body[..len].to_string());
+                    }
+                    break;
+                }
+            }
+        }
+        rest = after;
+    }
+    None
+}
+
+/// The line up to a `#` comment, leaving quoted `#` characters as data.
+fn code_part(line: &str) -> &str {
+    let mut quote = None;
+    let mut escaped = false;
+    for (at, ch) in line.char_indices() {
+        if let Some(active) = quote {
+            if escaped {
+                escaped = false;
+            } else if ch == '\\' && active == '"' {
+                escaped = true;
+            } else if ch == active {
+                quote = None;
+            }
+            continue;
+        }
+        match ch {
+            '"' | '\'' => quote = Some(ch),
+            '#' => return &line[..at],
+            _ => {}
+        }
+    }
+    line
 }
 
 /// The `rune-cli` package directory for this rev in cargo's git checkouts.

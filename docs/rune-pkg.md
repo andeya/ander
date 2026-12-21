@@ -28,12 +28,17 @@ wired in.
 
 `cargo rune-pkg init` is scaffolding, not a packaging step: it generates a minimal
 `rune.toml`, a `packaging/` directory, `.cargo/config.toml` (Windows static CRT plus
-optional `cargo pkg*` aliases), and a set of replaceable default icons at the root of a
-Rune application crate. Existing files are not overwritten by default; `--force`
-rewrites generated templates. `.cargo/config.toml` is merged instead: existing tables,
-comments, and values are preserved, and only missing rustflags/alias entries are added.
-All templates are embedded in the crate, so `init` is self-contained and works from an
-installed binary.
+optional `cargo pkg*` aliases), `rust-toolchain.toml` pinned to the Cargo channel Rune
+requires, and a set of replaceable default icons at the root of a  Rune application
+crate. A crate without `rune`/`rune-kit` in `[dependencies]` gets both added instead
+of being rejected: pinned to the latest Rune commit (`git ls-remote`,
+falling back to the release-tested rev offline), or to an existing `anomalyco/rune`
+pin so one project never carries two revs; `--rune-rev` overrides. The edit is
+append-only and reruns add nothing. Existing
+files are not overwritten by default; `--force` rewrites generated templates.
+`.cargo/config.toml` is merged instead: existing tables, comments, and values are
+preserved, and only missing rustflags/alias entries are added. All templates are
+embedded in the crate, so `init` is self-contained and works from an installed binary.
 
 ## Preflight
 

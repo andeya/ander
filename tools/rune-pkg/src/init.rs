@@ -10,6 +10,14 @@
 //! Every template lives in this crate's `templates/` directory and is embedded with
 //! `include_str!`, so the installed crate is self-contained: `init` reads only the
 //! target crate's `Cargo.toml` (and an existing `rune.toml`).
+//!
+//! A crate that does not depend on Rune yet is not an error: `init` adds `rune` and
+//! `rune-kit` to `[dependencies]`, pinned to one rev — the latest Rune commit, or the
+//! rev this release was tested with when that cannot be resolved — before scaffolding.
+//! The edit is additive (existing keys, comments, and other tables survive) and
+//! idempotent. Scaffolding also pins `rust-toolchain.toml` to the channel Rune
+//! requires, so the machine's default cargo cannot resolve the pinned Rune rev with
+//! an older toolchain.
 
 use std::fs;
 use std::path::Path;
@@ -24,19 +32,32 @@ pub(crate) fn init(root: &Path, args: &[String]) -> Result<(), String> {
 pub(crate) fn init_report(root: &Path, args: &[String]) -> Result<String, String> {
     let mut force = false;
     let mut dry_run = false;
-    for arg in args {
-        match arg.as_str() {
+    let rune_rev = required_value(args, "--rune-rev")?;
+    if let Some(rev) = rune_rev
+        && !is_rune_rev(rev)
+    {
+        return Err(format!(
+            "--rune-rev `{rev}` is not a commit, tag, or branch name"
+        ));
+    }
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
             "--force" => force = true,
             "--dry-run" => dry_run = true,
+            // The value already went through `required_value`; skip it here.
+            "--rune-rev" => i += 1,
+            other if other.starts_with("--rune-rev=") => {}
             other => {
                 return Err(format!(
-                    "Unknown argument `{other}` (usage: cargo rune-pkg init [--force] [--dry-run])"
+                    "Unknown argument `{other}` (usage: cargo rune-pkg init [--force] [--dry-run] [--rune-rev REV])"
                 ));
             }
         }
+        i += 1;
     }
 
-    let cargo = read_text(root, "Cargo.toml")?;
+    let mut cargo = read_text(root, "Cargo.toml")?;
     let package = package_key(&cargo, "name")
         .ok_or_else(|| "no name field in the [package] section of Cargo.toml".to_string())?;
     let version = cargo_version(root)?;
@@ -45,11 +66,16 @@ pub(crate) fn init_report(root: &Path, args: &[String]) -> Result<String, String
     let config_path = root.join("rune.toml");
     let has_config = config_path.is_file();
 
-    if !has_config && !is_rune_app(&cargo) {
-        return Err(
-            "this does not look like a Rune app crate: Cargo.toml has no rune or rune-kit in [dependencies]. \
-             cd into the app crate root and retry, or point --manifest-path at its Cargo.toml"
-                .into(),
+    // A plain crate becoming a Rune app: add the crates it needs instead of refusing
+    // to run. Existing Rune dependencies (including a target-specific pin) are the
+    // project's own wiring, so only the "neither present" case is touched.
+    let adding_deps = !has_config && !is_rune_app(&cargo);
+    let mut deps_note = None;
+    if adding_deps {
+        deps_note = Some(add_rune_dependencies(&mut cargo, rune_rev, dry_run)?);
+    } else if rune_rev.is_some() {
+        deps_note = Some(
+            "--rune-rev ignored: the project already has rune.toml or Rune dependencies".into(),
         );
     }
 
@@ -104,10 +130,18 @@ pub(crate) fn init_report(root: &Path, args: &[String]) -> Result<String, String
     }
     let written = total - skipped;
     let config = crate::cargo_config::ensure(root, dry_run)?;
+    // Write the manifest last: a rejected `.cargo/config.toml` must not leave a
+    // half-applied edit behind a failed command.
+    if adding_deps && !dry_run {
+        fs::write(root.join("Cargo.toml"), &cargo).map_err(|e| format!("Cargo.toml: {e}"))?;
+    }
 
     let action = if dry_run { "would write" } else { "wrote" };
+    let deps = deps_note
+        .map(|note| format!("; {note}"))
+        .unwrap_or_default();
     Ok(format!(
-        "initialized {}: {action} {written} files, skipped {skipped} existing files{}; {}",
+        "initialized {}: {action} {written} files, skipped {skipped} existing files{}; {}{deps}",
         root.display(),
         if force { " (--force overwrites)" } else { "" },
         config.label(dry_run)
@@ -128,6 +162,14 @@ fn scaffold_files(meta: &Meta, code: u32) -> Vec<(String, Vec<u8>)> {
     let bin = slug(&meta.bin);
     let mut files: Vec<(String, Vec<u8>)> = Vec::new();
     push_text(&mut files, "rune.toml", rune_toml(meta));
+    // Rune needs a Cargo new enough to read its workspace dependency inheritance from
+    // a git source; without this pin a machine's default toolchain decides, and an
+    // older one makes `cargo build` report `no matching package named rune`.
+    push_text(
+        &mut files,
+        "rust-toolchain.toml",
+        RUST_TOOLCHAIN.to_string(),
+    );
     push_text(&mut files, "assets/icon.svg", icon_svg());
     push_text(
         &mut files,
@@ -283,6 +325,8 @@ pub(crate) fn render(template: &str, values: &[&str]) -> String {
 
 const RUNE_TOML: &str = include_str!("../templates/rune.toml");
 
+pub(crate) const RUST_TOOLCHAIN: &str = include_str!("../templates/rust-toolchain.toml");
+
 const WEB_INDEX: &str = include_str!("../templates/web/index.html");
 
 const ANDROID_MANIFEST: &str = include_str!("../templates/android/AndroidManifest.xml");
@@ -299,12 +343,157 @@ const ICON_SVG: &str = include_str!("../templates/icon.svg");
 
 // ---------------------------------------------------------------- Project detection
 
+/// The Rune revision `init` falls back to when the latest commit cannot be resolved
+/// (offline, no `git`, or tests).
+///
+/// It must stay identical to the repository's own pin (`../../Cargo.toml`, enforced by
+/// a test) so the repo still has a single Rune rev; `--rune-rev` overrides it per run.
+pub(crate) const DEFAULT_RUNE_REV: &str = "12d3a1cf84400808fc11e4a1e84951d82df16f8c";
+
+const RUNE_REPO: &str = "https://github.com/anomalyco/rune";
+
+/// Add `rune` and `rune-kit` to the crate-level dependencies with one shared rev.
+///
+/// The caller only reaches this for a plain crate (no `rune.toml`, no Rune dependency).
+/// The rev comes from `--rune-rev`, else from an existing `anomalyco/rune` pin elsewhere
+/// in the file (a target-specific `rune-update` counts), so a project never carries two
+/// revs; a plain crate with no pin gets the latest Rune commit, and only an unreachable
+/// remote falls back to `DEFAULT_RUNE_REV`. A pin that exists but cannot be reused is an
+/// error, not a silent second rev.
+fn add_rune_dependencies(
+    cargo: &mut String,
+    requested: Option<&str>,
+    dry_run: bool,
+) -> Result<String, String> {
+    let pinned = rev_in(cargo);
+    if let Some(pinned) = pinned.as_deref()
+        && !is_rune_rev(pinned)
+    {
+        return Err(format!(
+            "Cargo.toml pins a Rune rev `{pinned}` that cannot be reused; pass --rune-rev explicitly"
+        ));
+    }
+    let (rev, fallback) = match requested {
+        Some(rev) => {
+            if let Some(pinned) = pinned.as_deref()
+                && pinned != rev
+            {
+                return Err(format!(
+                    "Cargo.toml already pins Rune rev `{pinned}`; pass `--rune-rev {pinned}` \
+                     or edit that pin instead of adding a second rev"
+                ));
+            }
+            (rev.to_string(), false)
+        }
+        None => match pinned {
+            Some(pinned) => (pinned, false),
+            None => match latest_rune_rev() {
+                Some(latest) => (latest, false),
+                None => (DEFAULT_RUNE_REV.to_string(), true),
+            },
+        },
+    };
+    let lines = [
+        format!("rune = {{ git = \"{RUNE_REPO}\", rev = \"{rev}\" }}"),
+        format!("rune-kit = {{ git = \"{RUNE_REPO}\", rev = \"{rev}\" }}"),
+    ];
+    if !dry_run {
+        *cargo = with_dependencies(cargo, &lines);
+    }
+    let action = if dry_run { "would add" } else { "added" };
+    let short: String = rev.chars().take(12).collect();
+    let fallback = if fallback {
+        "; could not resolve the latest Rune commit, pinned the rev this release was tested with"
+    } else {
+        ""
+    };
+    Ok(format!(
+        "{action} rune and rune-kit (rev {short}) to Cargo.toml{fallback}"
+    ))
+}
+
+/// The newest Rune commit. `None` when `git` or the network is unavailable.
+///
+/// Unit tests must stay offline and deterministic, so the lookup is skipped there;
+/// `latest_commit` is covered directly against a local repository.
+fn latest_rune_rev() -> Option<String> {
+    if cfg!(test) {
+        return None;
+    }
+    latest_commit(RUNE_REPO).filter(|rev| is_rune_rev(rev))
+}
+
+/// A rev, tag, or branch name: anything that Cargo.toml can hold in a basic string.
+/// `/` is legal in refs (`refs/tags/v1`, `feature/x`); quotes, `#`, and backslashes
+/// would break the emitted line.
+fn is_rune_rev(rev: &str) -> bool {
+    !rev.is_empty()
+        && rev.len() <= 128
+        && !rev
+            .chars()
+            .any(|c| c.is_whitespace() || matches!(c, '"' | '\'' | '#' | '\\'))
+}
+
+/// Insert `lines` at the end of the crate-level `[dependencies]` table, creating that
+/// table when absent. Existing bytes (comments included) are kept; a missing trailing
+/// newline is added rather than having the new table glued to the last line.
+fn with_dependencies(cargo: &str, lines: &[String]) -> String {
+    let newline = if cargo.contains("\r\n") { "\r\n" } else { "\n" };
+    let original: Vec<&str> = cargo.lines().collect();
+    let mut in_deps = false;
+    let mut insert_at = None;
+    for (at, line) in original.iter().enumerate() {
+        // Only a real header ends the table; a continuation line such as `["a"],`
+        // inside a multi-line array value must not.
+        let Some(section) = table_header(line) else {
+            continue;
+        };
+        if in_deps {
+            insert_at = Some(end_of_section(&original, at));
+            in_deps = false;
+        }
+        if section == "dependencies" {
+            in_deps = true;
+        }
+    }
+    if in_deps {
+        insert_at = Some(end_of_section(&original, original.len()));
+    }
+
+    let mut out: Vec<String> = original.into_iter().map(str::to_string).collect();
+    if let Some(at) = insert_at {
+        for (offset, line) in lines.iter().enumerate() {
+            out.insert(at + offset, line.clone());
+        }
+    } else {
+        if out.last().is_some_and(|line| !line.trim().is_empty()) {
+            out.push(String::new());
+        }
+        out.push("[dependencies]".to_string());
+        out.extend(lines.iter().cloned());
+    }
+    let mut text = out.join(newline);
+    text.push_str(newline);
+    text
+}
+
+/// The offset after the last non-blank line before `limit`, so new keys land inside the
+/// table rather than after its separating blank line.
+fn end_of_section(lines: &[&str], mut limit: usize) -> usize {
+    while limit > 0 && lines[limit - 1].trim().is_empty() {
+        limit -= 1;
+    }
+    limit
+}
+
 pub(crate) fn is_rune_app(cargo: &str) -> bool {
     let mut section = String::new();
     for line in cargo.lines() {
         let trimmed = line.trim();
-        if trimmed.starts_with('[') {
-            section = section_of(trimmed);
+        // `table_header`, not `starts_with('[')`: a continuation line such as `["a"],`
+        // inside a multi-line array must not hide the keys that follow it.
+        if let Some(header) = table_header(trimmed) {
+            section = header;
             // `[dependencies.rune]` is Cargo's table form of `rune = { ... }`.
             if let Some((table, dep)) = section.rsplit_once('.')
                 && table.ends_with("dependencies")
@@ -314,13 +503,27 @@ pub(crate) fn is_rune_app(cargo: &str) -> bool {
             }
             continue;
         }
-        if section != "dependencies" && !section.ends_with(".dependencies") {
-            continue;
-        }
         let Some((key, _)) = trimmed.split_once('=') else {
             continue;
         };
-        if matches!(key.trim(), "rune" | "rune-kit") {
+        let parts: Vec<&str> = key
+            .split('.')
+            .map(|part| part.trim().trim_matches(['"', '\'']))
+            .collect();
+        let is_rune = |name: &&str| matches!(*name, "rune" | "rune-kit");
+        // A dotted key (`rune.git = "..."`) is the same dependency; comparing the whole
+        // key would miss it and later append a duplicate `rune`.
+        if (section == "dependencies" || section.ends_with(".dependencies"))
+            && parts.first().is_some_and(is_rune)
+        {
+            return true;
+        }
+        // Root-level dotted paths reach the same table, e.g. `dependencies.rune = …` or
+        // `target.'cfg(windows)'.dependencies.rune = …`.
+        if parts.len() >= 2
+            && parts.last().is_some_and(is_rune)
+            && parts[..parts.len() - 1].contains(&"dependencies")
+        {
             return true;
         }
     }

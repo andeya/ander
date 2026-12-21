@@ -13,7 +13,7 @@
 
 <p align="center">
   <img alt="platforms" src="https://img.shields.io/badge/macOS%20%7C%20Windows%20%7C%20Linux%20%7C%20iOS%20%7C%20Android%20%7C%20Web-6D5DFC">
-  <img alt="rust" src="https://img.shields.io/badge/Rust-1.99.1-DEA584?logo=rust&logoColor=black">
+  <img alt="rust" src="https://img.shields.io/badge/Rust-1.100.1-DEA584?logo=rust&logoColor=black">
   <img alt="rune rev" src="https://img.shields.io/badge/Rune-rev%2012d3a1c-4B5563">
   <img alt="tests" src="https://img.shields.io/badge/tests-60%20passed-2EA043">
   <img alt="license" src="https://img.shields.io/badge/license-MIT-2EA043">

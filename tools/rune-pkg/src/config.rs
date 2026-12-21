@@ -305,6 +305,43 @@ pub(crate) fn section_of(line: &str) -> String {
     rest.replace(['"', '\''], "")
 }
 
+/// A real table header: `[table]` / `[[array]]` followed by nothing but a comment.
+///
+/// `section_of` alone cannot tell a header from a continuation line such as `["a"],`
+/// inside a multi-line array value, so writers that insert keys must use this check
+/// before ending the current table.
+pub(crate) fn table_header(line: &str) -> Option<String> {
+    let trimmed = line.trim();
+    let rest = trimmed
+        .strip_prefix("[[")
+        .or_else(|| trimmed.strip_prefix('['))?;
+    let mut quote = None;
+    let mut escaped = false;
+    for (at, ch) in rest.char_indices() {
+        if let Some(active) = quote {
+            if escaped {
+                escaped = false;
+            } else if ch == '\\' && active == '"' {
+                escaped = true;
+            } else if ch == active {
+                quote = None;
+            }
+            continue;
+        }
+        match ch {
+            '"' | '\'' => quote = Some(ch),
+            ']' => {
+                // Drop the second bracket of `[[...]]`, then only a comment may follow.
+                let tail = rest[at + 1..].strip_prefix(']').unwrap_or(&rest[at + 1..]);
+                let tail = tail.trim();
+                return (tail.is_empty() || tail.starts_with('#')).then(|| section_of(trimmed));
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
 /// Linux app id when `[rune-pkg.linux].id` is omitted.
 ///
 /// WSLg truncates dotted `.desktop` names to their last segment, so drop the last segment

@@ -1442,8 +1442,11 @@ fn init_scaffolds_a_rune_app_and_keeps_existing_files() {
     let toml = fs::read_to_string(root.join("rune.toml")).unwrap();
     assert!(toml.contains("id = \"dev.demoapp.app\""), "{toml}");
     assert!(toml.contains("[rune-pkg.icons]"), "{toml}");
+    let toolchain = fs::read_to_string(root.join("rust-toolchain.toml")).unwrap();
+    assert!(toolchain.contains("[toolchain]"), "{toolchain}");
 
     for path in [
+        "rust-toolchain.toml",
         "assets/icon-1024.png",
         "assets/icon-256.png",
         "assets/icon.svg",
@@ -1542,7 +1545,7 @@ fn init_writes_the_complete_embedded_template_set() {
     let root = rune_project("init-complete");
     let summary = init_report(&root, &[]).unwrap();
     assert!(
-        summary.contains("wrote 19 files, skipped 0 existing files"),
+        summary.contains("wrote 20 files, skipped 0 existing files"),
         "{summary}"
     );
     let mut files = Vec::new();
@@ -1576,12 +1579,12 @@ fn init_writes_the_complete_embedded_template_set() {
     assert!(root.join("rune.toml").is_file());
     let summary = init_report(&root, &[]).unwrap();
     assert!(
-        summary.contains("wrote 0 files, skipped 19 existing files"),
+        summary.contains("wrote 0 files, skipped 20 existing files"),
         "{summary}"
     );
     let summary = init_report(&root, &["--force".into()]).unwrap();
     assert!(
-        summary.contains("wrote 19 files, skipped 0 existing files (--force overwrites)"),
+        summary.contains("wrote 20 files, skipped 0 existing files (--force overwrites)"),
         "{summary}"
     );
     let _ = fs::remove_dir_all(&root);
@@ -1747,18 +1750,434 @@ fn collect_files(dir: &Path, base: &Path, out: &mut Vec<String>) {
 }
 
 #[test]
-fn init_dry_run_writes_nothing_and_rejects_non_rune_crates() {
+fn init_dry_run_writes_nothing_and_rejects_unknown_flags() {
     let root = rune_project("init-dry");
     init(&root, &["--dry-run".into()]).unwrap();
     assert!(!root.join("rune.toml").exists());
     assert!(!root.join("packaging").exists());
 
     let plain = test_project("init-plain");
-    let err = init(&plain, &[]).unwrap_err();
-    assert!(err.contains("Rune"), "{err}");
+    let before = fs::read_to_string(plain.join("Cargo.toml")).unwrap();
     assert!(init(&plain, &["--nope".into()]).is_err());
+    assert_eq!(
+        before,
+        fs::read_to_string(plain.join("Cargo.toml")).unwrap()
+    );
     let _ = fs::remove_dir_all(&root);
     let _ = fs::remove_dir_all(&plain);
+}
+
+#[test]
+fn init_adds_rune_dependencies_to_a_plain_crate() {
+    let root = test_project("init-plain-adds");
+    let before = fs::read_to_string(root.join("Cargo.toml")).unwrap();
+    let report = init_report(&root, &[]).unwrap();
+    let cargo = fs::read_to_string(root.join("Cargo.toml")).unwrap();
+    assert!(cargo.starts_with(&before), "{cargo}");
+    assert!(cargo.contains("[dependencies]"), "{cargo}");
+    for name in ["rune", "rune-kit"] {
+        assert!(
+            cargo.contains(&format!(
+                "{name} = {{ git = \"https://github.com/anomalyco/rune\", rev = \"{DEFAULT_RUNE_REV}\" }}"
+            )),
+            "{cargo}"
+        );
+    }
+    assert!(report.contains("added rune and rune-kit"), "{report}");
+    // The packaging metadata was generated from the same plain crate.
+    assert!(load_config(&root).is_ok());
+    // A rerun is a no-op: the file stays byte-identical.
+    init(&root, &[]).unwrap();
+    assert_eq!(cargo, fs::read_to_string(root.join("Cargo.toml")).unwrap());
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn init_appends_dependencies_inside_an_existing_dependencies_table() {
+    let root = test_project("init-plain-table");
+    let original = "[package]\nname = \"demo\"\nversion = \"0.1.0\"\n\n\
+                    [dependencies]\n# keep this comment\nserde = \"1\"\n\n\
+                    [profile.release]\nlto = true\n";
+    fs::write(root.join("Cargo.toml"), original).unwrap();
+    init(&root, &[]).unwrap();
+    let cargo = fs::read_to_string(root.join("Cargo.toml")).unwrap();
+    let deps = cargo
+        .split("[profile.release]")
+        .next()
+        .expect("the profile table is still present");
+    assert!(deps.contains("# keep this comment"), "{cargo}");
+    assert!(deps.contains("serde = \"1\""), "{cargo}");
+    assert!(deps.contains("rune = { git ="), "{cargo}");
+    assert!(deps.contains("rune-kit = { git ="), "{cargo}");
+    assert!(
+        cargo.ends_with("[profile.release]\nlto = true\n"),
+        "{cargo}"
+    );
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn init_dry_run_lists_dependencies_without_writing_them() {
+    let root = test_project("init-plain-dry");
+    let before = fs::read_to_string(root.join("Cargo.toml")).unwrap();
+    let report = init_report(&root, &["--dry-run".into()]).unwrap();
+    assert_eq!(before, fs::read_to_string(root.join("Cargo.toml")).unwrap());
+    assert!(report.contains("would add rune and rune-kit"), "{report}");
+    assert!(!root.join("rune.toml").exists());
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn init_reuses_an_existing_rune_rev_and_refuses_a_second_one() {
+    let root = test_project("init-plain-rev");
+    fs::write(
+        root.join("Cargo.toml"),
+        "[package]\nname = \"demo\"\nversion = \"0.1.0\"\n\n\
+         [target.'cfg(windows)'.dependencies]\n\
+         rune-update = { git = \"https://github.com/anomalyco/rune\", rev = \"abc1234\" }\n",
+    )
+    .unwrap();
+    init(&root, &[]).unwrap();
+    let cargo = fs::read_to_string(root.join("Cargo.toml")).unwrap();
+    for name in ["rune", "rune-kit"] {
+        assert!(
+            cargo.contains(&format!(
+                "{name} = {{ git = \"https://github.com/anomalyco/rune\", rev = \"abc1234\" }}"
+            )),
+            "{cargo}"
+        );
+    }
+
+    let conflict = test_project("init-plain-rev-conflict");
+    fs::write(
+        conflict.join("Cargo.toml"),
+        "[package]\nname = \"demo\"\nversion = \"0.1.0\"\n\n\
+         [dependencies]\nother = \"1\"\n\n\
+         [target.'cfg(windows)'.dependencies]\n\
+         rune-update = { git = \"https://github.com/anomalyco/rune\", rev = \"abc1234\" }\n",
+    )
+    .unwrap();
+    let before = fs::read_to_string(conflict.join("Cargo.toml")).unwrap();
+    let err = init(&conflict, &["--rune-rev".into(), "deadbeef".into()]).unwrap_err();
+    assert!(err.contains("already pins Rune rev `abc1234`"), "{err}");
+    assert_eq!(
+        before,
+        fs::read_to_string(conflict.join("Cargo.toml")).unwrap()
+    );
+    let _ = fs::remove_dir_all(&root);
+    let _ = fs::remove_dir_all(&conflict);
+}
+
+#[test]
+fn init_rune_rev_override_accepts_the_equals_form_and_rejects_bad_names() {
+    let root = test_project("init-plain-rev-override");
+    init(&root, &["--rune-rev=abc1234".into()]).unwrap();
+    let cargo = fs::read_to_string(root.join("Cargo.toml")).unwrap();
+    assert_eq!(cargo.matches("rev = \"abc1234\"").count(), 2, "{cargo}");
+
+    let bad = test_project("init-plain-rev-bad");
+    let before = fs::read_to_string(bad.join("Cargo.toml")).unwrap();
+    assert!(init(&bad, &["--rune-rev".into(), "not a rev".into()]).is_err());
+    assert_eq!(before, fs::read_to_string(bad.join("Cargo.toml")).unwrap());
+    let _ = fs::remove_dir_all(&root);
+    let _ = fs::remove_dir_all(&bad);
+}
+
+#[test]
+fn init_reports_a_rune_rev_it_cannot_apply() {
+    let root = rune_project("init-rev-ignored");
+    let before = fs::read_to_string(root.join("Cargo.toml")).unwrap();
+    let report = init_report(&root, &["--rune-rev".into(), "deadbeef".into()]).unwrap();
+    assert!(report.contains("--rune-rev ignored"), "{report}");
+    assert_eq!(before, fs::read_to_string(root.join("Cargo.toml")).unwrap());
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn init_keeps_a_multiline_array_inside_dependencies() {
+    let root = test_project("init-plain-array");
+    let value = "foo = { git = \"https://example.com/foo\", rev = \"v1\", features = [\n    [\"a\"],\n] }\n";
+    fs::write(
+        root.join("Cargo.toml"),
+        format!("[package]\nname = \"demo\"\nversion = \"0.1.0\"\n\n[dependencies]\n{value}"),
+    )
+    .unwrap();
+    init(&root, &[]).unwrap();
+    let cargo = fs::read_to_string(root.join("Cargo.toml")).unwrap();
+    // The array value stays byte-identical; the new keys land after it, not inside it.
+    assert!(cargo.contains(value), "{cargo}");
+    let after_value = cargo.split(value).nth(1).expect("value kept intact");
+    assert!(after_value.contains("rune = { git ="), "{cargo}");
+    assert!(after_value.contains("rune-kit = { git ="), "{cargo}");
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn init_does_not_duplicate_a_dotted_rune_dependency() {
+    let root = test_project("init-plain-dotted");
+    let original = "[package]\nname = \"demo\"\nversion = \"0.1.0\"\n\n\
+                    [dependencies]\nrune.git = \"https://github.com/anomalyco/rune\"\n";
+    fs::write(root.join("Cargo.toml"), original).unwrap();
+    init(&root, &[]).unwrap();
+    assert_eq!(
+        original,
+        fs::read_to_string(root.join("Cargo.toml")).unwrap()
+    );
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn init_does_not_reuse_a_rev_from_an_unrelated_dependency() {
+    let root = test_project("init-plain-unrelated-rev");
+    fs::write(
+        root.join("Cargo.toml"),
+        "[package]\nname = \"demo\"\nversion = \"0.1.0\"\n\n\
+         [package.metadata]\nhomepage = \"https://github.com/anomalyco/rune\"\n\n\
+         [dependencies]\nutil = { git = \"https://example.com/util\", rev = \"v9.9\" }\n",
+    )
+    .unwrap();
+    init(&root, &[]).unwrap();
+    let cargo = fs::read_to_string(root.join("Cargo.toml")).unwrap();
+    assert_eq!(
+        cargo
+            .matches(&format!("rev = \"{DEFAULT_RUNE_REV}\""))
+            .count(),
+        2,
+        "{cargo}"
+    );
+    assert!(
+        !cargo.contains("anomalyco/rune\", rev = \"v9.9\""),
+        "{cargo}"
+    );
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn latest_commit_reads_head_from_a_local_repository() {
+    let root = test_project("latest-commit");
+    let git = |args: &[&str]| {
+        let out = std::process::Command::new("git")
+            .args(args)
+            .current_dir(&root)
+            .output()
+            .expect("git is required for this test");
+        assert!(
+            out.status.success(),
+            "git {args:?} failed in {}: {}",
+            root.display(),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        out
+    };
+    git(&["init", "-q"]);
+    git(&["add", "-A"]);
+    let commit = git(&[
+        "-c",
+        "user.name=test",
+        "-c",
+        "user.email=test@example.com",
+        "commit",
+        "-q",
+        "-m",
+        "one",
+    ]);
+    assert!(commit.stdout.is_empty(), "commit printed unexpected output");
+    let head = git(&["rev-parse", "HEAD"]);
+    let head = String::from_utf8(head.stdout).unwrap().trim().to_owned();
+    assert_eq!(
+        latest_commit(root.to_str().unwrap()).as_deref(),
+        Some(head.as_str())
+    );
+    assert_eq!(latest_commit("/no/such/rune/repo"), None);
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn init_reuses_a_multiline_inline_pin() {
+    let root = test_project("init-plain-multiline-pin");
+    fs::write(
+        root.join("Cargo.toml"),
+        "[package]\nname = \"demo\"\nversion = \"0.1.0\"\n\n\
+         [target.'cfg(windows)'.dependencies]\n\
+         rune-update = {\n    git = \"https://github.com/anomalyco/rune\",\n    rev = \"abc1234\",\n}\n",
+    )
+    .unwrap();
+    init(&root, &[]).unwrap();
+    let cargo = fs::read_to_string(root.join("Cargo.toml")).unwrap();
+    assert_eq!(cargo.matches("rev = \"abc1234\"").count(), 3, "{cargo}");
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn init_handles_a_non_ascii_rev_without_panicking() {
+    let root = test_project("init-plain-unicode-rev");
+    fs::write(
+        root.join("Cargo.toml"),
+        "[package]\nname = \"demo\"\nversion = \"0.1.0\"\n\n\
+         [target.'cfg(windows)'.dependencies]\n\
+         rune-update = { git = \"https://github.com/anomalyco/rune\", rev = \"aaaaaaaaaaa\u{e9}\" }\n",
+    )
+    .unwrap();
+    // Shortening the rev for the report must not slice a UTF-8 char in half.
+    let report = init_report(&root, &[]).expect("a non-ASCII rev is still a valid TOML string");
+    assert!(report.contains("added rune and rune-kit"), "{report}");
+    let cargo = fs::read_to_string(root.join("Cargo.toml")).unwrap();
+    assert_eq!(
+        cargo.matches("rev = \"aaaaaaaaaaa\u{e9}\"").count(),
+        3,
+        "{cargo}"
+    );
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn init_preserves_crlf_line_endings() {
+    let root = test_project("init-plain-crlf");
+    fs::write(
+        root.join("Cargo.toml"),
+        "[package]\r\nname = \"demo\"\r\nversion = \"0.1.0\"\r\n\r\n[dependencies]\r\nserde = \"1\"\r\n",
+    )
+    .unwrap();
+    init(&root, &[]).unwrap();
+    let cargo = fs::read_to_string(root.join("Cargo.toml")).unwrap();
+    assert_eq!(
+        cargo.matches("\r\n").count(),
+        cargo.matches('\n').count(),
+        "line endings were normalized: {cargo:?}"
+    );
+    assert!(
+        cargo.contains("serde = \"1\"\r\nrune = { git ="),
+        "{cargo:?}"
+    );
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn init_rejects_an_invalid_rune_rev_before_touching_anything() {
+    let root = rune_project("init-rev-invalid");
+    let before = fs::read_to_string(root.join("Cargo.toml")).unwrap();
+    let err = init(&root, &["--rune-rev".into(), "bad rev".into()]).unwrap_err();
+    assert!(err.contains("--rune-rev"), "{err}");
+    assert_eq!(before, fs::read_to_string(root.join("Cargo.toml")).unwrap());
+    assert!(!root.join("rune.toml").exists());
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn rev_in_is_scoped_to_the_rune_dependency_value() {
+    let inline =
+        "[dependencies]\nrune = { git = \"https://github.com/anomalyco/rune\", rev = \"abc\" }\n";
+    assert_eq!(rev_in(inline).as_deref(), Some("abc"));
+    let table = "[dependencies.rune]\ngit = \"https://github.com/anomalyco/rune\"\nrev = \"abc\"\n";
+    assert_eq!(rev_in(table).as_deref(), Some("abc"));
+    let unrelated = "[dependencies]\nutil = { git = \"https://example.com\", rev = \"v9.9\" }\n";
+    assert_eq!(rev_in(unrelated), None);
+    let fork = "[dependencies]\nrune = { git = \"https://github.com/anomalyco/rune-fork\", rev = \"x\" }\n";
+    assert_eq!(rev_in(fork), None);
+    let comment =
+        "[dependencies]\nrune = { git = \"https://github.com/anomalyco/rune\" } # rev = \"nope\"\n";
+    assert_eq!(rev_in(comment), None);
+    let metadata = "[package.metadata]\nhomepage = \"https://github.com/anomalyco/rune\"\n\
+                    [dependencies]\nutil = { rev = \"x\" }\n";
+    assert_eq!(rev_in(metadata), None);
+}
+
+#[test]
+fn rev_in_ignores_a_commented_rev_inside_a_dependency_table() {
+    let table = "[target.'cfg(windows)'.dependencies.rune-update]\n\
+                 git = \"https://github.com/anomalyco/rune\"\n\
+                 # rev = \"nope\"\n\
+                 rev = \"abc1234\"\n";
+    assert_eq!(rev_in(table).as_deref(), Some("abc1234"));
+}
+
+#[test]
+fn rev_in_accepts_fields_in_any_order_and_without_spaces() {
+    let rev_first = "[dependencies]\n\
+                     rune-update = { rev = \"abc1234\", git = \"https://github.com/anomalyco/rune\" }\n";
+    assert_eq!(rev_in(rev_first).as_deref(), Some("abc1234"));
+    let tight = "[dependencies]\nrune = {git=\"https://github.com/anomalyco/rune\",rev=\"abc\"}\n";
+    assert_eq!(rev_in(tight).as_deref(), Some("abc"));
+    let single = "[dependencies]\n\
+                  rune = { git = 'https://github.com/anomalyco/rune', rev = 'abc' }\n";
+    assert_eq!(rev_in(single).as_deref(), Some("abc"));
+    let dotted = "[package]\nname = \"demo\"\n\n\
+                  dependencies.rune = { git = \"https://github.com/anomalyco/rune\", rev = \"abc\" }\n";
+    assert_eq!(rev_in(dotted).as_deref(), Some("abc"));
+}
+
+#[test]
+fn rev_in_rejects_a_rune_url_that_is_not_the_git_field() {
+    let package = "[dependencies]\nrune = { package = \"anomalyco/rune\", rev = \"abc\" }\n";
+    assert_eq!(rev_in(package), None);
+    let path = "[dependencies]\nrune = { path = \"/src/anomalyco/rune\", rev = \"abc\" }\n";
+    assert_eq!(rev_in(path), None);
+}
+
+#[test]
+fn init_leaves_a_root_dotted_rune_dependency_untouched() {
+    let root = test_project("init-plain-dotted-root");
+    let original = "[package]\nname = \"demo\"\nversion = \"0.1.0\"\n\n\
+                    dependencies.rune = { git = \"https://github.com/anomalyco/rune\", rev = \"abc\" }\n";
+    fs::write(root.join("Cargo.toml"), original).unwrap();
+    init(&root, &[]).unwrap();
+    assert_eq!(
+        original,
+        fs::read_to_string(root.join("Cargo.toml")).unwrap()
+    );
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn table_header_rejects_array_continuations() {
+    assert_eq!(
+        table_header("[dependencies] # note").as_deref(),
+        Some("dependencies")
+    );
+    assert_eq!(table_header("[[bin]]").as_deref(), Some("bin"));
+    assert_eq!(table_header("[\"a\"],"), None);
+    assert_eq!(table_header("  ] }"), None);
+}
+
+#[test]
+fn default_rune_rev_matches_the_repository_pin() {
+    // The published crate stands alone; inside this repository the constant must equal
+    // the rev pinned by the app's Cargo.toml, so Rune keeps a single version source.
+    let Ok(cargo) =
+        fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../Cargo.toml"))
+    else {
+        return;
+    };
+    let revs: Vec<&str> = cargo
+        .lines()
+        .filter(|line| line.contains("anomalyco/rune"))
+        .filter_map(|line| line.split("rev = \"").nth(1))
+        .filter_map(|value| value.split('"').next())
+        .collect();
+    assert_eq!(revs.len(), 3, "rune/rune-kit/rune-update pins: {cargo}");
+    assert!(
+        revs.iter().all(|rev| *rev == DEFAULT_RUNE_REV),
+        "{revs:?} vs {DEFAULT_RUNE_REV}"
+    );
+}
+
+#[test]
+fn rust_toolchain_matches_the_repository_pin() {
+    // Rune's workspace only resolves as a git dependency on Cargo 1.99 and newer; a
+    // fresh app must pin the same channel the repository is built with instead of
+    // inheriting the machine's default toolchain.
+    let Ok(repo) =
+        fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../rust-toolchain.toml"))
+    else {
+        return;
+    };
+    fn channel(text: &str) -> Option<&str> {
+        text.lines()
+            .find_map(|line| line.strip_prefix("channel = \""))
+            .and_then(|rest| rest.split('"').next())
+    }
+    let expected = channel(&repo).expect("repository rust-toolchain.toml has a channel");
+    assert_eq!(channel(RUST_TOOLCHAIN), Some(expected), "{RUST_TOOLCHAIN}");
 }
 
 #[test]

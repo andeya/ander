@@ -57,14 +57,26 @@ A project without a pin only goes through 1/2/3 and does not install.
 
 ## Initialize a project
 
-Run in the root of a Rune app crate (`Cargo.toml`'s `[dependencies]` contains
-`rune` or `rune-kit`):
+Run in the root of any crate. When `Cargo.toml`'s `[dependencies]` has neither
+`rune` nor `rune-kit`, `init` adds both, pinned to one rev, before scaffolding —
+it does not refuse a crate that has not been converted yet:
 
 ```sh
 cargo rune-pkg init
-cargo rune-pkg init --dry-run     # list the files that would be written
-cargo rune-pkg init --force       # overwrite generated templates (loses user edits)
+cargo rune-pkg init --dry-run                  # list files and dependencies that would be added
+cargo rune-pkg init --rune-rev <COMMIT|TAG>    # pin a different rev
+cargo rune-pkg init --force                    # overwrite generated templates (loses user edits)
 ```
+
+The added rev is the latest commit of the Rune repository, resolved with
+`git ls-remote` when `init` runs; without `git` or network it falls back to the rev
+this release was tested with. A rev already pinned for a Rune dependency anywhere in
+`Cargo.toml` (for example a target-specific `rune-update`) is reused instead, so a
+project never carries two revs. An unrelated `rev` from another crate is never
+reused; `--rune-rev` overrides the lookup, and is refused when it disagrees with an
+existing pin. `--rune-rev` on a project that already has Rune dependencies is
+reported as ignored. The edit only appends to `[dependencies]`: other keys,
+comments, and tables are preserved, and rerunning adds nothing.
 
 `init` is self-contained: every template lives in `templates/` and is compiled into
 the binary, so the installed crate works without this repository or the target app's
@@ -73,6 +85,8 @@ for metadata and generates:
 
 - `rune.toml`: minimal working `[bundle]` / `[android]` and `[rune-pkg.*]`
   configuration;
+- `rust-toolchain.toml`: the Cargo channel Rune requires (1.99 or newer), so a
+  fresh app does not resolve the pinned Rune rev with an older default toolchain;
 - `packaging/{macos,windows,android,ios,web}/`: platform manifests, templates,
   and the Windows `.rc`;
 - `assets/icon-1024.png` + `icon-256.png` + `icon.svg`, plus the `.icns`, `.ico`,
