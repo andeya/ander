@@ -35,7 +35,8 @@ manifest = "packaging/windows/ander.manifest"
 scenes = ["home", "settings", "rent"]
 
 [rune-pkg.linux]
-# WSLg 不渲染 SVG；任务栏按 app_id 从 hicolor 的 256px PNG 取图标。
+# WSLg 的图标搜索只扫 pixmaps、hicolor 的 16–128px，最后才看 scalable；
+# `rune bundle` 把 PNG 固定装到 256x256（WSLg 不扫），所以 Linux 用 SVG。
 # Linux app id 缺省由 [bundle] id 去掉最后一段得到（dev.ander.app → dev.ander），
 # 避免 WSLg 把带点的 .desktop 文件名截成最后一段后匹配不到；窗口侧见 src/app.rs。
-icon = "assets/icon-256.png"
+icon = "assets/icon.svg"
