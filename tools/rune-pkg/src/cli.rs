@@ -133,3 +133,36 @@ fn normalize_path(path: &Path) -> std::path::PathBuf {
     }
     out
 }
+
+/// Split `-F/--features` and `--no-default-features` from the arguments each
+/// platform command validates itself. Cargo accepts repetitions and comma lists,
+/// so every spelling is forwarded verbatim and in order.
+pub(crate) fn split_features(args: &[String]) -> Result<(Vec<String>, Vec<String>), String> {
+    let mut rest = Vec::new();
+    let mut features = Vec::new();
+    let mut i = 0;
+    while i < args.len() {
+        let arg = &args[i];
+        if arg == "-F" || arg == "--features" {
+            let Some(value) = args.get(i + 1) else {
+                return Err(format!("{arg} requires a value"));
+            };
+            if value.starts_with("--") {
+                return Err(format!(
+                    "{arg} requires a value, found another flag `{value}`"
+                ));
+            }
+            features.push(arg.clone());
+            features.push(value.clone());
+            i += 2;
+            continue;
+        }
+        if arg.starts_with("--features=") || arg == "--no-default-features" {
+            features.push(arg.clone());
+        } else {
+            rest.push(arg.clone());
+        }
+        i += 1;
+    }
+    Ok((rest, features))
+}

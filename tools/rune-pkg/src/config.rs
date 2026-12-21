@@ -96,6 +96,8 @@ pub(crate) struct LinuxConfig {
 pub(crate) struct VerifyConfig {
     pub(crate) scenes: Vec<String>,
     pub(crate) size: String,
+    /// Directory holding `<scene>.png`; empty disables the pixel check.
+    pub(crate) golden: String,
 }
 
 impl Config {
@@ -154,6 +156,7 @@ impl Config {
             verify: VerifyConfig {
                 scenes: table_array(rune, "rune-pkg.verify", "scenes").unwrap_or_default(),
                 size: text_or(rune, "rune-pkg.verify", "size", "1120x736"),
+                golden: text_or(rune, "rune-pkg.verify", "golden", ""),
             },
             all: table_array(rune, "rune-pkg", "all").unwrap_or_else(|| {
                 vec![
@@ -199,7 +202,7 @@ const SCHEMA: &[(&str, &[&str])] = &[
     ("rune-pkg.windows", &["icon", "manifest"]),
     ("rune-pkg.android", &["sources"]),
     ("rune-pkg.linux", &["id", "icon", "category"]),
-    ("rune-pkg.verify", &["scenes", "size"]),
+    ("rune-pkg.verify", &["scenes", "size", "golden"]),
 ];
 
 pub(crate) fn validate_rune_pkg(text: &str) -> Result<(), String> {

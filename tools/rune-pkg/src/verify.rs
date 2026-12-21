@@ -10,7 +10,7 @@ use crate::prelude::*;
 // ---------------------------------------------------------------- Verify
 
 /// Tests + the headless scenes listed in the config; snapshots force CPU rendering (Metal detection crashes on older macOS).
-pub(crate) fn verify(root: &Path) -> Result<(), String> {
+pub(crate) fn verify(root: &Path, bless: bool) -> Result<(), String> {
     let cfg = load_config(root)?;
     run("cargo", &["test", "--workspace"], root)?;
     if cfg.verify.scenes.is_empty() {
@@ -55,6 +55,47 @@ pub(crate) fn verify(root: &Path) -> Result<(), String> {
             ));
         }
         println!("==> {scene}: {} KiB", bytes / 1024);
+        if !cfg.verify.golden.is_empty() {
+            let golden = root.join(&cfg.verify.golden).join(format!("{scene}.png"));
+            check_golden(scene, &png, &golden, bless)?;
+        }
     }
     Ok(())
+}
+
+/// Byte-compares a scene snapshot with its golden file, or writes the golden
+/// when `bless` is set. Byte equality is intentional: a pixel change must fail,
+/// and PNG encoders are pinned with the pinned toolchain.
+pub(crate) fn check_golden(
+    scene: &str,
+    png: &Path,
+    golden: &Path,
+    bless: bool,
+) -> Result<(), String> {
+    if bless {
+        if let Some(parent) = golden.parent() {
+            fs::create_dir_all(parent)
+                .map_err(|e| format!("cannot create {}: {e}", parent.display()))?;
+        }
+        fs::copy(png, golden)
+            .map_err(|e| format!("cannot write golden {}: {e}", golden.display()))?;
+        println!("==> {scene}: blessed {}", golden.display());
+        return Ok(());
+    }
+    let want = fs::read(golden).map_err(|e| {
+        format!(
+            "scene {scene}: cannot read golden {}: {e} (run `cargo rune-pkg verify --bless`)",
+            golden.display()
+        )
+    })?;
+    let got = fs::read(png).map_err(|e| format!("scene {scene}: cannot read snapshot: {e}"))?;
+    if want == got {
+        return Ok(());
+    }
+    Err(format!(
+        "scene {scene}: snapshot differs from {} ({} vs {} bytes); inspect both and rerun `cargo rune-pkg verify --bless`",
+        golden.display(),
+        got.len(),
+        want.len()
+    ))
 }

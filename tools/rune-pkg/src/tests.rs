@@ -2320,3 +2320,73 @@ fn rune_pkg_android_sources_parse_and_are_validated() {
         Some(vec!["android/src".into(), "shared/kotlin".into()])
     );
 }
+
+#[test]
+fn golden_byte_compare_fails_on_one_changed_byte_and_bless_rewrites() {
+    let root = test_project("golden");
+    let png = root.join("snap.png");
+    let golden = root.join("packaging/golden/home.png");
+    fs::write(&png, b"png-one\x00").unwrap();
+
+    let missing = check_golden("home", &png, &golden, false).unwrap_err();
+    assert!(missing.contains("--bless"), "{missing}");
+
+    check_golden("home", &png, &golden, true).unwrap();
+    assert_eq!(fs::read(&golden).unwrap(), b"png-one\x00");
+    check_golden("home", &png, &golden, false).unwrap();
+
+    fs::write(&png, b"png-two\x00").unwrap();
+    let differs = check_golden("home", &png, &golden, false).unwrap_err();
+    assert!(differs.contains("differs"), "{differs}");
+
+    check_golden("home", &png, &golden, true).unwrap();
+    check_golden("home", &png, &golden, false).unwrap();
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn rune_pkg_verify_accepts_golden_directory() {
+    assert!(validate_rune_pkg("[rune-pkg.verify]\ngolden = \"packaging/golden\"\n").is_ok());
+    assert!(validate_rune_pkg("[rune-pkg.verify]\ngoldens = \"x\"\n").is_err());
+}
+
+#[test]
+fn features_are_split_from_platform_flags_and_keep_their_spelling() {
+    let args = [
+        "--dry-run".to_string(),
+        "--features".to_string(),
+        "web-video".to_string(),
+        "-F".to_string(),
+        "media,audio".to_string(),
+        "--no-default-features".to_string(),
+    ];
+    let (rest, features) = split_features(&args).unwrap();
+    assert_eq!(rest, ["--dry-run"]);
+    assert_eq!(
+        features,
+        [
+            "--features",
+            "web-video",
+            "-F",
+            "media,audio",
+            "--no-default-features"
+        ]
+    );
+    assert!(
+        split_features(&["--features".to_string()])
+            .unwrap_err()
+            .contains("requires a value")
+    );
+    assert!(
+        split_features(&["-F".to_string(), "--debug".to_string()])
+            .unwrap_err()
+            .contains("another flag")
+    );
+}
+
+#[test]
+fn verify_accepts_only_bless() {
+    let err = crate::verify_cmd(Path::new("."), &["--update".into()]).unwrap_err();
+    assert!(err.contains("--bless"), "{err}");
+    assert!(crate::verify_cmd(Path::new("."), &["--bless".into()]).is_err());
+}

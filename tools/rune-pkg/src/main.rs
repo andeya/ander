@@ -57,6 +57,7 @@ pub(crate) mod prelude {
 }
 
 use std::env;
+use std::path::Path;
 
 use prelude::*;
 
@@ -107,7 +108,7 @@ fn run() -> Result<(), String> {
         "doctor" => doctor(root, rest),
         "icons" => no_args("icons", rest).and_then(|()| icons(root)),
         "version" => version(root, rest),
-        "verify" => no_args("verify", rest).and_then(|()| verify(root)),
+        "verify" => verify_cmd(root, rest),
         "size" => size(root, rest),
         "-h" | "--help" | "help" => {
             usage();
@@ -117,6 +118,21 @@ fn run() -> Result<(), String> {
             "unknown subcommand `{other}` (run `cargo rune-pkg --help` for usage)"
         )),
     }
+}
+
+fn verify_cmd(root: &Path, args: &[String]) -> Result<(), String> {
+    let mut bless = false;
+    for arg in args {
+        match arg.as_str() {
+            "--bless" => bless = true,
+            other => {
+                return Err(format!(
+                    "`verify` accepts only --bless, got `{other}` (run `cargo rune-pkg --help` for usage)"
+                ));
+            }
+        }
+    }
+    verify(root, bless)
 }
 
 /// Reject arguments for commands whose interface takes none.
@@ -164,7 +180,7 @@ same flags: release by default, --debug for a debug build, --dry-run to print th
   cargo rune-pkg doctor  [--platform LIST] [--strict]  read-only preflight for external tools
   cargo rune-pkg version [X.Y.Z]                   query version / sync platform manifests
   cargo rune-pkg icons                             regenerate platform icons (needs macOS)
-  cargo rune-pkg verify                            tests + [rune-pkg.verify] scenarios
+  cargo rune-pkg verify [--bless]                   tests + [rune-pkg.verify] scenes; --bless rewrites golden PNGs
   cargo rune-pkg size                              report release profile and artifact sizes
 
 The artifacts root defaults to dist (from [bundle] out_dir); platform subdirectories are

@@ -10,6 +10,7 @@ pub(crate) fn ios(root: &Path, args: &[String]) -> Result<(), String> {
     let cfg = load_config(root)?;
     let debug = profile_of(args)? == Profile::Debug;
     let (args, out_base) = take_out(args)?;
+    let (args, features) = split_features(&args)?;
     let mut dry_run = false;
     for arg in &args {
         match arg.as_str() {
@@ -44,10 +45,15 @@ pub(crate) fn ios(root: &Path, args: &[String]) -> Result<(), String> {
     let profile = if debug { "debug" } else { "release" };
     if dry_run {
         println!("version: {version} ({code}), profile: {profile}");
+        let feature_flag = if features.is_empty() {
+            String::new()
+        } else {
+            format!(" {}", features.join(" "))
+        };
         for (target, _) in targets {
             let release_flag = if debug { "" } else { " --release" };
             println!(
-                "build: cargo build --target {target} --lib --target-dir {target_dir}{release_flag}"
+                "build: cargo build --target {target} --lib --target-dir {target_dir}{release_flag}{feature_flag}"
             );
         }
         println!(
@@ -92,6 +98,7 @@ pub(crate) fn ios(root: &Path, args: &[String]) -> Result<(), String> {
         if !debug {
             argv.push("--release".to_string());
         }
+        argv.extend(features.iter().cloned());
         run_env(
             "cargo",
             &argv,

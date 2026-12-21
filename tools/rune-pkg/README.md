@@ -20,6 +20,9 @@ Zero third-party dependencies (no serde/clap/anyhow), single-file binary.
 | Android | `android [--abi ABI]` | `android/*.apk` | SDK/NDK/JDK, rustup Android targets, and Kotlin from `KOTLIN_HOME` or Android Studio |
 | Web (wasm32) | `wasm` (config alias `web`) | `web/index.html`, `<lib>.js`, `<lib>_bg.wasm`, optional `fonts/` | rustup `wasm32-unknown-unknown` and a `wasm-bindgen-cli` matching `Cargo.lock` |
 
+`ios` and `wasm` forward `-F`/`--features`, `--features=...`, and
+`--no-default-features` to their `cargo build`, preserving order and comma lists.
+
 The Web command produces a loadable wasm-bindgen package; the host page must provide
 the canvas/application entry. The default template only boots the wasm module, so
 check your app's Web host before treating `dist/web` as a runnable app.
@@ -182,6 +185,11 @@ The template's `./%LIB%.js` entry (or the legacy `./ander.js`) is replaced with
 |---|---|---|
 | `scenes` | `[]` | when empty, `verify` only runs `cargo test --workspace` |
 | `size` | `1120x736` | headless snapshot size |
+| `golden` | empty | directory holding `<scene>.png`; empty disables the pixel check |
+
+The golden check compares each headless snapshot byte for byte with
+`<golden>/<scene>.png`; a missing or changed file fails `verify`.
+`cargo rune-pkg verify --bless` rewrites the goldens and then passes.
 
 **Validation rules**: unknown tables, unknown keys, misspelled platform names,
 and an invalid `size` anywhere under `[rune-pkg*]` all error out at load time
@@ -310,12 +318,12 @@ The remaining commands operate on the project as a whole:
 | `init [--force] [--dry-run]` | generates `rune.toml`, `packaging/`, and default icons in the app crate root; existing files are skipped by default |
 | `icons` | generates per-platform icons from `[rune-pkg.icons] source` (needs macOS tools; takes no arguments) |
 | `version [X.Y.Z]` | query the version / sync Cargo.toml, iOS, and Android manifests |
-| `verify` | `cargo test` plus configured headless scenes (takes no arguments) |
+| `verify [--bless]` | `cargo test --workspace` plus configured headless scenes; `--bless` rewrites golden PNGs |
 | `size [-o DIR]` | release profile and artifact sizes |
 | `doctor [--platform LIST] [--strict]` | read-only preflight for external tools; `--strict` exits non-zero when a required tool is missing |
 
 Platform commands accept `[-o DIR] [--debug] [--dry-run]`; `size` accepts only
-`-o/--out-dir`, and `icons` / `verify` reject arguments. Exit code `0` on
+`-o/--out-dir`; `icons` rejects every argument and `verify` accepts only `--bless`. Exit code `0` on
 success, `1` on any failure; errors are written to stderr.
 
 ## Preflight

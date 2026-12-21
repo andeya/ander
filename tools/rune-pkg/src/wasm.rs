@@ -12,6 +12,7 @@ pub(crate) fn wasm(root: &Path, args: &[String]) -> Result<(), String> {
     let cfg = load_config(root)?;
     let profile = profile_of(args)?.dir();
     let (args, out_base) = take_out(args)?;
+    let (args, features) = split_features(&args)?;
     let mut dry_run = false;
     for arg in &args {
         match arg.as_str() {
@@ -37,12 +38,19 @@ pub(crate) fn wasm(root: &Path, args: &[String]) -> Result<(), String> {
         Vec::new()
     };
     if dry_run {
+        let mut flags = release.join(" ");
+        if !features.is_empty() {
+            if !flags.is_empty() {
+                flags.push(' ');
+            }
+            flags.push_str(&features.join(" "));
+        }
         println!(
             "build: cargo build --target {triple} --lib{}",
-            if release.is_empty() {
+            if flags.is_empty() {
                 String::new()
             } else {
-                format!(" {}", release.join(" "))
+                format!(" {flags}")
             }
         );
         println!(
@@ -78,6 +86,7 @@ pub(crate) fn wasm(root: &Path, args: &[String]) -> Result<(), String> {
     ];
     build.push("--lib".to_string());
     build.extend(release.iter().map(ToString::to_string));
+    build.extend(features.iter().cloned());
     run_env("cargo", &build, root, &[])?;
     if !wasm.is_file() {
         return Err(format!("{} was not generated", wasm.display()));
