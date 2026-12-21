@@ -270,8 +270,9 @@ cargo pkg-linux --dry-run           # 任意主机可看计划与预计路径
 产物根取 `rune.toml` 的 `[bundle] out_dir = "dist"`，实际落在 `dist/linux/`；
 `-o/--out-dir` 可单次覆盖根目录。deb 名是 `<包名>_<版本>_<deb 架构>.deb`（x86_64 → `amd64`，aarch64 → `arm64`）。
 Linux 桌面的图标、分类与 app id 由 `rune.toml` 的 `[rune-pkg.linux]` 指定：
-`assets/icon-256.png`、FreeDesktop 的 `Utility` 和 `id = "dev.ander"`（`.icns` 和 UTI 只适合
-macOS；WSLg 不渲染 SVG，也把带点的 `.desktop` 文件名截成最后一段，见 microsoft/wslg#1401）。
+`assets/icon-256.png`、FreeDesktop 的 `Utility` 和 app id `dev.ander`（缺省由 `[bundle] id`
+去掉最后一段得到；`.icns` 和 UTI 只适合 macOS；WSLg 不渲染 SVG，也把带点的 `.desktop`
+文件名截成最后一段，见 microsoft/wslg#1401）。
 窗口的 Wayland `app_id` / X11 `WM_CLASS` 由 `app()` 设为 `dev.ander`；WSLg 下退成 `ander`
 以匹配被截断的 `.desktop`，GNOME 等桌面仍用完整 ID。在 WSLg 修复前，本仓库未在 WSLg
 实机验证，任务栏图标以安装 deb 后自检为准。截图剪贴板同时提供 `image/png` 与 `image/bmp`。

@@ -918,6 +918,39 @@ fn project_paths_come_from_rune_pkg_table_with_sane_defaults() {
 }
 
 #[test]
+fn linux_id_defaults_to_the_bundle_parent_and_accepts_an_override() {
+    let root = std::env::temp_dir().join(format!("ander-rune-pkg-linux-id-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    fs::create_dir_all(&root).unwrap();
+    fs::write(
+        root.join("Cargo.toml"),
+        "[package]\nname = \"demo\"\nversion = \"1.0.0\"\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join("rune.toml"),
+        "[bundle]\nid = \"dev.ander.app\"\n",
+    )
+    .unwrap();
+    assert_eq!(load_config(&root).unwrap().linux.id, "dev.ander");
+
+    fs::write(
+        root.join("rune.toml"),
+        "[bundle]\nid = \"dev.ander\"\n",
+    )
+    .unwrap();
+    assert_eq!(load_config(&root).unwrap().linux.id, "dev.ander");
+
+    fs::write(
+        root.join("rune.toml"),
+        "[bundle]\nid = \"dev.ander.app\"\n[rune-pkg.linux]\nid = \"com.andera.ander\"\n",
+    )
+    .unwrap();
+    assert_eq!(load_config(&root).unwrap().linux.id, "com.andera.ander");
+    let _ = fs::remove_dir_all(root);
+}
+
+#[test]
 fn config_defaults_follow_cargo_target_names() {
     let root = std::env::temp_dir().join(format!("ander-rune-pkg-names-{}", std::process::id()));
     let _ = fs::remove_dir_all(&root);

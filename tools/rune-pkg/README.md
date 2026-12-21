@@ -152,7 +152,7 @@ The template's `./%LIB%.js` entry (or the legacy `./ander.js`) is replaced with
 
 | Key | Default | Notes |
 |---|---|---|
-| `id` | empty → `[bundle].id` | Linux app id; use a two-segment id when WSLg truncates dotted `.desktop` names to their last segment |
+| `id` | `[bundle].id` with the last segment dropped (`dev.ander.app` → `dev.ander`) | Linux app id; WSLg truncates dotted `.desktop` names to their last segment |
 | `icon` | `assets/icon.svg` | |
 | `category` | `Utility` (FreeDesktop category) | |
 

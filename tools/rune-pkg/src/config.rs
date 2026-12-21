@@ -95,6 +95,7 @@ pub(crate) struct VerifyConfig {
 impl Config {
     fn load(rune: &str, package: String, version: String, lib: String, bin: String) -> Self {
         let windows = WindowsConfig::default();
+        let bundle_id = table_key(rune, "bundle", "id").unwrap_or_default();
         Self {
             name: table_key(rune, "bundle", "name").unwrap_or_else(|| package.clone()),
             bin,
@@ -132,7 +133,12 @@ impl Config {
                 manifest: text_or(rune, "rune-pkg.windows", "manifest", &windows.manifest),
             },
             linux: LinuxConfig {
-                id: text_or(rune, "rune-pkg.linux", "id", ""),
+                id: text_or(
+                    rune,
+                    "rune-pkg.linux",
+                    "id",
+                    linux_id_from_bundle(&bundle_id),
+                ),
                 icon: text_or(rune, "rune-pkg.linux", "icon", "assets/icon.svg"),
                 category: text_or(rune, "rune-pkg.linux", "category", "Utility"),
             },
@@ -297,6 +303,18 @@ pub(crate) fn section_of(line: &str) -> String {
         }
     }
     rest.replace(['"', '\''], "")
+}
+
+/// Linux app id when `[rune-pkg.linux].id` is omitted.
+///
+/// WSLg truncates dotted `.desktop` names to their last segment, so drop the last segment
+/// (`dev.ander.app` → `dev.ander`) to keep a distinct two-segment id that still matches after
+/// truncation. A two-segment bundle id has no parent to drop, so it stays as-is.
+pub(crate) fn linux_id_from_bundle(bundle_id: &str) -> &str {
+    match bundle_id.rsplit_once('.') {
+        Some((parent, _)) if parent.contains('.') => parent,
+        _ => bundle_id,
+    }
 }
 
 fn text_or(rune: &str, table: &str, key: &str, default: &str) -> String {

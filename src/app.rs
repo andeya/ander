@@ -756,7 +756,8 @@ fn localize_labels() {
 
 /// Linux 的 Wayland `app_id` / X11 `WM_CLASS`。
 ///
-/// 必须和 `[rune-pkg.linux].id` 与 deb 里的 `.desktop` 文件名一致。WSLg 1.0.71–1.0.79
+/// 必须和 `[rune-pkg.linux].id`（缺省取 `[bundle] id` 去掉最后一段）及 deb 里的
+/// `.desktop` 文件名一致。WSLg 1.0.71–1.0.79
 /// 把 `.desktop` 文件名按 `.` 截断成最后一段（microsoft/wslg#1401），所以 WSLg 下要用
 /// 最后一段，否则窗口匹配不到图标。
 #[cfg(any(target_os = "linux", test))]
