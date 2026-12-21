@@ -287,6 +287,8 @@ WESTON_RDPRAIL_SHELL_BLEND_OVERLAY_ICON_TASKBAR=false
 ```
 
 然后 `wsl --shutdown` 重启 WSLg；这是全局设置，会影响所有 Linux 应用的图标叠加。
+开始菜单和窗口图标会立即使用新图标；任务栏若仍显示旧企鹅，是 Explorer 的图标缓存，
+执行 `ie4uinit.exe -show` 并重启 Explorer，或取消固定后从开始菜单重新固定。
 截图剪贴板同时提供 `image/png` 与 `image/bmp`。
 
 没有 Linux 机器也能直接打（本仓库在 macOS x86_64 实测）：
