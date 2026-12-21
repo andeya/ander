@@ -785,7 +785,7 @@ pub fn app() -> App<AppState> {
     crate::screenshot::sweep_old();
     localize_labels();
     // Linux 桌面按 Wayland app_id / X11 WM_CLASS 找 .desktop 与图标；不设时窗口没有类名，
-    // WSLg 会退回到通用企鹅图标，GNOME 等桌面也匹配不到应用图标。必须和 .desktop 文件名一致。
+    // GNOME 等桌面匹配不到应用图标。WSLg 还会给图标叠一层企鹅 overlay，见 README 的 Linux 节。
     #[cfg(target_os = "linux")]
     rune::set_app_id(linux_app_id(is_wslg()));
     // 运行时图标：Dock / 任务栏 / 窗口。打包成 .app 后以 Info.plist 的 icns 为准；

@@ -67,7 +67,7 @@
 | --- | --- | --- |
 | macOS 12+ | ✅ 构建、`.app` 打包、安装到 `/Applications`、ad-hoc 签名已验证 | `LSMinimumSystemVersion` 默认写 12.0，12.x 也能双击启动；GPU（Metal）仍要求 13+，12.x 自动走 CPU 渲染器 |
 | Windows 10 / 11 (x64) | ✅ 走 `win32` + DX12 后端 | Windows 原生构建，或任意主机 `cargo pkg-win` 自动用 cargo-xwin 交叉；本仓库未在 Windows 实机验证 |
-| Linux (x11 / Wayland) | 🧪 WSL2 + WSLg 实机安装运行（用户反馈）；原生 Linux 桌面未实机验证 | Rune 的 Vulkan 后端；`cargo pkg-linux` 出 deb，自动判断本机构建或 zigbuild，并自动发现 `ZIG` / PATH / Python `ziglang` 中的 zig |
+| Linux (x11 / Wayland) | 🧪 WSL2 + WSLg 1.0.79 实机安装运行（默认会叠加企鹅 overlay，关闭方法见 Linux 节）；原生 Linux 桌面未实机验证 | Rune 的 Vulkan 后端；`cargo pkg-linux` 出 deb，自动判断本机构建或 zigbuild，并自动发现 `ZIG` / PATH / Python `ziglang` 中的 zig |
 | iOS 16+ | ✅ `aarch64-apple-ios` 静态库交叉编译已验证 | `cargo pkg ios` 产出静态库 + Xcode 模板（`packaging/ios/`） |
 | Android 8.0+ (API 26) | ✅ `arm64-v8a` 交叉编译 + 签名 APK 已验证 | 需 NDK、SDK build-tools ≥ 35、kotlinc（自动找 Android Studio 自带的） |
 | Web (wasm32) | 🧪 可构建，wasm 可加载；模板尚未接 canvas | `cargo pkg-wasm` 产出 `dist/web`（页面 + wasm + 字体）；当前 `packaging/web/index.html` 只启动 wasm，没有 canvas / 应用入口，页面暂不渲染 |
@@ -275,8 +275,19 @@ Linux 桌面的图标、分类与 app id 由 `rune.toml` 的 `[rune-pkg.linux]` 
 16–128px 与 scalable；`rune bundle` 把 PNG 固定装到 256px，因此 Linux 用 SVG。
 WSLg 还把带点的 `.desktop` 文件名截成最后一段，见 microsoft/wslg#1401。
 窗口的 Wayland `app_id` / X11 `WM_CLASS` 由 `app()` 设为 `dev.ander`；WSLg 下退成 `ander`
-以匹配被截断的 `.desktop`，GNOME 等桌面仍用完整 ID。在 WSLg 修复前，本仓库未在 WSLg
-实机验证，任务栏图标以安装 deb 后自检为准。截图剪贴板同时提供 `image/png` 与 `image/bmp`。
+以匹配被截断的 `.desktop`，GNOME 等桌面仍用完整 ID。WSLg 1.0.79 默认还会把自带的
+`/usr/share/icons/wsl/linux.png`（企鹅）叠到开始菜单和任务栏的应用图标上；要看到纯 Ander
+图标，需在 Windows 用户目录（Store 版 WSL）`C:\Users\<user>\.wslgconfig` 或
+`C:\ProgramData\Microsoft\WSL\.wslgconfig`（系统版）写入：
+
+```ini
+[system-distro-env]
+WESTON_RDPRAIL_SHELL_BLEND_OVERLAY_ICON_APPLIST=false
+WESTON_RDPRAIL_SHELL_BLEND_OVERLAY_ICON_TASKBAR=false
+```
+
+然后 `wsl --shutdown` 重启 WSLg；这是全局设置，会影响所有 Linux 应用的图标叠加。
+截图剪贴板同时提供 `image/png` 与 `image/bmp`。
 
 没有 Linux 机器也能直接打（本仓库在 macOS x86_64 实测）：
 
