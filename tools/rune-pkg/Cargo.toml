@@ -1,6 +1,6 @@
 [package]
 name = "cargo-rune-pkg"
-version = "0.1.1"
+version = "0.1.2"
 edition = "2024"
 description = "Cargo subcommand for packaging Rune applications on macOS, Windows, Linux, Android, iOS and Web"
 license = "MIT"

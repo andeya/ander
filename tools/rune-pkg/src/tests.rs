@@ -927,18 +927,10 @@ fn linux_id_defaults_to_the_bundle_parent_and_accepts_an_override() {
         "[package]\nname = \"demo\"\nversion = \"1.0.0\"\n",
     )
     .unwrap();
-    fs::write(
-        root.join("rune.toml"),
-        "[bundle]\nid = \"dev.ander.app\"\n",
-    )
-    .unwrap();
+    fs::write(root.join("rune.toml"), "[bundle]\nid = \"dev.ander.app\"\n").unwrap();
     assert_eq!(load_config(&root).unwrap().linux.id, "dev.ander");
 
-    fs::write(
-        root.join("rune.toml"),
-        "[bundle]\nid = \"dev.ander\"\n",
-    )
-    .unwrap();
+    fs::write(root.join("rune.toml"), "[bundle]\nid = \"dev.ander\"\n").unwrap();
     assert_eq!(load_config(&root).unwrap().linux.id, "dev.ander");
 
     fs::write(
