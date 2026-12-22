@@ -338,12 +338,20 @@ The remaining commands operate on the project as a whole:
 | `dev [--inspect] [--dry-run] [rune dev flags…]` | host run loop through `rune dev`; `--inspect` sets `RUNE_INSPECT_SOCKET` and records a session |
 | `headless [--scene NAME…] [--theme auto\|light\|dark] [--size WxH] [--list] [--baseline DIR]` | renders scenes offscreen to `<out>/headless/<scene>-<theme>.{png,json}`; `--baseline` (a previous `-o` root or its `headless/` directory) fails on any byte difference |
 | `inspect [--session KEY] [--socket ENDPOINT] <subcommand…>` | queries a recorded dev session through `rune inspect` |
-| `ios run [-o DIR] [--device NAME\|UDID\|booted] [--inspect] [--logs] [--watch]` | builds a simulator `.app` and launches it with `simctl` (forwards to `rune ios run` when upstream has it) |
-| `android run [-o DIR] [--device ID] [--avd NAME] [--inspect] [--logs] [--watch]` | builds, installs, and launches on an emulator or device through `rune android run`; `--inspect` patches a debuggable copy of `[android] manifest` under `<out>/android/`, because Rune only forwards the inspect Intent extra to a debuggable APK |
+| `ios run [-o DIR] [--device NAME\|UDID\|booted] [--inspect] [--logs] [--watch] [--screenshot PNG] [--settle SECS]` | builds a simulator `.app`, launches it with `simctl`, and optionally saves the rendered frame (`simctl io … screenshot`) after `--settle` seconds (default 1.5) |
+| `android run [-o DIR] [--device ID] [--avd NAME] [--inspect] [--logs] [--watch] [--screenshot PNG] [--settle SECS]` | builds, installs, and launches on an emulator or device through `rune android run`, optionally saving the frame with `adb exec-out screencap -p`; `--inspect` patches a debuggable copy of `[android] manifest` under `<out>/android/`, because Rune only forwards the inspect Intent extra to a debuggable APK |
 
 `android run` picks the single online device, or boots `--avd`/`[rune-pkg.dev] avd`
 when none is online; an explicit `--device`/`--serial` must already appear in
 `adb devices`, so a typo fails before any build.
+
+`--screenshot PNG` on `android run`/`ios run` captures after each launch (`--watch`
+included), and `--settle SECS` delays the capture for a first frame or a network
+fetch. It needs no device-side file and no shell redirect, so the path is safe on
+every host. When `Cargo.lock` contains `bindgen`, Android and iOS builds also get
+a host `LIBCLANG_PATH` (Xcode or `llvm-config`) and `BINDGEN_EXTRA_CLANG_ARGS`
+(the selected NDK ABI sysroot, or the Apple SDK); exported values win, and a
+multi-ABI Android build leaves the target flags to the caller.
 
 Every command that compiles accepts `-F/--features` and `--no-default-features`;
 every command that runs tools or writes files accepts `--dry-run`. Packaging

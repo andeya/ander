@@ -2947,3 +2947,57 @@ fn android_unix_socket_listing_matches_the_abstract_name() {
     assert!(!unix_socket_listening(listing, "dev.ander.app"));
     assert!(!unix_socket_listening("", "dev.ander.app.inspect"));
 }
+
+#[test]
+fn capture_flags_are_consumed_and_validated() {
+    let args = |list: &[&str]| list.iter().map(ToString::to_string).collect::<Vec<_>>();
+    let (rest, capture) = take_capture(
+        &args(&[
+            "--device",
+            "emulator-5554",
+            "--screenshot",
+            "out/frame.png",
+            "--settle",
+            "0.25",
+            "--logs",
+        ]),
+        "android run",
+    )
+    .unwrap();
+    assert_eq!(rest, ["--device", "emulator-5554", "--logs"]);
+    let capture = capture.unwrap();
+    assert_eq!(capture.path, PathBuf::from("out/frame.png"));
+    assert_eq!(capture.settle, std::time::Duration::from_millis(250));
+
+    let (rest, capture) = take_capture(&args(&["--screenshot=frame.png"]), "android run").unwrap();
+    assert_eq!(rest, Vec::<String>::new());
+    assert_eq!(
+        capture.unwrap().settle,
+        std::time::Duration::from_millis(1500)
+    );
+
+    let err = take_capture(&args(&["--screenshot"]), "android run").unwrap_err();
+    assert!(err.contains("--screenshot requires a value"), "{err}");
+    assert!(err.contains("android run"), "{err}");
+    let err = take_capture(&args(&["--settle", "-1"]), "android run").unwrap_err();
+    assert!(err.contains("non-negative"), "{err}");
+    let err = take_capture(&args(&["--settle", "soon"]), "android run").unwrap_err();
+    assert!(err.contains("seconds"), "{err}");
+}
+
+#[test]
+fn bindgen_detection_reads_the_lock_file() {
+    let root = std::env::temp_dir().join(format!("rune-pkg-bindgen-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    fs::create_dir_all(&root).unwrap();
+    assert!(!project_uses_bindgen(&root));
+    fs::write(
+        root.join("Cargo.lock"),
+        "[[package]]\nname = \"bindgen\"\nversion = \"0.70.0\"\n",
+    )
+    .unwrap();
+    assert!(project_uses_bindgen(&root));
+    fs::write(root.join("Cargo.lock"), "name = \"bindgen2\"\n").unwrap();
+    assert!(!project_uses_bindgen(&root));
+    let _ = fs::remove_dir_all(&root);
+}

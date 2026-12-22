@@ -14,6 +14,8 @@
 
 mod all;
 mod android;
+mod bindgen;
+mod capture;
 mod cargo_config;
 mod cli;
 mod config;
@@ -44,6 +46,8 @@ mod windows;
 pub(crate) mod prelude {
     pub(crate) use crate::all::*;
     pub(crate) use crate::android::*;
+    pub(crate) use crate::bindgen::*;
+    pub(crate) use crate::capture::*;
     pub(crate) use crate::cli::*;
     pub(crate) use crate::config::*;
     pub(crate) use crate::dev::*;
@@ -230,7 +234,7 @@ see `cargo rune-pkg android run`.
     },
     Page {
         path: "android run",
-        usage: "cargo rune-pkg android run [--device ID] [--avd NAME] [--inspect] [--logs] [--watch] [--release] [--dry-run] [-o DIR] [-F FEATURES] [rune android run flags…]",
+        usage: "cargo rune-pkg android run [--device ID] [--avd NAME] [--inspect] [--logs] [--watch] [--screenshot PNG] [--settle SECS] [--release] [--dry-run] [-o DIR] [-F FEATURES] [rune android run flags…]",
         summary: "build, install, and launch on an emulator or device",
         body: r"
 Build, install, and launch the app with `rune android run`.
@@ -243,6 +247,14 @@ Build, install, and launch the app with `rune android run`.
   --logs                     foreground `adb logcat -s Rune`
   --watch                    rebuild, reinstall, and relaunch on source changes
                              (conflicts with --logs)
+  --screenshot PNG           save the rendered frame with `adb exec-out screencap -p`
+                             after each launch (repeat with --watch)
+  --settle SECS              wait before --screenshot (default 1.5; also useful for
+                             a slow first frame)
+The host environment for crates whose build scripts run `bindgen` is derived
+automatically when Cargo.lock has a bindgen entry: LIBCLANG_PATH from Xcode or
+llvm-config, and BINDGEN_EXTRA_CLANG_ARGS from the NDK sysroot of the selected
+--abi (a multi-ABI build leaves it to the caller). Exported values win.
 Artifacts: <out>/android/ (default target/dev/android/).
 Profile: debug by default; --release opts in (upstream only accepts --release).
 Everything not listed above is forwarded to `rune android run`.
@@ -263,7 +275,7 @@ Takes no passthrough arguments; unknown flags are errors. A runnable simulator a
     },
     Page {
         path: "ios run",
-        usage: "cargo rune-pkg ios run [--device NAME|UDID|booted] [--inspect] [--logs] [--watch] [--release] [--dry-run] [-o DIR] [-F FEATURES]",
+        usage: "cargo rune-pkg ios run [--device NAME|UDID|booted] [--inspect] [--logs] [--watch] [--screenshot PNG] [--settle SECS] [--release] [--dry-run] [-o DIR] [-F FEATURES]",
         summary: "build and launch a simulator .app (forwards to `rune ios run` when upstream has it)",
         body: r"
 Build a simulator .app and launch it in the Simulator with `simctl`; when the pinned Rune CLI
@@ -275,6 +287,12 @@ provides `rune ios run`, this command forwards to it instead of assembling local
   --logs                     stream the app's stdout via `simctl launch --console-pty`
   --watch                    rebuild, reinstall, and relaunch on source changes
                              (conflicts with --logs)
+  --screenshot PNG           save the simulator frame with `simctl io … screenshot`
+                             after each launch
+  --settle SECS              wait before --screenshot (default 1.5)
+A bindgen build gets LIBCLANG_PATH from Xcode and an Apple SDK
+BINDGEN_EXTRA_CLANG_ARGS automatically when Cargo.lock has a bindgen entry;
+exported values win.
 Artifacts: <out>/ios/<Name>.app (default target/dev/ios/).
 Profile: debug by default; --release opts in.
 ",

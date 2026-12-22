@@ -25,7 +25,10 @@ pub(crate) fn android(root: &Path, args: &[String]) -> Result<(), String> {
     cmd.push("--out-dir".into());
     cmd.push(layout.dir().to_string_lossy().into_owned());
     // --dry-run must not create target/kotlin-home just to print the command.
-    let envs = kotlin_env(root, has_exact_flag(&args, "--dry-run"))?;
+    let mut envs = kotlin_env(root, has_exact_flag(&args, "--dry-run"))?;
+    if let Some(abi) = single_abi(&args) {
+        envs.extend(android_env(root, &abi));
+    }
     rune(root, &cmd, &envs)?;
     if !has_exact_flag(&args, "--dry-run") {
         layout.record(&cfg)?;

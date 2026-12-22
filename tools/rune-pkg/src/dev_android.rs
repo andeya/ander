@@ -235,6 +235,8 @@ pub(crate) fn android_run(root: &Path, args: &[String]) -> Result<(), String> {
     let mut watch = false;
     let mut dry_run = false;
     let mut forwarded = Vec::new();
+    // --screenshot/--settle are this command's flags, not rune's.
+    let (args, capture) = take_capture(&args, "android run")?;
     let mut i = 0;
     while i < args.len() {
         let arg = &args[i];
@@ -386,6 +388,9 @@ pub(crate) fn android_run(root: &Path, args: &[String]) -> Result<(), String> {
         if logs {
             println!("+ adb -s {} logcat -s Rune", quote(&serial));
         }
+        if let Some(capture) = &capture {
+            crate::capture::android_screenshot(&adb, &serial, &capture.path, true)?;
+        }
         return Ok(());
     }
 
@@ -397,7 +402,15 @@ pub(crate) fn android_run(root: &Path, args: &[String]) -> Result<(), String> {
                 .output();
         }
         first = false;
-        rune(root, &cmd, &kotlin_env(root, false)?)?;
+        let mut envs = kotlin_env(root, false)?;
+        if let Some(abi) = abi.as_deref() {
+            envs.extend(android_env(root, abi));
+        }
+        rune(root, &cmd, &envs)?;
+        if let Some(capture) = &capture {
+            settle(capture);
+            crate::capture::android_screenshot(&adb, &serial, &capture.path, dry_run)?;
+        }
         // Stream logs from the launch onward: Rune logs its startup (where the inspect
         // socket binds) before this function would otherwise get to logcat.
         let logcat = if logs {

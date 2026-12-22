@@ -9,7 +9,7 @@
 
 use std::fs;
 use std::path::Path;
-use std::process::Command;
+use std::process::{Command, Stdio};
 use std::time::Duration;
 
 use crate::prelude::*;
@@ -433,6 +433,8 @@ pub(crate) fn ios_run(root: &Path, args: &[String]) -> Result<(), String> {
     let profile = profile_or(args, Profile::Debug)?;
     let (args, out_base) = take_out(args)?;
     let (args, features) = split_features(&args)?;
+    // --screenshot/--settle are this command's flags, not the app's.
+    let (args, capture) = take_capture(&args, "ios run")?;
     let mut want_device: Option<String> = None;
     let mut inspect = false;
     let mut logs = false;
@@ -514,10 +516,11 @@ pub(crate) fn ios_run(root: &Path, args: &[String]) -> Result<(), String> {
         "CARGO_TARGET_{}_SDKROOT",
         target.replace('-', "_").to_uppercase()
     );
-    let envs = [
+    let mut envs = vec![
         ("IPHONEOS_DEPLOYMENT_TARGET", cfg.ios.min.clone()),
         (sdk_env.as_str(), "iphonesimulator".to_string()),
     ];
+    envs.extend(ios_env(root, target, "iphonesimulator"));
     let endpoint = inspect.then(|| tcp_endpoint(cfg.dev.inspect_port));
     if inspect {
         ensure_port_free(cfg.dev.inspect_port)?;
@@ -554,6 +557,9 @@ pub(crate) fn ios_run(root: &Path, args: &[String]) -> Result<(), String> {
             simctl_env(endpoint.as_deref()),
             shown("xcrun", &launch)
         );
+        if let Some(capture) = &capture {
+            crate::capture::ios_screenshot(&sim.udid, &capture.path, root, true)?;
+        }
         return Ok(());
     }
 
@@ -608,7 +614,33 @@ pub(crate) fn ios_run(root: &Path, args: &[String]) -> Result<(), String> {
             .map(|endpoint| vec![("SIMCTL_CHILD_RUNE_INSPECT_SOCKET", endpoint.clone())])
             .unwrap_or_default();
         if logs {
-            run_env("xcrun", &launch, root, &launch_envs)?;
+            // The console stream owns the foreground; spawn it so the screenshot can
+            // still grab the rendered app before the stream ends.
+            println!("+ {}", shown("xcrun", &launch));
+            let mut command = Command::new("xcrun");
+            command.args(&launch).current_dir(root).stdin(Stdio::null());
+            for (key, value) in &launch_envs {
+                command.env(key, value);
+            }
+            let mut child = command
+                .spawn()
+                .map_err(|e| format!("failed to run xcrun: {e}"))?;
+            if let Some(capture) = &capture {
+                settle(capture);
+                if let Err(why) =
+                    crate::capture::ios_screenshot(&sim.udid, &capture.path, root, false)
+                {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return Err(why);
+                }
+            }
+            let status = child
+                .wait()
+                .map_err(|e| format!("failed to wait for xcrun: {e}"))?;
+            if !status.success() {
+                return Err(format!("xcrun simctl launch exited with {status}"));
+            }
         } else {
             // Capture stdout only to read the pid `simctl launch` prints; the console
             // variant streams Rune's output and has no pid line to parse.
@@ -638,6 +670,10 @@ pub(crate) fn ios_run(root: &Path, args: &[String]) -> Result<(), String> {
             }
         }
         println!("simulator: {} ({})", sim.name, sim.udid);
+        if let Some(capture) = &capture {
+            settle(capture);
+            crate::capture::ios_screenshot(&sim.udid, &capture.path, root, false)?;
+        }
         println!("app: {}", app.display());
         println!("bundle id: {bundle_id}");
 

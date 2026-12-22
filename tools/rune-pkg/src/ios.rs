@@ -89,7 +89,7 @@ pub(crate) fn ios(root: &Path, args: &[String]) -> Result<(), String> {
         ));
     }
 
-    for (target, _) in targets {
+    for (target, sdk) in targets {
         let mut cmd = vec![
             "build".to_string(),
             "--target".to_string(),
@@ -102,18 +102,15 @@ pub(crate) fn ios(root: &Path, args: &[String]) -> Result<(), String> {
             cmd.push("--release".to_string());
         }
         cmd.extend(features.iter().cloned());
-        run_env(
-            "cargo",
-            &cmd,
-            root,
-            &[
-                ("IPHONEOS_DEPLOYMENT_TARGET", cfg.ios.min.clone()),
-                (
-                    "CARGO_TARGET_AARCH64_APPLE_IOS_SIM_SDKROOT",
-                    "iphonesimulator".to_string(),
-                ),
-            ],
-        )?;
+        let mut envs = vec![
+            ("IPHONEOS_DEPLOYMENT_TARGET", cfg.ios.min.clone()),
+            (
+                "CARGO_TARGET_AARCH64_APPLE_IOS_SIM_SDKROOT",
+                "iphonesimulator".to_string(),
+            ),
+        ];
+        envs.extend(ios_env(root, target, sdk));
+        run_env("cargo", &cmd, root, &envs)?;
     }
 
     let libs: Vec<PathBuf> = targets
