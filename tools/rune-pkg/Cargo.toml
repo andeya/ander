@@ -21,3 +21,16 @@ path = "src/main.rs"
 [workspace]
 
 [dependencies]
+
+# The community-standard clippy groups, reviewed against this crate. `pedantic` is the
+# useful half for a hand-written CLI (it caught the plan-line quoting, the `Result`s that
+# never fail, and the too-similar local names); `too_many_lines` is allowed because the
+# flagged functions are linear "parse flags, build argv" sequences whose split helpers
+# would only add indirection. `cargo clippy -- -D warnings` remains the gate.
+[lints.rust]
+unsafe_code = "forbid"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }
+pedantic = { level = "warn", priority = -1 }
+too_many_lines = "allow"
