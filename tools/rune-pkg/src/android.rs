@@ -4,12 +4,16 @@ use std::path::Path;
 
 use crate::prelude::*;
 
-/// Android: `rune android build`. The manifest, resources, ABI, and output directory come from the `[android]` section of `rune.toml`.
+/// Android: `rune android build`. The manifest, resources, ABI, and output directory come from the `[android]` section of `rune.toml`. `android run` is the local device loop (`dev_android.rs`).
 pub(crate) fn android(root: &Path, args: &[String]) -> Result<(), String> {
+    if args.first().map(String::as_str) == Some("run") {
+        return android_run(root, &args[1..]);
+    }
     let cfg = load_config(root)?;
-    let profile = profile_of(args)?.dir();
+    let profile = profile_of(args)?;
     let (args, out) = take_out(args)?;
-    let layout = Layout::new(root, &cfg, Platform::Android, out.as_deref(), profile);
+    let (args, features) = split_features(&args)?;
+    let layout = Layout::new(root, &cfg, Platform::Android, out.as_deref(), profile.dir());
     for source in &cfg.android.sources {
         if !root.join(source).exists() {
             return Err(format!(
@@ -17,12 +21,12 @@ pub(crate) fn android(root: &Path, args: &[String]) -> Result<(), String> {
             ));
         }
     }
-    let mut argv = android_args(&args, &cfg.android.sources)?;
-    argv.push("--out-dir".into());
-    argv.push(layout.dir().to_string_lossy().into_owned());
+    let mut cmd = android_args(&args, &cfg.android.sources, &features, profile);
+    cmd.push("--out-dir".into());
+    cmd.push(layout.dir().to_string_lossy().into_owned());
     // --dry-run must not create target/kotlin-home just to print the command.
     let envs = kotlin_env(root, has_exact_flag(&args, "--dry-run"))?;
-    rune(root, &argv, &envs)?;
+    rune(root, &cmd, &envs)?;
     if !has_exact_flag(&args, "--dry-run") {
         layout.record(&cfg)?;
     }
@@ -30,15 +34,34 @@ pub(crate) fn android(root: &Path, args: &[String]) -> Result<(), String> {
 }
 
 /// Upstream only supports `--release`; debug means omitting the flag. `--debug` must not be forwarded verbatim (it would fail with "unknown").
-pub(crate) fn android_args(args: &[String], sources: &[String]) -> Result<Vec<String>, String> {
-    let mut argv = vec!["android".to_string(), "build".to_string()];
-    if profile_of(args)? == Profile::Release {
-        argv.push("--release".to_string());
+pub(crate) fn android_args(
+    args: &[String],
+    sources: &[String],
+    features: &[String],
+    profile: Profile,
+) -> Vec<String> {
+    android_argv("build", args, sources, features, profile)
+}
+
+/// `rune android <sub>` plus project glue: profile (build only), features, then every
+/// remaining argument verbatim. `run` decides its own profile flag: upstream defaults
+/// to debug and only accepts `--release`.
+pub(crate) fn android_argv(
+    sub: &str,
+    args: &[String],
+    sources: &[String],
+    features: &[String],
+    profile: Profile,
+) -> Vec<String> {
+    let mut cmd = vec!["android".to_string(), sub.to_string()];
+    if profile == Profile::Release {
+        cmd.push("--release".to_string());
     }
     for source in sources {
-        argv.push("--source".into());
-        argv.push(source.clone());
+        cmd.push("--source".to_string());
+        cmd.push(source.clone());
     }
-    argv.extend(without_profile(args));
-    Ok(argv)
+    cmd.extend(features.iter().cloned());
+    cmd.extend(without_profile(args));
+    cmd
 }

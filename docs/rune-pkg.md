@@ -14,7 +14,26 @@ cargo pkg mac --dmg
 cargo pkg linux             # Linux deb; native or automatic zigbuild
 cargo pkg wasm              # Web (wasm32) package under dist/web/
 cargo pkg init              # new app: generate rune.toml + packaging/ + .cargo/config.toml + icons
+cargo pkg dev               # host run loop (rune dev); --inspect records an inspect session
+cargo pkg headless --scene home --theme light -o target/dev/hl   # PNG + layout tree
+cargo pkg ios run --logs    # build and launch the simulator .app
+cargo pkg android run --avd Pixel --logs                          # build, install, launch, logcat
+cargo pkg inspect hello     # query the latest dev session through `rune inspect`
 ```
+
+`android run --inspect` builds a debug APK and passes a debuggable copy of
+`[android] manifest` from `<out>/android/` (the project manifest is never edited): Rune
+forwards its inspect Intent extra only to debuggable APKs. `inspect` reads the latest
+session record under `target/dev/`; the app must still be running.
+
+Packaging commands build release by default; the run commands (`ios run`,
+`android run`, `headless`) build debug by default and accept `--release`.
+`-o/--out-dir` is the artifact root: `<out>/<platform>/` for packaging and
+`<out>/<kind>/` for debug output (`target/dev/` by default). Sessions,
+`target/dev/latest`, and the host inspect socket always live under `target/dev/`
+and never inside an artifact directory. Every command that runs tools or writes
+files accepts `--dry-run`; `-h/--help` after a command path prints that command's
+page.
 
 `cargo rune-pkg` is resolved by Cargo, which looks up `cargo-rune-pkg` on the PATH,
 passes `rune-pkg` as an argument, and the tool strips it off. The `cargo pkg*`
@@ -77,6 +96,11 @@ scenes = ["home", "settings", "rent"]
 [rune-pkg.ios]
 template = "packaging/ios"       # default; may be omitted
 min = "16.0"
+
+[rune-pkg.dev]
+sim = "iPhone 14"                # optional: ios run default simulator
+avd = "Pixel"                    # optional: AVD that android run boots
+inspect_port = 9229              # optional: loopback port for --inspect
 ```
 
 `[bundle] out_dir` is the artifact root for all platforms; the actual layout is
@@ -108,4 +132,6 @@ each of these directories. `dist/manifest.json` is the summary written by
   installers.
 - Unknown keys under `[rune-pkg]` make packaging fail at configuration load time,
   to avoid a silent fallback to defaults after a typo.
-- `--dry-run` creates no directories and writes no manifests.
+- `--dry-run` prints each step as `+ …` (quoted like the real command) and each
+  path it would write as `would write: …`; it creates no directories, writes no
+  manifests, and never installs the rune CLI.

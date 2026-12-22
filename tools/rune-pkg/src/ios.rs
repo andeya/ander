@@ -7,6 +7,9 @@ use crate::prelude::*;
 
 /// iOS: upstream has no matching command, so build the template directly from a rustup target plus `xcodebuild -create-xcframework`.
 pub(crate) fn ios(root: &Path, args: &[String]) -> Result<(), String> {
+    if args.first().map(String::as_str) == Some("run") {
+        return ios_run(root, &args[1..]);
+    }
     let cfg = load_config(root)?;
     let debug = profile_of(args)? == Profile::Debug;
     let (args, out_base) = take_out(args)?;
@@ -16,11 +19,7 @@ pub(crate) fn ios(root: &Path, args: &[String]) -> Result<(), String> {
         match arg.as_str() {
             "--release" | "--debug" => {}
             "--dry-run" => dry_run = true,
-            other => {
-                return Err(format!(
-                    "Unknown argument `{other}` (run `cargo rune-pkg ios --help` for usage)"
-                ));
-            }
+            other => return Err(unknown_arg("ios", other)),
         }
     }
     let layout = Layout::new(
@@ -45,19 +44,23 @@ pub(crate) fn ios(root: &Path, args: &[String]) -> Result<(), String> {
     let profile = if debug { "debug" } else { "release" };
     if dry_run {
         println!("version: {version} ({code}), profile: {profile}");
-        let feature_flag = if features.is_empty() {
-            String::new()
-        } else {
-            format!(" {}", features.join(" "))
-        };
         for (target, _) in targets {
-            let release_flag = if debug { "" } else { " --release" };
-            println!(
-                "build: cargo build --target {target} --lib --target-dir {target_dir}{release_flag}{feature_flag}"
-            );
+            let mut build = vec![
+                "build".to_string(),
+                "--target".to_string(),
+                target.to_string(),
+                "--lib".to_string(),
+                "--target-dir".to_string(),
+                target_dir.to_string(),
+            ];
+            if !debug {
+                build.push("--release".to_string());
+            }
+            build.extend(features.iter().cloned());
+            println!("+ {}", shown("cargo", &build));
         }
         println!(
-            "artifact: {}/{}.xcframework (or {}/lib/<sdk>/ without xcodebuild)",
+            "would write: {}/{}.xcframework (or {}/lib/<sdk>/ without xcodebuild)",
             out.display(),
             cfg.name,
             out.display()
@@ -87,7 +90,7 @@ pub(crate) fn ios(root: &Path, args: &[String]) -> Result<(), String> {
     }
 
     for (target, _) in targets {
-        let mut argv = vec![
+        let mut cmd = vec![
             "build".to_string(),
             "--target".to_string(),
             target.to_string(),
@@ -96,12 +99,12 @@ pub(crate) fn ios(root: &Path, args: &[String]) -> Result<(), String> {
             target_dir.to_string(),
         ];
         if !debug {
-            argv.push("--release".to_string());
+            cmd.push("--release".to_string());
         }
-        argv.extend(features.iter().cloned());
+        cmd.extend(features.iter().cloned());
         run_env(
             "cargo",
-            &argv,
+            &cmd,
             root,
             &[
                 ("IPHONEOS_DEPLOYMENT_TARGET", cfg.ios.min.clone()),

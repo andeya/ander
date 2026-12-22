@@ -23,6 +23,7 @@ pub(crate) fn windows(root: &Path, args: &[String]) -> Result<(), String> {
     let cfg = load_config(root)?;
     let profile = profile_of(args)?.dir();
     let (args, out) = take_out(args)?;
+    let (args, features) = split_features(&args)?;
     let layout = Layout::new(root, &cfg, Platform::Windows, out.as_deref(), profile);
     let dry_run = has_exact_flag(&args, "--dry-run");
     let triple = required_value(&args, "--target")?.unwrap_or(WINDOWS_TRIPLE);
@@ -31,30 +32,31 @@ pub(crate) fn windows(root: &Path, args: &[String]) -> Result<(), String> {
         .join(profile)
         .join(format!("{}.exe", cfg.bin));
 
-    let mut argv = vec!["bundle".to_string()];
+    let mut cmd = vec!["bundle".to_string()];
     if !args
         .iter()
         .any(|a| a == "--target" || a.starts_with("--target="))
     {
-        argv.push("--target".to_string());
-        argv.push(WINDOWS_TRIPLE.to_string());
+        cmd.push("--target".to_string());
+        cmd.push(WINDOWS_TRIPLE.to_string());
     }
     if !args
         .iter()
         .any(|a| a == "--format" || a.starts_with("--format="))
     {
-        argv.push("--format".to_string());
-        argv.push("win-zip,win-setup".to_string());
+        cmd.push("--format".to_string());
+        cmd.push("win-zip,win-setup".to_string());
     }
     // `--release` is bundle's default profile, which upstream doesn't accept as a flag; pass
     // everything else through unchanged.
     for arg in &args {
         if arg != "--release" {
-            argv.push(arg.clone());
+            cmd.push(arg.clone());
         }
     }
-    argv.push("--out-dir".to_string());
-    argv.push(layout.dir().to_string_lossy().into_owned());
+    cmd.extend(features.iter().cloned());
+    cmd.push("--out-dir".to_string());
+    cmd.push(layout.dir().to_string_lossy().into_owned());
 
     let explicit_bin = required_value(&args, "--bin-path")?;
     let mut bundled = explicit_bin
@@ -94,24 +96,24 @@ pub(crate) fn windows(root: &Path, args: &[String]) -> Result<(), String> {
             check_windows_bin(root, bin, &cfg, profile)?;
         }
         if explicit_bin.is_none() {
-            argv.push("--bin-path".to_string());
-            argv.push(bin.to_string_lossy().into_owned());
+            cmd.push("--bin-path".to_string());
+            cmd.push(bin.to_string_lossy().into_owned());
         }
     }
     // rune.toml's icon is a macOS .icns; the Windows package should carry a .ico.
-    if !argv
+    if !cmd
         .iter()
         .any(|a| a == "--icon" || a.starts_with("--icon="))
     {
         let icon = win_asset(root, &cfg.windows.icon, &cfg.bin, "ico");
         if icon.is_file() {
-            argv.push("--icon".to_string());
-            argv.push(icon.to_string_lossy().into_owned());
+            cmd.push("--icon".to_string());
+            cmd.push(icon.to_string_lossy().into_owned());
         } else if !cfg.windows.icon.is_empty() {
             return Err(format!("missing Windows icon {}", icon.display()));
         }
     }
-    rune(root, &argv, &[])?;
+    rune(root, &cmd, &[])?;
     if !dry_run {
         layout.record(&cfg)?;
     }
@@ -196,7 +198,7 @@ fn read_if_file(path: &Path) -> Result<Option<Vec<u8>>, String> {
 /// The command that refreshes the exe on this host and profile, so the error is copy-pasteable.
 fn rebuild_hint(profile: &str) -> String {
     let (program, args) = windows_build_plan(profile, WINDOWS_TRIPLE);
-    format!("rerun `{program} {}`", args.join(" "))
+    format!("rerun `{}`", shown(&program, &args))
 }
 
 fn resource_error(
@@ -427,7 +429,7 @@ fn read_u32(bytes: &[u8], at: usize) -> Option<u32> {
 }
 
 /// The two things needed to validate the manifest in a PE: the section table and the resource
-/// directory RVA. (VirtualAddress, VirtualSize, PointerToRawData, SizeOfRawData)
+/// directory RVA. (`VirtualAddress`, `VirtualSize`, `PointerToRawData`, `SizeOfRawData`)
 pub(crate) type PeSection = (u32, u32, u32, u32);
 
 /// The two things needed to validate the manifest in a PE: the section table and the resource

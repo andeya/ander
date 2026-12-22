@@ -1,3 +1,11 @@
+// The PE/ICO fixtures below write binary headers, where every count and offset is a
+// small literal-derived number by construction; a checked conversion would only add
+// noise to the fixtures.
+#![expect(
+    clippy::cast_possible_truncation,
+    reason = "synthetic PE/ICO headers hold indexes below 0x10000 by construction"
+)]
+
 use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -318,14 +326,17 @@ fn all_packaging_always_asks_for_the_dmg() {
 
 #[test]
 fn all_packaging_accepts_only_global_flags() {
-    assert!(all_flags(&[]).unwrap().is_empty());
+    assert_eq!(all_flags(&[]).unwrap(), Vec::<String>::new());
     assert_eq!(all_flags(&["--debug".into()]).unwrap(), ["--debug"]);
     assert_eq!(all_flags(&["--dry-run".into()]).unwrap(), ["--dry-run"]);
+    // `all` always builds the macOS dmg, so an explicit --dmg is accepted and dropped
+    // instead of reaching the macOS step twice.
+    assert_eq!(all_flags(&["--dmg".into()]).unwrap(), Vec::<String>::new());
     // A platform-specific flag mixed into `all` would hand another platform an unknown
-    // argument: `rune bundle --dmg` reports `unknown argument` directly, failing the
-    // whole step.
-    let err = all_flags(&["--dmg".into()]).unwrap_err();
-    assert!(err.contains("--dmg"), "{err}");
+    // argument.
+    let err = all_flags(&["--abi".into()]).unwrap_err();
+    assert!(err.contains("--abi"), "{err}");
+    assert!(err.contains("platform-specific flags"), "{err}");
     assert!(all_flags(&["--release".into(), "--debug".into()]).is_err());
 }
 
@@ -492,9 +503,9 @@ fn linux_injects_deb_unless_format_given() {
     let args = [String::from("--dry-run")];
     assert_eq!(linux_formats(&args), ["--format", "deb"]);
     let args = [String::from("--format"), String::from("appimage")];
-    assert!(linux_formats(&args).is_empty());
+    assert_eq!(linux_formats(&args), Vec::<String>::new());
     let args = [String::from("--format=appimage")];
-    assert!(linux_formats(&args).is_empty());
+    assert_eq!(linux_formats(&args), Vec::<String>::new());
 }
 
 #[test]
@@ -600,7 +611,7 @@ fn mac_dmg_follows_out_dir() {
         .expect("valid arguments");
     assert!(parsed.dmg);
     assert_eq!(parsed.out, root.join("out/mac"));
-    assert!(parsed.passthrough.is_empty());
+    assert_eq!(parsed.passthrough, Vec::<String>::new());
     assert_eq!(
         parse_mac(&root, &[]).expect("valid arguments").out,
         root.join("dist/mac")
@@ -654,6 +665,46 @@ fn logged_commands_quote_arguments_with_spaces() {
     assert_eq!(quote("/a b/rune"), "\"/a b/rune\"");
     assert_eq!(quote(""), "\"\"");
     assert_eq!(quote("a'b"), "\"a'b\"");
+    assert_eq!(
+        shown("rune", &["bundle".into(), "a b".into()]),
+        "rune bundle \"a b\""
+    );
+    assert_eq!(
+        shown_argv(&["/bin/app".into(), "--scene".into()]),
+        "/bin/app --scene"
+    );
+}
+
+#[test]
+fn short_revs_never_split_a_character() {
+    assert_eq!(short_rev("12d3a1cf8440ff", 12), "12d3a1cf8440");
+    assert_eq!(short_rev("äöü", 2), "äö");
+    assert_eq!(short_rev("äöü", 9), "äöü");
+}
+
+#[test]
+fn version_rejects_flag_typos_instead_of_parsing_them() {
+    let root = test_project("version-flag");
+    let err = version(&root, &["--bogus".into()]).unwrap_err();
+    assert!(err.contains("unknown argument"), "{err}");
+    assert!(err.contains("--bogus"), "{err}");
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn headless_rejects_empty_and_flag_like_values() {
+    let root = test_project("headless-values");
+    for args in [
+        vec!["--scene".to_string(), String::new()],
+        vec!["--scene=".to_string()],
+        vec!["--theme".to_string(), "--dry-run".to_string()],
+        vec!["--size=".to_string()],
+        vec!["--baseline".to_string()],
+    ] {
+        let err = headless(&root, &args).unwrap_err();
+        assert!(err.starts_with("--"), "{args:?}: {err}");
+    }
+    let _ = fs::remove_dir_all(&root);
 }
 
 #[test]
@@ -698,7 +749,7 @@ fn mac_flag_parsing_keeps_defaults_and_passthrough() {
         parse_mac(&root, &["--debug".into(), "-o".into(), "out".into()]).expect("valid arguments");
     assert!(debug.debug);
     assert_eq!(debug.out, root.join("out/mac"));
-    assert!(debug.passthrough.is_empty());
+    assert_eq!(debug.passthrough, Vec::<String>::new());
 
     let dry = parse_mac(&root, &["--dry-run".into(), "--dmg".into()]).expect("valid arguments");
     assert!(dry.dry_run && dry.dmg);
@@ -753,10 +804,9 @@ fn version_sync_touches_only_files_whose_text_changed() {
 
     // Writing the same version should produce no writes: rewriting would bump the mtime
     // and trigger a full rebuild.
-    assert!(
-        sync_version(&root, "0.1.0")
-            .expect("all manifests present")
-            .is_empty()
+    assert_eq!(
+        sync_version(&root, "0.1.0").expect("all manifests present"),
+        Vec::<&str>::new()
     );
 
     let changed = sync_version(&root, "0.2.0").expect("all manifests present");
@@ -769,10 +819,9 @@ fn version_sync_touches_only_files_whose_text_changed() {
         manifest,
         "<manifest android:versionCode=\"200\" android:versionName=\"0.2.0\">"
     );
-    assert!(
-        sync_version(&root, "0.2.0")
-            .expect("all manifests present")
-            .is_empty()
+    assert_eq!(
+        sync_version(&root, "0.2.0").expect("all manifests present"),
+        Vec::<&str>::new()
     );
 
     let _ = fs::remove_dir_all(&root);
@@ -888,7 +937,7 @@ fn project_paths_come_from_rune_pkg_table_with_sane_defaults() {
     assert_eq!(cfg.web.template, "packaging/web/index.html");
     assert_eq!(cfg.icons.source, "assets/icon-1024.png");
     assert_eq!(cfg.linux.icon, "assets/icon.svg");
-    assert!(cfg.linux.id.is_empty());
+    assert_eq!(cfg.linux.id, "");
     assert_eq!(cfg.linux.category, "Utility");
     assert!(
         cfg.verify.scenes.is_empty(),
@@ -1154,19 +1203,31 @@ fn windows_assets_use_configured_paths_or_bin_convention() {
 #[test]
 fn all_platforms_follow_config_order_and_reject_typos() {
     let names = ["linux".to_string(), "mac".to_string(), "web".to_string()];
-    let platforms = parse_platforms(&names).unwrap();
+    let platforms = parse_platforms(&names, "test").unwrap();
     assert_eq!(platforms, [Platform::Linux, Platform::Mac, Platform::Wasm]);
-    assert!(parse_platforms(&["window".into()]).is_err());
+    let why = parse_platforms(&["window".into()], "test").unwrap_err();
+    assert!(why.contains("window"), "{why}");
+    assert!(why.contains("allowed: mac"), "{why}");
 }
 
 #[test]
 fn android_release_and_debug_map_to_upstream_flags() {
     assert_eq!(
-        android_args(&["--release".into(), "--dry-run".into()], &[]).unwrap(),
+        android_args(
+            &["--release".into(), "--dry-run".into()],
+            &[],
+            &[],
+            Profile::Release
+        ),
         ["android", "build", "--release", "--dry-run"]
     );
     assert_eq!(
-        android_args(&["--debug".into(), "--dry-run".into()], &[]).unwrap(),
+        android_args(
+            &["--debug".into(), "--dry-run".into()],
+            &[],
+            &[],
+            Profile::Debug
+        ),
         ["android", "build", "--dry-run"]
     );
 }
@@ -1209,12 +1270,13 @@ fn size_report_reads_profile_and_artifacts() {
 #[test]
 #[cfg(unix)]
 fn executable_rejects_missing_and_non_executable_paths() {
+    use std::os::unix::fs::PermissionsExt;
+
     let root = test_project("executable");
     let file = root.join("plain");
     fs::write(&file, "").unwrap();
     assert!(!executable(&file));
     assert!(!executable(&root.join("missing")));
-    use std::os::unix::fs::PermissionsExt;
     fs::set_permissions(&file, fs::Permissions::from_mode(0o755)).unwrap();
     assert!(executable(&file));
     let _ = fs::remove_dir_all(&root);
@@ -1327,10 +1389,13 @@ fn rune_app_detection_accepts_cargo_table_dependencies() {
 }
 
 #[test]
-fn commands_without_arguments_reject_them() {
-    assert!(crate::no_args("icons", &[]).is_ok());
-    assert!(crate::no_args("icons", &["--dry-run".into()]).is_err());
-    assert!(crate::no_args("verify", &["--debug".into()]).is_err());
+fn command_errors_point_at_a_page_that_exists() {
+    let why = unknown_arg("ios", "--nope");
+    assert!(why.contains("--nope"), "{why}");
+    assert!(why.contains("cargo rune-pkg ios --help"), "{why}");
+    assert!(crate::help_for(&["ios".into()]).contains("cargo rune-pkg ios"));
+    assert!(crate::help_for(&["android".into(), "run".into()]).contains("android run"));
+    assert!(crate::help_for(&["nope".into()]).contains("Commands:"));
 }
 
 #[test]
@@ -1369,7 +1434,7 @@ fn layout_refuses_to_clobber_a_foreign_directory() {
 fn cargo_subcommand_name_is_not_a_platform() {
     assert_eq!(invoke_args(vec!["rune-pkg".into(), "mac".into()]), ["mac"]);
     assert_eq!(invoke_args(vec!["mac".into()]), ["mac"]);
-    assert!(invoke_args(Vec::new()).is_empty());
+    assert_eq!(invoke_args(Vec::new()), Vec::<String>::new());
 }
 
 #[test]
@@ -2166,16 +2231,16 @@ fn rust_toolchain_matches_the_repository_pin() {
     // Rune's workspace only resolves as a git dependency on Cargo 1.99 and newer; a
     // fresh app must pin the same channel the repository is built with instead of
     // inheriting the machine's default toolchain.
-    let Ok(repo) =
-        fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../rust-toolchain.toml"))
-    else {
-        return;
-    };
     fn channel(text: &str) -> Option<&str> {
         text.lines()
             .find_map(|line| line.strip_prefix("channel = \""))
             .and_then(|rest| rest.split('"').next())
     }
+    let Ok(repo) =
+        fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../rust-toolchain.toml"))
+    else {
+        return;
+    };
     let expected = channel(&repo).expect("repository rust-toolchain.toml has a channel");
     assert_eq!(channel(RUST_TOOLCHAIN), Some(expected), "{RUST_TOOLCHAIN}");
 }
@@ -2295,8 +2360,9 @@ fn android_sources_are_forwarded_in_config_order() {
         android_args(
             &["--release".into(), "--dry-run".into()],
             &["android/src".into(), "shared/kotlin".into()],
-        )
-        .unwrap(),
+            &[],
+            Profile::Release,
+        ),
         [
             "android",
             "build",
@@ -2385,8 +2451,499 @@ fn features_are_split_from_platform_flags_and_keep_their_spelling() {
 }
 
 #[test]
-fn verify_accepts_only_bless() {
+fn verify_is_debug_only_and_names_its_flags() {
+    let err = crate::verify_cmd(Path::new("."), &["--release".into()]).unwrap_err();
+    assert!(err.contains("debug profile"), "{err}");
     let err = crate::verify_cmd(Path::new("."), &["--update".into()]).unwrap_err();
-    assert!(err.contains("--bless"), "{err}");
-    assert!(crate::verify_cmd(Path::new("."), &["--bless".into()]).is_err());
+    assert!(err.contains("cargo rune-pkg verify --help"), "{err}");
+}
+
+// ---------------------------------------------------------------- CLI contract
+
+#[test]
+fn platform_flag_is_consumed_before_each_command_sees_it() {
+    let args = vec![
+        "--platform".to_string(),
+        "mac,ios".to_string(),
+        "--dry-run".into(),
+        "--platform=web".into(),
+    ];
+    let (rest, names) = take_platform(&args).unwrap();
+    assert_eq!(rest, ["--dry-run"]);
+    assert_eq!(names, ["mac", "ios", "web"]);
+    let err = take_platform(&["--platform".into()]).unwrap_err();
+    assert!(err.contains("needs a value"), "{err}");
+    let err = take_platform(&["--platform".into(), "--dmg".into()]).unwrap_err();
+    assert!(err.contains("another flag"), "{err}");
+    let err = take_platform(&["--platform=mac,,ios".into()]).unwrap_err();
+    assert!(err.contains("non-empty"), "{err}");
+}
+
+#[test]
+fn dmg_arch_follows_the_target_not_the_host() {
+    assert_eq!(mac_arch(None).unwrap(), std::env::consts::ARCH);
+    assert_eq!(mac_arch(Some("aarch64-apple-darwin")).unwrap(), "aarch64");
+    assert_eq!(mac_arch(Some("x86_64-apple-darwin")).unwrap(), "x86_64");
+    let err = mac_arch(Some("aarch64-unknown-linux-gnu")).unwrap_err();
+    assert!(err.contains("not a macOS target"), "{err}");
+}
+
+#[test]
+fn every_page_is_reachable_and_named_by_its_usage() {
+    for page in crate::PAGES {
+        let args: Vec<String> = page.path.split(' ').map(str::to_string).collect();
+        let text = crate::help_for(&args);
+        assert!(text.contains(page.usage), "page {}", page.path);
+        assert!(
+            !crate::help_for(&["help".to_string(), page.path.into()]).is_empty(),
+            "help prefix keeps {}",
+            page.path
+        );
+    }
+    let overview = crate::help_for(&[]);
+    for page in crate::PAGES {
+        assert!(overview.contains(page.summary), "overview {}", page.path);
+    }
+    assert!(crate::help_for(&["help".into(), "dev".into()]).contains("--inspect"));
+    assert!(crate::help_for(&["ios".into(), "run".into()]).contains("--device"));
+}
+
+#[test]
+fn help_lists_matches_whole_flags() {
+    let help = "Options:\n  -s, --serial <id>\n      --inspect-socket <addr>\n      --no-launch\n";
+    assert!(help_lists(help, "--serial"));
+    assert!(help_lists(help, "--inspect-socket"));
+    assert!(help_lists(help, "--no-launch"));
+    assert!(!help_lists(help, "--serial-number"));
+    assert!(!help_lists(help, "--launch"));
+    assert!(!help_lists(help, "--serialx"));
+}
+
+#[test]
+fn headless_scene_argv_carries_both_artifacts() {
+    let argv = headless_argv(
+        Path::new("/app/target/debug/demo"),
+        "home",
+        "1120x736",
+        "light",
+        Path::new("/out/home-light.png"),
+        Path::new("/out/home-light.json"),
+        &["--settle".into(), "2".into()],
+    );
+    assert_eq!(
+        argv,
+        [
+            "/app/target/debug/demo",
+            "--snap",
+            "/out/home-light.png",
+            "--scene",
+            "home",
+            "--size",
+            "1120x736",
+            "--scale",
+            "1",
+            "--tree",
+            "/out/home-light.json",
+            "--theme",
+            "light",
+            "--settle",
+            "2",
+        ]
+    );
+    assert_eq!(headless_theme("auto").unwrap(), "auto");
+    let err = headless_theme("sepia").unwrap_err();
+    assert!(err.contains("sepia"), "{err}");
+}
+
+#[test]
+fn scene_args_are_dpi_independent() {
+    let argv = scene_args(
+        Path::new("/bin"),
+        "rent",
+        "1120x736",
+        Path::new("/tmp/rent.png"),
+        &[],
+    );
+    assert_eq!(
+        argv,
+        [
+            "/bin",
+            "--snap",
+            "/tmp/rent.png",
+            "--scene",
+            "rent",
+            "--size",
+            "1120x736",
+            "--scale",
+            "1",
+        ]
+    );
+}
+
+#[test]
+fn headless_baseline_compare_reports_each_artifact() {
+    let root = test_project("headless-compare");
+    let base = root.join("baseline");
+    let out = root.join("out");
+    fs::create_dir_all(&base).unwrap();
+    fs::create_dir_all(&out).unwrap();
+    fs::write(base.join("a.png"), b"one").unwrap();
+    fs::write(out.join("a.png"), b"one").unwrap();
+    fs::write(base.join("b.json"), b"two").unwrap();
+    fs::write(out.join("b.json"), b"three").unwrap();
+    let rows = compare_artifacts(
+        &base,
+        &out,
+        &["a.png".into(), "b.json".into(), "c.png".into()],
+    );
+    assert_eq!(rows[0], ("a.png".into(), "same".into()));
+    assert_eq!(rows[1].0, "b.json");
+    assert!(rows[1].1.starts_with("differs"), "{rows:?}");
+    assert_eq!(rows[2], ("c.png".into(), "missing".into()));
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn dev_sessions_round_trip_and_explain_failures() {
+    let root = test_project("session");
+    let mut session = Session::new("ios-SIM", "tcp://127.0.0.1:9229");
+    session.device = "ABCD-1234".into();
+    session.bundle_id = "dev.demo.app".into();
+    session.rev = "abcdef123456".into();
+    session.pid = 7;
+    write_session(&root, "ios-SIM", &session).unwrap();
+    let (key, read) = read_session(&root, None).unwrap();
+    assert_eq!(key, "ios-SIM");
+    assert_eq!(read.endpoint, "tcp://127.0.0.1:9229");
+    assert_eq!(read.device, "ABCD-1234");
+    assert_eq!(read.bundle_id, "dev.demo.app");
+    assert_eq!(read.pid, 7);
+    let err = read_session(&root, Some("missing")).unwrap_err();
+    assert!(err.contains("ios-SIM"), "{err}");
+    assert_eq!(session_key_sanitized("ios/SIM 1"), "ios-SIM-1");
+    assert!(parse_session("schema=1\nendpoint=x\nfuture=ignored\n").is_ok());
+    assert!(
+        parse_session("endpoint=x\n")
+            .unwrap_err()
+            .contains("schema")
+    );
+    assert!(
+        parse_session("schema=2\nendpoint=x\n")
+            .unwrap_err()
+            .contains("schema 2")
+    );
+    let _ = fs::remove_dir_all(&root);
+
+    let empty = test_project("session-none");
+    let err = read_session(&empty, None).unwrap_err();
+    assert!(err.contains("no dev session"), "{err}");
+    assert!(err.contains("--socket"), "{err}");
+    let _ = fs::remove_dir_all(&empty);
+}
+
+#[test]
+fn watch_reports_added_changed_and_removed_files() {
+    let root = test_project("watch");
+    fs::create_dir_all(root.join("src")).unwrap();
+    fs::write(root.join("src/main.rs"), "a").unwrap();
+    let before = watch_stamps(&root).unwrap();
+    fs::write(root.join("src/main.rs"), "ab").unwrap();
+    fs::write(root.join("src/new.rs"), "b").unwrap();
+    let after = watch_stamps(&root).unwrap();
+    let changed = changed_files(&before, &after);
+    assert_eq!(
+        changed,
+        vec![root.join("src/main.rs"), root.join("src/new.rs")]
+    );
+
+    fs::remove_file(root.join("src/new.rs")).unwrap();
+    // target/ is build output, not source: editing it must not trigger a rebuild.
+    fs::create_dir_all(root.join("target")).unwrap();
+    fs::write(root.join("target/x"), "ignored").unwrap();
+    let after = watch_stamps(&root).unwrap();
+    let changed = changed_files(&after, &watch_stamps(&root).unwrap());
+    assert!(changed.is_empty(), "{changed:?}");
+    let later = {
+        fs::remove_file(root.join("src/main.rs")).unwrap();
+        watch_stamps(&root).unwrap()
+    };
+    let removed = changed_files(&after, &later);
+    assert_eq!(removed, vec![root.join("src/main.rs")]);
+    assert!(
+        watch_stamps(&root)
+            .unwrap()
+            .iter()
+            .all(|(path, ..)| !path.starts_with(root.join("target")))
+    );
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn dev_host_endpoint_is_per_project() {
+    let root = test_project("dev-endpoint");
+    fs::write(root.join("rune.toml"), "").unwrap();
+    let cfg = load_config(&root).unwrap();
+    let endpoint = host_endpoint(&root, &cfg);
+    if cfg!(windows) {
+        assert!(
+            endpoint.to_string_lossy().starts_with(r"\\.\pipe\"),
+            "{}",
+            endpoint.display()
+        );
+    } else {
+        assert_eq!(endpoint, root.join("target/dev/inspect.sock"));
+    }
+    assert_eq!(tcp_endpoint(9229), "tcp://127.0.0.1:9229");
+    assert!(dev_dir(&root).ends_with("target/dev"));
+    #[cfg(unix)]
+    {
+        let long = format!("/tmp/{}.sock", "a".repeat(120));
+        let err = unix_socket_fits(Path::new(&long)).unwrap_err();
+        assert!(err.contains("100-byte"), "{err}");
+        assert!(unix_socket_fits(Path::new("/tmp/x.sock")).is_ok());
+    }
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn rune_pkg_dev_table_sets_the_local_defaults() {
+    assert!(validate_rune_pkg("[rune-pkg.dev]\nsim = \"iPhone 14\"\n").is_ok());
+    let err = validate_rune_pkg("[rune-pkg.dev]\nsimulator = \"x\"\n").unwrap_err();
+    assert!(err.contains("simulator"), "{err}");
+    let err = validate_rune_pkg("[rune-pkg.dev]\ninspect_port = 0\n").unwrap_err();
+    assert!(err.contains("1..=65535"), "{err}");
+    let err = validate_rune_pkg("[rune-pkg.device]\nsim = \"x\"\n").unwrap_err();
+    assert!(err.contains("[rune-pkg.dev]"), "{err}");
+
+    let root = test_project("dev-config");
+    fs::write(
+        root.join("rune.toml"),
+        "[rune-pkg.dev]\navd = \"Pixel\"\ninspect_port = 9300\n",
+    )
+    .unwrap();
+    let cfg = load_config(&root).unwrap();
+    assert_eq!(cfg.dev.avd, "Pixel");
+    assert_eq!(cfg.dev.inspect_port, 9300);
+    assert_eq!(cfg.dev.sim, "");
+    let _ = fs::remove_dir_all(&root);
+
+    let plain = test_project("dev-defaults");
+    let cfg = load_config(&plain).unwrap();
+    assert_eq!(cfg.dev.inspect_port, DEFAULT_INSPECT_PORT);
+    assert_eq!(cfg.bundle_id, "");
+    let _ = fs::remove_dir_all(&plain);
+}
+
+#[test]
+fn planned_icons_cover_every_platform_before_writing() {
+    let root = test_project("icons-plan");
+    let cfg = load_config(&root).unwrap();
+    let paths = planned_icon_paths(&cfg);
+    assert_eq!(paths.len(), 9);
+    assert!(paths.contains(&PathBuf::from("packaging/macos/AppIcon.icns")));
+    assert!(paths.contains(&PathBuf::from("assets/icon-256.png")));
+    assert!(paths.contains(&PathBuf::from(
+        "packaging/ios/AppIcon.appiconset/icon-1024.png"
+    )));
+    assert!(
+        paths
+            .iter()
+            .any(|path| path.ends_with("mipmap-xxxhdpi/ic_launcher.png"))
+    );
+    assert!(
+        paths
+            .iter()
+            .any(|path| path.to_string_lossy().ends_with(".ico"))
+    );
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn version_plan_names_only_changed_files_and_writes_cargo_last() {
+    let root = test_project("version-plan");
+    let (code, writes) = plan_version(&root, "0.1.0").unwrap();
+    assert_eq!(code, 100);
+    assert_eq!(pending_writes(&writes), Vec::<&str>::new());
+    let (code, writes) = plan_version(&root, "2.3.4").unwrap();
+    assert_eq!(code, 20304);
+    assert_eq!(pending_writes(&writes), ["Cargo.toml"]);
+    assert!(writes.last().unwrap().path.ends_with("Cargo.toml"));
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn simulator_selection_prefers_the_booted_device() {
+    let text = "== Devices ==\n-- iOS 16.2 --\n    iPhone 14 (ABCD-1234) (Booted)\n\
+                iPhone SE (EFGH-5678) (Shutdown)\n";
+    let devices = parse_simctl_devices(text);
+    assert_eq!(devices.len(), 2, "{devices:?}");
+    assert!(devices[0].booted);
+    assert_eq!(select_sim(&devices, "booted").unwrap().name, "iPhone 14");
+    assert_eq!(select_sim(&devices, "").unwrap().udid, "ABCD-1234");
+    assert_eq!(select_sim(&devices, "iPhone SE").unwrap().udid, "EFGH-5678");
+    assert_eq!(select_sim(&devices, "EFGH").unwrap().name, "iPhone SE");
+    let err = select_sim(&devices, "iPad").unwrap_err();
+    assert!(err.contains("iPhone 14"), "{err}");
+    let booted = devices[0].clone();
+    let shutdown = vec![SimDevice {
+        booted: false,
+        ..booted
+    }];
+    let err = select_sim(&shutdown, "booted").unwrap_err();
+    assert!(err.contains("no simulator is booted"), "{err}");
+    assert_eq!(select_sim(&shutdown, "").unwrap().name, "iPhone 14");
+
+    assert_eq!(sim_target("x86_64").unwrap(), "x86_64-apple-ios-sim");
+    assert_eq!(sim_target("aarch64").unwrap(), "aarch64-apple-ios-sim");
+    assert!(sim_target("riscv64").unwrap_err().contains("riscv64"));
+    // rustc 1.100 dropped x86_64-apple-ios-sim; Intel hosts fall back to the device
+    // triple that still builds against the simulator SDK.
+    let modern = [
+        "aarch64-apple-ios".to_string(),
+        "aarch64-apple-ios-sim".into(),
+        "x86_64-apple-ios".into(),
+    ];
+    assert_eq!(
+        simulator_target("x86_64", &modern).unwrap(),
+        "x86_64-apple-ios"
+    );
+    let legacy = ["x86_64-apple-ios-sim".to_string()];
+    assert_eq!(
+        simulator_target("x86_64", &legacy).unwrap(),
+        "x86_64-apple-ios-sim"
+    );
+    assert_eq!(
+        simulator_target("aarch64", &modern).unwrap(),
+        "aarch64-apple-ios-sim"
+    );
+    let err = simulator_target("aarch64", &["x86_64-apple-ios".to_string()]).unwrap_err();
+    assert!(
+        err.contains("rustup target add aarch64-apple-ios-sim"),
+        "{err}"
+    );
+    assert_eq!(launch_pid("dev.demo.app: 32209\n"), Some(32209));
+    assert_eq!(launch_pid("no pid here"), None);
+}
+
+#[test]
+fn ios_plist_carries_the_scene_delegate_and_escapes_names() {
+    let root = test_project("ios-plist");
+    fs::write(
+        root.join("rune.toml"),
+        "[bundle]\nid = \"dev.demo.app\"\nname = \"A & B\"\n\n[rune-pkg.ios]\nmin = \"15.0\"\n",
+    )
+    .unwrap();
+    let cfg = load_config(&root).unwrap();
+    assert_eq!(cfg.bundle_id, "dev.demo.app");
+    let plist = info_plist(&cfg, "1.2.3", 102, true, true);
+    assert!(
+        plist.contains("<string>RuneIosSceneDelegate</string>"),
+        "{plist}"
+    );
+    assert!(
+        plist.contains("<key>UISceneDelegateClassName</key>"),
+        "{plist}"
+    );
+    assert!(plist.contains("<string>A &amp; B</string>"), "{plist}");
+    assert!(plist.contains("<string>dev.demo.app</string>"), "{plist}");
+    assert!(plist.contains("<string>15.0</string>"), "{plist}");
+    assert!(plist.contains("<string>arm64</string>"), "{plist}");
+    assert!(plist.contains("CFBundleIcons"), "{plist}");
+    let intel = info_plist(&cfg, "1.2.3", 102, false, false);
+    assert!(!intel.contains("<string>arm64</string>"), "{intel}");
+    assert!(!intel.contains("CFBundleIcons"), "{intel}");
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn adb_devices_serials_and_abis_are_parsed_conservatively() {
+    let text = "List of devices attached\nemulator-5554\tdevice\nR58M\toffline\n\n";
+    assert_eq!(parse_adb_devices(text), ["emulator-5554"]);
+    assert_eq!(
+        select_serial(&["emulator-5554".into()], None).unwrap(),
+        "emulator-5554"
+    );
+    assert_eq!(
+        select_serial(&["R58M".into()], Some("R58M")).unwrap(),
+        "R58M"
+    );
+    let err = select_serial(&[], Some("R58M")).unwrap_err();
+    assert!(err.contains("R58M") && err.contains("not online"), "{err}");
+    assert!(should_boot(&[], None));
+    assert!(
+        !should_boot(&["emulator-5554".into()], None),
+        "an online device wins"
+    );
+    assert!(
+        !should_boot(&["a".into(), "b".into()], None),
+        "ambiguity is not a boot"
+    );
+    assert!(
+        !should_boot(&[], Some("R58M")),
+        "a named device is not replaced"
+    );
+    let err = select_serial(&[], None).unwrap_err();
+    assert!(err.contains("--avd"), "{err}");
+    let err = select_serial(&["a".into(), "b".into()], None).unwrap_err();
+    assert!(err.contains("multiple devices"), "{err}");
+    assert_eq!(abi_from_getprop("arm64-v8a\n").unwrap(), "arm64-v8a");
+    assert_eq!(abi_from_getprop("x86_64").unwrap(), "x86_64");
+    let err = abi_from_getprop("mips").unwrap_err();
+    assert!(err.contains("mips"), "{err}");
+    assert_eq!(
+        inspect_socket_name("dev.demo.app").unwrap(),
+        "dev.demo.app.inspect"
+    );
+    assert!(inspect_socket_name("").unwrap_err().contains("[bundle] id"));
+    let err = inspect_socket_name("dev demo").unwrap_err();
+    assert!(err.contains("dev demo"), "{err}");
+}
+
+#[test]
+fn android_run_forwards_glue_and_release_only() {
+    let forwarded = ["--no-launch".to_string(), "--debug".to_string()];
+    assert_eq!(
+        android_argv(
+            "run",
+            &forwarded,
+            &["android/src".into()],
+            &[],
+            Profile::Debug
+        ),
+        ["android", "run", "--source", "android/src", "--no-launch"]
+    );
+    assert_eq!(
+        android_argv("run", &[], &[], &[], Profile::Release),
+        ["android", "run", "--release"]
+    );
+}
+
+#[test]
+fn inspect_manifest_copy_is_debuggable() {
+    let xml = "<manifest><application android:label=\"x\"><activity/></application></manifest>";
+    let out = with_debuggable(xml).unwrap();
+    assert!(
+        out.contains("<application android:debuggable=\"true\" android:label=\"x\""),
+        "{out}"
+    );
+    // Idempotent: a manifest that already opted in is left byte-identical.
+    assert_eq!(with_debuggable(&out).unwrap(), out);
+    let err = with_debuggable(
+        "<manifest><application android:debuggable=\"false\"></application></manifest>",
+    )
+    .unwrap_err();
+    assert!(err.contains("android:debuggable=\"false\""), "{err}");
+    assert!(
+        with_debuggable("<manifest></manifest>")
+            .unwrap_err()
+            .contains("<application>")
+    );
+}
+
+#[test]
+fn android_unix_socket_listing_matches_the_abstract_name() {
+    let listing = "0000: 00000002 00000000 00010000 0001 01 119346 @dev.ander.app.inspect\n";
+    assert!(unix_socket_listening(listing, "dev.ander.app.inspect"));
+    assert!(!unix_socket_listening(listing, "dev.ander.app"));
+    assert!(!unix_socket_listening("", "dev.ander.app.inspect"));
 }

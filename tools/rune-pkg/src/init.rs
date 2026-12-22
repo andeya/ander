@@ -48,11 +48,7 @@ pub(crate) fn init_report(root: &Path, args: &[String]) -> Result<String, String
             // The value already went through `required_value`; skip it here.
             "--rune-rev" => i += 1,
             other if other.starts_with("--rune-rev=") => {}
-            other => {
-                return Err(format!(
-                    "Unknown argument `{other}` (usage: cargo rune-pkg init [--force] [--dry-run] [--rune-rev REV])"
-                ));
-            }
+            other => return Err(unknown_arg("init", other)),
         }
         i += 1;
     }

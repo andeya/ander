@@ -10,6 +10,7 @@ pub(crate) fn linux(root: &Path, args: &[String]) -> Result<(), String> {
     let cfg = load_config(root)?;
     let profile = profile_of(args)?;
     let (args, out) = take_out(args)?;
+    let (args, features) = split_features(&args)?;
     let args = &args;
     let layout = Layout::new(root, &cfg, Platform::Linux, out.as_deref(), profile.dir());
     let target_given = args
@@ -31,14 +32,15 @@ pub(crate) fn linux(root: &Path, args: &[String]) -> Result<(), String> {
         std::env::consts::ARCH,
         target.as_deref(),
     );
-    let mut argv = vec!["bundle".to_string()];
-    argv.extend(linux_formats(args));
-    argv.extend(args.iter().filter(|a| *a != "--release").cloned());
-    argv.push("--out-dir".into());
-    argv.push(layout.dir().to_string_lossy().into_owned());
+    let mut cmd = vec!["bundle".to_string()];
+    cmd.extend(linux_formats(args));
+    cmd.extend(args.iter().filter(|a| *a != "--release").cloned());
+    cmd.extend(features);
+    cmd.push("--out-dir".into());
+    cmd.push(layout.dir().to_string_lossy().into_owned());
     if cross && !target_given {
-        argv.push("--target".into());
-        argv.push(target.clone().unwrap_or_default());
+        cmd.push("--target".into());
+        cmd.push(target.clone().unwrap_or_default());
     }
     // rune.toml's icon/category is macOS .icns and UTI; the Linux desktop needs png/svg and a
     // FreeDesktop category.
@@ -46,19 +48,19 @@ pub(crate) fn linux(root: &Path, args: &[String]) -> Result<(), String> {
         .iter()
         .any(|a| a == "--icon" || a.starts_with("--icon="))
     {
-        argv.push("--icon".into());
-        argv.push(cfg.linux.icon.clone());
+        cmd.push("--icon".into());
+        cmd.push(cfg.linux.icon.clone());
     }
     if !args
         .iter()
         .any(|a| a == "--category" || a.starts_with("--category="))
     {
-        argv.push("--category".into());
-        argv.push(cfg.linux.category.clone());
+        cmd.push("--category".into());
+        cmd.push(cfg.linux.category.clone());
     }
     if let Some(id) = linux_id_arg(args, &cfg.linux.id) {
-        argv.push("--id".into());
-        argv.push(id.to_owned());
+        cmd.push("--id".into());
+        cmd.push(id.to_owned());
     }
     let arch = target
         .as_deref()
@@ -66,18 +68,18 @@ pub(crate) fn linux(root: &Path, args: &[String]) -> Result<(), String> {
         .or_else(|| Some(std::env::consts::ARCH).filter(|a| deb_arch(a).is_some()))
         .ok_or_else(|| "Rune deb packages only support x86_64 / aarch64".to_string())?;
     if has_exact_flag(args, "--dry-run") {
-        println!("command: rune {}", argv.join(" "));
         if cross {
-            println!(
-                "cross-compile: cargo zigbuild {}--target {}",
-                if matches!(profile, Profile::Release) {
-                    "--release "
-                } else {
-                    ""
-                },
-                target.as_deref().unwrap_or_default()
-            );
+            let mut zig = Vec::new();
+            if matches!(profile, Profile::Release) {
+                zig.push("--release".to_string());
+            }
+            zig.push("--target".to_string());
+            zig.push(target.clone().unwrap_or_default());
+            println!("+ cargo {}", shown("zigbuild", &zig));
         }
+        // Upstream's own dry run validates the flags and prints its plan; ours adds the
+        // zigbuild pre-build and the expected artifact path.
+        rune(root, &cmd, &[])?;
         if linux_wants_deb(args) {
             println!(
                 "expected artifact: {}/{} (platform directory is managed by rune-pkg)",
@@ -94,10 +96,10 @@ pub(crate) fn linux(root: &Path, args: &[String]) -> Result<(), String> {
     {
         let triple = target.as_deref().unwrap_or_default();
         let bin = build_linux_cross(root, triple, profile.dir())?;
-        argv.push("--bin-path".into());
-        argv.push(bin);
+        cmd.push("--bin-path".into());
+        cmd.push(bin);
     }
-    rune(root, &argv, &[])?;
+    rune(root, &cmd, &[])?;
     layout.record(&cfg)?;
     let dir = layout.dir();
     if linux_wants_deb(args) {
@@ -117,7 +119,7 @@ pub(crate) fn linux(root: &Path, args: &[String]) -> Result<(), String> {
 /// Linux-only app id override: an explicit `--id` wins, and an empty config keeps `[bundle].id`.
 ///
 /// `[bundle] id` is the macOS/Windows reverse-DNS identity; Linux needs a two-segment ID
-/// because WSLg truncates dotted `.desktop` names to the last segment.
+/// because `WSLg` truncates dotted `.desktop` names to the last segment.
 pub(crate) fn linux_id_arg<'a>(args: &[String], id: &'a str) -> Option<&'a str> {
     if id.is_empty() || args.iter().any(|a| a == "--id" || a.starts_with("--id=")) {
         None
@@ -226,7 +228,7 @@ pub(crate) fn deb_file_name(package: &str, version: &str, arch: &str) -> Option<
     Some(format!("{}_{version}_{arch}.deb", deb_name(package)))
 }
 
-/// Rune produces debs only for x86_64 / aarch64; architecture names follow Debian's convention.
+/// Rune produces debs only for `x86_64` / `aarch64`; architecture names follow Debian's convention.
 pub(crate) fn deb_arch(arch: &str) -> Option<&'static str> {
     match arch {
         "x86_64" => Some("amd64"),

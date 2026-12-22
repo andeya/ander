@@ -1,6 +1,5 @@
 //! macOS: app/dmg; builds the hdiutil drag-to-install image and volume name.
 
-use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -23,6 +22,9 @@ pub(crate) struct MacArgs {
     pub(crate) out: PathBuf,
     /// Artifact root supplied by the user; `None` means use `[bundle] out_dir`.
     pub(crate) out_base: Option<String>,
+    /// Explicit `--target`; also forwarded to `rune bundle` unchanged.
+    pub(crate) target: Option<String>,
+    pub(crate) features: Vec<String>,
     pub(crate) passthrough: Vec<String>,
 }
 
@@ -53,6 +55,7 @@ pub(crate) fn parse_mac(root: &Path, args: &[String]) -> Result<MacArgs, String>
 
 fn parse_mac_with(root: &Path, cfg: &Config, args: &[String]) -> Result<MacArgs, String> {
     let (passthrough, out_base) = take_out(args)?;
+    let (passthrough, features) = split_features(&passthrough)?;
     let layout = Layout::new(
         root,
         cfg,
@@ -60,12 +63,18 @@ fn parse_mac_with(root: &Path, cfg: &Config, args: &[String]) -> Result<MacArgs,
         out_base.as_deref(),
         profile_of(args)?.dir(),
     );
+    let target = required_value(&passthrough, "--target")?.map(str::to_owned);
+    // Validate before any build starts: a typo in the triple must not surface as a
+    // wrong dmg filename after a successful bundle.
+    mac_arch(target.as_deref())?;
     let mut parsed = MacArgs {
         dmg: false,
         debug: profile_of(args)? == Profile::Debug,
         dry_run: false,
         out: layout.dir().to_path_buf(),
         out_base,
+        target,
+        features,
         passthrough: Vec::new(),
     };
     for arg in passthrough {
@@ -98,6 +107,7 @@ pub(crate) fn run_mac(root: &Path, parsed: &MacArgs) -> Result<(), String> {
     if parsed.debug {
         argv.push("--debug".to_string());
     }
+    argv.extend(parsed.features.iter().cloned());
     argv.push("--out-dir".to_string());
     argv.push(parsed.out.to_string_lossy().into_owned());
     if !has_flag(&argv, "--format") {
@@ -111,15 +121,41 @@ pub(crate) fn run_mac(root: &Path, parsed: &MacArgs) -> Result<(), String> {
         argv.push(version_code(&cargo_version(root)?)?.to_string());
     }
     rune(root, &argv, &[])?;
-    if parsed.dmg && !parsed.dry_run {
-        write_dmg(root, &parsed.out)?;
+    if parsed.dmg {
+        let arch = mac_arch(parsed.target.as_deref())?;
+        if parsed.dry_run {
+            let cfg = load_config(root)?;
+            println!(
+                "would write: {} (drag-to-install image of {}.app)",
+                parsed
+                    .out
+                    .join(format!("{}-macos-{arch}.dmg", cfg.bin))
+                    .display(),
+                cfg.name
+            );
+        } else {
+            write_dmg(root, &parsed.out, &arch)?;
+        }
     }
     Ok(())
 }
 
+/// The dmg file name records the architecture it was built for: naming it after the
+/// host while `--target` built for another arch produces a mislabelled installer.
+pub(crate) fn mac_arch(target: Option<&str>) -> Result<String, String> {
+    match target {
+        None => Ok(std::env::consts::ARCH.to_string()),
+        Some("aarch64-apple-darwin") => Ok("aarch64".to_string()),
+        Some("x86_64-apple-darwin") => Ok("x86_64".to_string()),
+        Some(other) => Err(format!(
+            "--target {other} is not a macOS target (aarch64-apple-darwin / x86_64-apple-darwin)"
+        )),
+    }
+}
+
 /// Assemble a drag-to-install dmg: `<name>.app` + an `/Applications` symlink.
 #[cfg(target_os = "macos")]
-pub(crate) fn write_dmg(root: &Path, out: &Path) -> Result<(), String> {
+pub(crate) fn write_dmg(root: &Path, out: &Path, arch: &str) -> Result<(), String> {
     let cfg = load_config(root)?;
     let app = out.join(format!("{}.app", cfg.name));
     if !app.is_dir() {
@@ -144,7 +180,7 @@ pub(crate) fn write_dmg(root: &Path, out: &Path) -> Result<(), String> {
     std::os::unix::fs::symlink("/Applications", stage.join("Applications"))
         .map_err(|e| format!("Applications symlink: {e}"))?;
 
-    let dmg = out.join(format!("{}-macos-{}.dmg", cfg.bin, env::consts::ARCH));
+    let dmg = out.join(format!("{}-macos-{arch}.dmg", cfg.bin));
     let (src, out) = (
         stage.to_string_lossy().into_owned(),
         dmg.to_string_lossy().into_owned(),
@@ -175,6 +211,6 @@ pub(crate) fn write_dmg(root: &Path, out: &Path) -> Result<(), String> {
 }
 
 #[cfg(not(target_os = "macos"))]
-pub(crate) fn write_dmg(_root: &Path, _out: &Path) -> Result<(), String> {
+pub(crate) fn write_dmg(_root: &Path, _out: &Path, _arch: &str) -> Result<(), String> {
     Err("dmg can only be built on macOS".into())
 }

@@ -1,7 +1,7 @@
 //! Derive macOS/Windows/Android/iOS icons from a single 1024 PNG.
 
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use crate::prelude::*;
 
@@ -9,9 +9,39 @@ use crate::prelude::*;
 
 pub(crate) const ICON_SIZES: [u32; 6] = [16, 32, 64, 128, 256, 512];
 
+/// Every file `icons` writes, relative to the project root: mac `.icns`, 256 PNG,
+/// five Android mipmaps, iOS 1024, Windows `.ico`.
+pub(crate) fn planned_icon_paths(cfg: &Config) -> Vec<PathBuf> {
+    let mut paths = vec![
+        PathBuf::from(&cfg.icons.mac),
+        PathBuf::from(&cfg.icons.runtime),
+    ];
+    for density in ["mdpi", "hdpi", "xhdpi", "xxhdpi", "xxxhdpi"] {
+        paths.push(
+            Path::new(&cfg.icons.android)
+                .join(format!("mipmap-{density}"))
+                .join("ic_launcher.png"),
+        );
+    }
+    paths.push(Path::new(&cfg.icons.ios).join("icon-1024.png"));
+    paths.push(if cfg.windows.icon.is_empty() {
+        PathBuf::from(format!("packaging/windows/{}.ico", cfg.bin))
+    } else {
+        PathBuf::from(&cfg.windows.icon)
+    });
+    paths
+}
+
 /// Derive all platform icons from `assets/icon-1024.png`. Depends only on macOS's built-in
 /// sips / iconutil.
-pub(crate) fn icons(root: &Path) -> Result<(), String> {
+pub(crate) fn icons(root: &Path, args: &[String]) -> Result<(), String> {
+    let mut dry_run = false;
+    for arg in args {
+        match arg.as_str() {
+            "--dry-run" => dry_run = true,
+            other => return Err(unknown_arg("icons", other)),
+        }
+    }
     let cfg = load_config(root)?;
     let src = root.join(&cfg.icons.source);
     if !src.is_file() {
@@ -19,6 +49,13 @@ pub(crate) fn icons(root: &Path) -> Result<(), String> {
             "missing icon source {} (set it via source in [rune-pkg.icons] in rune.toml)",
             src.display()
         ));
+    }
+    // The plan lists the paths from config alone: no sips call is needed to know them.
+    if dry_run {
+        for path in planned_icon_paths(&cfg) {
+            println!("would write: {}", root.join(path).display());
+        }
+        return Ok(());
     }
     if !in_path("sips") || !in_path("iconutil") {
         return Err("regenerating icons needs macOS's built-in sips and iconutil".into());

@@ -18,11 +18,7 @@ pub(crate) fn wasm(root: &Path, args: &[String]) -> Result<(), String> {
         match arg.as_str() {
             "--release" | "--debug" => {}
             "--dry-run" => dry_run = true,
-            other => {
-                return Err(format!(
-                    "Unknown argument `{other}` (run `cargo rune-pkg wasm --help` for usage)"
-                ));
-            }
+            other => return Err(unknown_arg("wasm", other)),
         }
     }
     let layout = Layout::new(root, &cfg, Platform::Wasm, out_base.as_deref(), profile);
@@ -37,28 +33,28 @@ pub(crate) fn wasm(root: &Path, args: &[String]) -> Result<(), String> {
     } else {
         Vec::new()
     };
+    let mut build = vec![
+        "build".to_string(),
+        "--target".to_string(),
+        triple.to_string(),
+    ];
+    build.push("--lib".to_string());
+    build.extend(release.iter().map(ToString::to_string));
+    build.extend(features.iter().cloned());
+    let out_arg = out.to_string_lossy().into_owned();
+    let wasm_arg = wasm.to_string_lossy().into_owned();
+    let bind = vec![
+        "--target".to_string(),
+        "web".to_string(),
+        "--no-typescript".to_string(),
+        "--out-dir".to_string(),
+        out_arg.clone(),
+        wasm_arg.clone(),
+    ];
     if dry_run {
-        let mut flags = release.join(" ");
-        if !features.is_empty() {
-            if !flags.is_empty() {
-                flags.push(' ');
-            }
-            flags.push_str(&features.join(" "));
-        }
-        println!(
-            "build: cargo build --target {triple} --lib{}",
-            if flags.is_empty() {
-                String::new()
-            } else {
-                format!(" {flags}")
-            }
-        );
-        println!(
-            "bind: wasm-bindgen --target web --no-typescript --out-dir {} {}",
-            out.display(),
-            wasm.display()
-        );
-        println!("artifact: {}", out.join("index.html").display());
+        println!("+ {}", shown("cargo", &build));
+        println!("+ {}", shown("wasm-bindgen", &bind));
+        println!("would write: {}", out.join("index.html").display());
         return Ok(());
     }
     let version = wasm_bindgen_version(root)?;
@@ -79,33 +75,12 @@ pub(crate) fn wasm(root: &Path, args: &[String]) -> Result<(), String> {
             template.display()
         ));
     }
-    let mut build = vec![
-        "build".to_string(),
-        "--target".to_string(),
-        triple.to_string(),
-    ];
-    build.push("--lib".to_string());
-    build.extend(release.iter().map(ToString::to_string));
-    build.extend(features.iter().cloned());
     run_env("cargo", &build, root, &[])?;
     if !wasm.is_file() {
         return Err(format!("{} was not generated", wasm.display()));
     }
     layout.prepare()?;
-    let out_arg = out.to_string_lossy().into_owned();
-    let wasm_arg = wasm.to_string_lossy().into_owned();
-    run(
-        "wasm-bindgen",
-        &[
-            "--target",
-            "web",
-            "--no-typescript",
-            "--out-dir",
-            &out_arg,
-            &wasm_arg,
-        ],
-        root,
-    )?;
+    run_env("wasm-bindgen", &bind, root, &[])?;
     let html = fs::read_to_string(&template).map_err(|e| format!("{}: {e}", template.display()))?;
     fs::write(out.join("index.html"), rewrite_web_entry(&html, &cfg.lib))
         .map_err(|e| e.to_string())?;

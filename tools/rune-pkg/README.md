@@ -123,7 +123,7 @@ are fixed by table:
 | `[bundle]` | `rune bundle` | upstream fields such as package name/bin/id/format/icon; this tool only takes `name`, `bin`, `out_dir` |
 | `[android]` | `rune android build` | upstream fields such as manifest/res/ABI |
 | `[rune-pkg]` | `cargo-rune-pkg` | platform orchestration |
-| `[rune-pkg.*]` | `cargo-rune-pkg` | project glue (templates, icons, verification) |
+| `[rune-pkg.*]` | `cargo-rune-pkg` | project glue (templates, icons, verification, local dev defaults) |
 
 ### `[rune-pkg]`
 
@@ -179,6 +179,17 @@ The template's `./%LIB%.js` entry (or the legacy `./ander.js`) is replaced with
 | `icon` | `assets/icon.svg` | |
 | `category` | `Utility` (FreeDesktop category) | |
 
+### `[rune-pkg.dev]`
+
+Defaults for the local debug commands (`dev`, `ios run`, `android run`, `headless`
+reads only `[rune-pkg.verify]`).
+
+| Key | Default | Meaning |
+|---|---|---|
+| `sim` | empty | simulator name or udid for `ios run`; empty means the booted simulator, else the first iPhone |
+| `avd` | empty | AVD that `android run` boots when no device is online; empty means it stops and asks for `--avd` |
+| `inspect_port` | `9229` | loopback port for the mobile `--inspect` tunnel; must be `1..=65535` |
+
 ### `[rune-pkg.verify]`
 
 | Key | Default | Meaning |
@@ -190,6 +201,7 @@ The template's `./%LIB%.js` entry (or the legacy `./ander.js`) is replaced with
 The golden check compares each headless snapshot byte for byte with
 `<golden>/<scene>.png`; a missing or changed file fails `verify`.
 `cargo rune-pkg verify --bless` rewrites the goldens and then passes.
+Snapshots land in `target/rune-pkg/verify/<scene>.png`, not the shared temp directory.
 
 **Validation rules**: unknown tables, unknown keys, misspelled platform names,
 and an invalid `size` anywhere under `[rune-pkg*]` all error out at load time
@@ -303,9 +315,11 @@ nothing and never quietly changes the profile.
 | web (wasm) | `cargo build --release` | `cargo build` |
 
 Passing both `--release` and `--debug` in the same command is an error.
-`--dry-run` only prints the commands and paths that would run; it creates no
-directories and writes no manifests. It still loads the project config, and
-Android's upstream dry-run also validates `kotlinc`.
+`--dry-run` prints each step as `+ …` with shell quoting and each path it would
+write as `would write: …`; it creates no directories, writes no manifests, and
+never installs the rune CLI (point `RUNE` at one, or install it once first). It
+still loads the project config, and Android's upstream dry-run also validates
+`kotlinc`.
 
 ## Project commands
 
@@ -314,17 +328,36 @@ The remaining commands operate on the project as a whole:
 
 | Command | Description |
 |---|---|
-| `all` | runs `[rune-pkg] all` in order; a single failure does not block the rest |
+| `all [--platform LIST]` | runs `[rune-pkg] all` (or the given platforms) in order; a single failure does not block the rest |
 | `init [--force] [--dry-run]` | generates `rune.toml`, `packaging/`, and default icons in the app crate root; existing files are skipped by default |
-| `icons` | generates per-platform icons from `[rune-pkg.icons] source` (needs macOS tools; takes no arguments) |
-| `version [X.Y.Z]` | query the version / sync Cargo.toml, iOS, and Android manifests |
-| `verify [--bless]` | `cargo test --workspace` plus configured headless scenes; `--bless` rewrites golden PNGs |
+| `icons [--dry-run]` | generates per-platform icons from `[rune-pkg.icons] source` (needs macOS tools) |
+| `version [X.Y.Z] [--dry-run]` | query the version / sync Cargo.toml, iOS, and Android manifests |
+| `verify [--bless] [--dry-run]` | `cargo test --workspace` plus configured headless scenes; `--bless` rewrites golden PNGs |
 | `size [-o DIR]` | release profile and artifact sizes |
 | `doctor [--platform LIST] [--strict]` | read-only preflight for external tools; `--strict` exits non-zero when a required tool is missing |
+| `dev [--inspect] [--dry-run] [rune dev flags…]` | host run loop through `rune dev`; `--inspect` sets `RUNE_INSPECT_SOCKET` and records a session |
+| `headless [--scene NAME…] [--theme auto\|light\|dark] [--size WxH] [--list] [--baseline DIR]` | renders scenes offscreen to `<out>/headless/<scene>-<theme>.{png,json}`; `--baseline` (a previous `-o` root or its `headless/` directory) fails on any byte difference |
+| `inspect [--session KEY] [--socket ENDPOINT] <subcommand…>` | queries a recorded dev session through `rune inspect` |
+| `ios run [-o DIR] [--device NAME\|UDID\|booted] [--inspect] [--logs] [--watch]` | builds a simulator `.app` and launches it with `simctl` (forwards to `rune ios run` when upstream has it) |
+| `android run [-o DIR] [--device ID] [--avd NAME] [--inspect] [--logs] [--watch]` | builds, installs, and launches on an emulator or device through `rune android run`; `--inspect` patches a debuggable copy of `[android] manifest` under `<out>/android/`, because Rune only forwards the inspect Intent extra to a debuggable APK |
 
-Platform commands accept `[-o DIR] [--debug] [--dry-run]`; `size` accepts only
-`-o/--out-dir`; `icons` rejects every argument and `verify` accepts only `--bless`. Exit code `0` on
-success, `1` on any failure; errors are written to stderr.
+`android run` picks the single online device, or boots `--avd`/`[rune-pkg.dev] avd`
+when none is online; an explicit `--device`/`--serial` must already appear in
+`adb devices`, so a typo fails before any build.
+
+Every command that compiles accepts `-F/--features` and `--no-default-features`;
+every command that runs tools or writes files accepts `--dry-run`. Packaging
+commands (`mac windows linux android ios wasm all`) build release and accept
+`--debug`; run commands (`ios run`, `android run`, `headless`) build debug and
+accept `--release`; `verify` is debug-only; `dev` rejects both (`rune dev` builds
+debug). `-o/--out-dir` is the artifact root: `<out>/<platform>/` for packaging,
+`<out>/<kind>/` (`ios`, `android`, `headless`) for debug commands, with sessions
+always under `target/dev/sessions/`. `-h/--help` on any command path (including
+`ios run`) prints that command's page; unknown flags are errors naming the page.
+On Intel hosts whose toolchain no longer ships `x86_64-apple-ios-sim`, `ios run` builds
+`x86_64-apple-ios` and the simulator runs it; `--inspect` on Android always needs a debug
+build (Rune refuses the listener in a release build).
+Exit code `0` on success, `1` on any failure; errors are written to stderr.
 
 ## Preflight
 
@@ -350,6 +383,10 @@ cargo clippy --manifest-path tools/rune-pkg/Cargo.toml --all-targets -- -D warni
 cargo install --path tools/rune-pkg --root /tmp/rune-pkg
 /tmp/rune-pkg/bin/cargo-rune-pkg --help
 ```
+
+`Cargo.toml` turns on clippy's `all` and `pedantic` groups (plus `forbid(unsafe_code)`);
+`too_many_lines` is allowed because the flagged functions are linear flag-parsing/argv
+builders. CI runs `clippy -D warnings`, so a new pedantic finding fails the build.
 
 ## Non-goals
 

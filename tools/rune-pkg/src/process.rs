@@ -73,6 +73,36 @@ pub(crate) fn target_dir_from(root: &Path, dir: Option<OsString>) -> PathBuf {
     }
 }
 
+/// The built app binary for `profile`; `build_bin` and `--dry-run` plans must agree on
+/// this path, so both go through here.
+pub(crate) fn bin_path(root: &Path, cfg: &Config, profile: Profile) -> PathBuf {
+    target_dir(root)
+        .join(profile.dir())
+        .join(format!("{}{}", cfg.bin, env::consts::EXE_SUFFIX))
+}
+
+/// `cargo build --bin <bin> [--release] [features]`; returns the binary and fails when
+/// cargo succeeded but produced nothing (a `[[bin]]` name mismatch would otherwise
+/// surface much later as a missing file).
+pub(crate) fn build_bin(
+    root: &Path,
+    cfg: &Config,
+    profile: Profile,
+    features: &[String],
+) -> Result<PathBuf, String> {
+    let mut argv = vec!["build".to_string(), "--bin".to_string(), cfg.bin.clone()];
+    if profile == Profile::Release {
+        argv.push("--release".to_string());
+    }
+    argv.extend(features.iter().cloned());
+    run_env("cargo", &argv, root, &[])?;
+    let bin = bin_path(root, cfg, profile);
+    if !bin.is_file() {
+        return Err(format!("{} was not generated", bin.display()));
+    }
+    Ok(bin)
+}
+
 /// Search only for the executable in PATH, without running it: neither sips nor
 /// iconutil accepts `-version` (exit code 1), so a "try running it" check would
 /// wrongly report them as missing.
@@ -156,8 +186,7 @@ pub(crate) fn run_env(
     cwd: &Path,
     envs: &[(&str, String)],
 ) -> Result<(), String> {
-    let shown: Vec<String> = args.iter().map(|arg| quote(arg)).collect();
-    println!("+ {} {}", quote(program), shown.join(" "));
+    println!("+ {}", shown(program, args));
     let mut cmd = Command::new(program);
     cmd.args(args).current_dir(cwd).stdin(Stdio::null());
     for (key, value) in envs {
@@ -174,6 +203,64 @@ pub(crate) fn run_env(
 }
 
 // ---------------------------------------------------------------- Kotlin toolchain
+
+/// Every target the active toolchain knows (`rustc --print target-list`). Rust dropped
+/// some Apple simulator triples over time, so a target name can exist in docs but not in
+/// the installed compiler.
+pub(crate) fn rustc_targets() -> Result<Vec<String>, String> {
+    let out = Command::new("rustc")
+        .args(["--print", "target-list"])
+        .output()
+        .map_err(|e| format!("failed to run rustc: {e}"))?;
+    if !out.status.success() {
+        return Err(format!(
+            "`rustc --print target-list` exited with {}",
+            out.status
+        ));
+    }
+    Ok(String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .map(str::to_owned)
+        .collect())
+}
+
+/// `adb` from PATH, then `<sdk>/platform-tools` under `ANDROID_HOME`/`ANDROID_SDK_ROOT`.
+pub(crate) fn adb_path() -> Result<PathBuf, String> {
+    android_tool("adb", "platform-tools").ok_or_else(|| {
+        "adb not found: install Android platform-tools or set ANDROID_HOME \
+         (`cargo rune-pkg doctor --platform android` lists what is missing)"
+            .to_string()
+    })
+}
+
+/// `emulator` from PATH, then `<sdk>/emulator` under `ANDROID_HOME`/`ANDROID_SDK_ROOT`.
+pub(crate) fn emulator_path() -> Result<PathBuf, String> {
+    android_tool("emulator", "emulator").ok_or_else(|| {
+        "emulator not found: install the Android emulator or set ANDROID_HOME".to_string()
+    })
+}
+
+fn android_tool(program: &str, dir: &str) -> Option<PathBuf> {
+    if let Some(path) = which(program) {
+        return Some(path);
+    }
+    for var in ["ANDROID_HOME", "ANDROID_SDK_ROOT"] {
+        let Some(home) = env::var_os(var) else {
+            continue;
+        };
+        let candidate = PathBuf::from(home).join(dir).join(if cfg!(windows) {
+            format!("{program}.exe")
+        } else {
+            program.to_string()
+        });
+        if candidate.is_file() {
+            return Some(candidate);
+        }
+    }
+    None
+}
 
 /// The kotlinc bundled with Android Studio lacks the executable bit, but `rune android
 /// build` execs it directly. Here `KOTLIN_HOME` points at a shadow directory whose

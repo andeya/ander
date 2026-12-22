@@ -173,6 +173,74 @@ pub(crate) fn init() -> AppState {
     state
 }
 
+/// 所有无头/自动化工具参数：出现任意一个，本次运行就必须可复现（内存偏好）。
+///
+/// 漏一个的后果是工具运行读写真实用户设置：`cargo rune-pkg headless` 或
+/// `verify` 传下来的 `--theme`/`--settle`/`--inspect-socket` 都必须在这里。
+const TOOLING_FLAGS: &[&str] = &[
+    "--snap",
+    "--snap-on-patch",
+    "--tree",
+    "--tree-at",
+    "--html",
+    "--html-widths",
+    "--html-template",
+    "--script",
+    "--window-script",
+    "--video",
+    "--video-fps",
+    "--codec",
+    "--prores",
+    "--crf",
+    "--bitrate",
+    "--duration",
+    "--frames",
+    "--start",
+    "--fps",
+    "--shutter",
+    "--strip",
+    "--crop",
+    "--every",
+    "--cols",
+    "--trace",
+    "--trace-all",
+    "--native",
+    "--realtime",
+    "--first-pixels",
+    "--list-scenes",
+    "--list-stories",
+    "--list-windows",
+    "--plan",
+    "--stage-only",
+    "--seekable",
+    "--settle",
+    "--until-idle",
+    "--max-duration",
+    "--at",
+    "--stage",
+    "--size",
+    "--scale",
+    "--theme",
+    "--prefer",
+    "--text-scale",
+    "--scroll-bars",
+    "--font-smoothing",
+    "--keys",
+    "--keys-theme",
+    "--pointer",
+    "--desktop",
+    "--chrome",
+    "--window",
+    "--variant",
+    "--whole-window",
+    "--playground",
+    "--cpu-boot",
+    "--cpu-boot-threads",
+    "--inspect-socket",
+    "--inspect-background",
+    "--json",
+];
+
 /// 命令行里出现无头工具参数时，本次运行必须可复现。
 ///
 /// wasm 上没有命令行（`std::env::args` 会 panic）；浏览器里也不存在无头工具运行。
@@ -182,22 +250,17 @@ fn is_tooling_run() -> bool {
         return false;
     }
     #[cfg(not(target_arch = "wasm32"))]
-    std::env::args().skip(1).any(|arg| {
-        matches!(
-            arg.as_str(),
-            "--snap"
-                | "--tree"
-                | "--tree-at"
-                | "--script"
-                | "--video"
-                | "--trace"
-                | "--frames"
-                | "--every"
-                | "--strip"
-                | "--list-scenes"
-                | "--playground"
-                | "--cpu-boot"
-        )
+    {
+        let args: Vec<String> = std::env::args().skip(1).collect();
+        tooling_args(&args)
+    }
+}
+
+/// `--flag` 与 `--flag=value` 都算；值本身不会被误当作参数名。
+pub(crate) fn tooling_args(args: &[String]) -> bool {
+    args.iter().any(|arg| {
+        let name = arg.split_once('=').map_or(arg.as_str(), |(name, _)| name);
+        TOOLING_FLAGS.contains(&name)
     })
 }
 
@@ -230,3 +293,6 @@ pub(crate) fn poll(s: &mut AppState, now: f64, _tx: &mut Tx) -> bool {
     }
     s.toasts.expire(now)
 }
+
+#[cfg(test)]
+mod tests;

@@ -39,10 +39,16 @@ pub(crate) fn latest_commit(url: &str) -> Option<String> {
 pub(crate) fn rune_cli(root: &Path) -> Result<PathBuf, String> {
     // Resolve only once per run: each platform step in `all` calls this.
     static CACHE: OnceLock<Result<PathBuf, String>> = OnceLock::new();
-    CACHE.get_or_init(|| resolve_rune_cli(root)).clone()
+    CACHE.get_or_init(|| resolve_rune_cli(root, true)).clone()
 }
 
-fn resolve_rune_cli(root: &Path) -> Result<PathBuf, String> {
+/// Resolve a rune that is already installed, never installing one: `--dry-run` promises
+/// no writes, and `cargo install` writes the per-rev copy into `target/rune-cli`.
+pub(crate) fn rune_cli_installed(root: &Path) -> Result<PathBuf, String> {
+    resolve_rune_cli(root, false)
+}
+
+fn resolve_rune_cli(root: &Path, install: bool) -> Result<PathBuf, String> {
     let pinned = pinned_rev(root).ok();
     let dir = root.join("target/rune-cli");
     let bin = dir
@@ -73,13 +79,22 @@ fn resolve_rune_cli(root: &Path) -> Result<PathBuf, String> {
                 .into(),
         );
     };
+    if !install {
+        return Err(format!(
+            "`--dry-run` needs the rune CLI to compute the plan, but no rune for rev {} is \
+             installed: set RUNE=<rune executable>, put rune on PATH, or install it once with \
+             `cargo install --path <crates/rune-cli checkout> --root {}`",
+            short_rev(&rev, 12),
+            dir.display()
+        ));
+    }
 
     let src = rune_cli_src(root)?;
     println!(
         "+ cargo install --path {} --root {} (rev {}, about 1-2 minutes)",
         src.display(),
         dir.display(),
-        &rev[..rev.len().min(12)]
+        short_rev(&rev, 12)
     );
     let src = src.to_string_lossy().into_owned();
     let dest = dir.to_string_lossy().into_owned();
@@ -136,7 +151,7 @@ pub(crate) fn locate_rune(
 }
 
 pub(crate) fn version_has_rev(output: &str, rev: &str) -> bool {
-    let short = &rev[..rev.len().min(12)];
+    let short = short_rev(rev, 12);
     output.contains(&format!("({short}"))
 }
 
@@ -362,7 +377,7 @@ pub(crate) fn rune_cli_src(root: &Path) -> Result<PathBuf, String> {
         )
     })?;
     // cargo truncates checkout directory names to a 7-char short rev (e.g. 981ce4a); match by prefix here.
-    let short = &rev[..rev.len().min(7)];
+    let short = short_rev(&rev, 7);
     for entry in entries.flatten() {
         if !entry.file_name().to_string_lossy().starts_with("rune-") {
             continue;
@@ -387,7 +402,51 @@ pub(crate) fn rune_cli_src(root: &Path) -> Result<PathBuf, String> {
     ))
 }
 
+/// The pinned CLI's `--help` text for a subcommand, or the error when it has no such
+/// command. Capabilities are probed, never assumed from a version number: Rune adds
+/// flags between revs and a stale guess would forward an unknown flag.
+/// `install: false` for a dry run: a missing CLI must not be installed just to probe it.
+pub(crate) fn help_text(root: &Path, words: &[&str], install: bool) -> Result<String, String> {
+    let bin = if install {
+        rune_cli(root)?
+    } else {
+        rune_cli_installed(root)?
+    };
+    let mut args: Vec<&str> = words.to_vec();
+    args.push("--help");
+    let out = std::process::Command::new(&bin)
+        .args(&args)
+        .current_dir(root)
+        .output()
+        .map_err(|e| format!("failed to run {}: {e}", bin.display()))?;
+    if !out.status.success() {
+        return Err(format!(
+            "`rune {} --help` exited with {}",
+            words.join(" "),
+            out.status
+        ));
+    }
+    Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+}
+
+/// Whether a `--help` text advertises a flag. The character after the flag must end the
+/// token, so `--serial` does not match `--serial-number`.
+pub(crate) fn help_lists(help: &str, flag: &str) -> bool {
+    help.match_indices(flag).any(|(at, _)| {
+        help[at + flag.len()..]
+            .chars()
+            .next()
+            .is_none_or(|ch| !(ch.is_ascii_alphanumeric() || ch == '-' || ch == '_'))
+    })
+}
+
+/// `--dry-run` reaches upstream unchanged (its dry run prints the real plan), but the CLI
+/// itself is never installed on that path.
 pub(crate) fn rune(root: &Path, args: &[String], envs: &[(&str, String)]) -> Result<(), String> {
-    let bin = rune_cli(root)?;
+    let bin = if has_exact_flag(args, "--dry-run") {
+        rune_cli_installed(root)?
+    } else {
+        rune_cli(root)?
+    };
     run_env(&bin.to_string_lossy(), args, root, envs)
 }

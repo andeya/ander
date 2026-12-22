@@ -9,9 +9,7 @@ pub(crate) fn size(root: &Path, args: &[String]) -> Result<(), String> {
     let cfg = load_config(root)?;
     let (rest, out) = take_out(args)?;
     if let Some(arg) = rest.first() {
-        return Err(format!(
-            "size only accepts -o/--out-dir, got `{arg}` (run `cargo rune-pkg --help` for usage)"
-        ));
+        return Err(unknown_arg("size", arg));
     }
     let keys = release_profile_keys(&read_text(root, "Cargo.toml")?);
     if keys.is_empty() {

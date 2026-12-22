@@ -36,6 +36,8 @@ pub(crate) struct Config {
     pub(crate) package: String,
     pub(crate) name: String,
     pub(crate) bin: String,
+    /// `[bundle] id` (reverse-DNS); empty when rune.toml has none.
+    pub(crate) bundle_id: String,
     /// Library name: `[lib] name`, used to name wasm and iOS static libraries.
     pub(crate) lib: String,
     /// Artifact root directory (from `[bundle] out_dir`, default `dist`); each
@@ -49,6 +51,7 @@ pub(crate) struct Config {
     pub(crate) android: AndroidConfig,
     pub(crate) linux: LinuxConfig,
     pub(crate) verify: VerifyConfig,
+    pub(crate) dev: DevConfig,
     /// The platforms, in order, for `cargo rune-pkg all`.
     pub(crate) all: Vec<String>,
 }
@@ -83,10 +86,13 @@ pub(crate) struct WindowsConfig {
 pub(crate) struct AndroidConfig {
     /// Extra Kotlin sources passed to `rune android build --source` (relative to the project root).
     pub(crate) sources: Vec<String>,
+    /// `[android] manifest` (upstream's field); empty means upstream's default,
+    /// `<crate>/AndroidManifest.xml`.
+    pub(crate) manifest: String,
 }
 
 pub(crate) struct LinuxConfig {
-    /// Empty means use `[bundle].id`; set a two-segment ID when WSLg truncates dotted
+    /// Empty means use `[bundle].id`; set a two-segment ID when `WSLg` truncates dotted
     /// `.desktop` names to their last segment.
     pub(crate) id: String,
     pub(crate) icon: String,
@@ -100,13 +106,35 @@ pub(crate) struct VerifyConfig {
     pub(crate) golden: String,
 }
 
+/// Defaults for the local debug commands (`dev`, `ios run`, `android run`).
+pub(crate) struct DevConfig {
+    /// Simulator name or udid for `ios run`; empty means the booted simulator, else the
+    /// first iPhone.
+    pub(crate) sim: String,
+    /// AVD that `android run` boots when no device is online; empty means it stops and
+    /// asks for `--avd` instead of guessing.
+    pub(crate) avd: String,
+    /// Loopback port for the mobile inspect tunnel (`--inspect`).
+    pub(crate) inspect_port: u16,
+}
+
+pub(crate) const DEFAULT_INSPECT_PORT: u16 = 9229;
+
 impl Config {
-    fn load(rune: &str, package: String, version: String, lib: String, bin: String) -> Self {
+    fn load(
+        rune: &str,
+        package: String,
+        version: String,
+        lib: String,
+        bin: String,
+        inspect_port: u16,
+    ) -> Self {
         let windows = WindowsConfig::default();
         let bundle_id = table_key(rune, "bundle", "id").unwrap_or_default();
         Self {
             name: table_key(rune, "bundle", "name").unwrap_or_else(|| package.clone()),
             bin,
+            bundle_id: bundle_id.clone(),
             out_dir: table_key(rune, "bundle", "out_dir").unwrap_or_else(|| "dist".to_string()),
             package,
             lib,
@@ -142,6 +170,9 @@ impl Config {
             },
             android: AndroidConfig {
                 sources: table_array(rune, "rune-pkg.android", "sources").unwrap_or_default(),
+                // The upstream table, not `[rune-pkg.android]`: `--inspect` must patch the
+                // same manifest `rune android build` would read.
+                manifest: table_key(rune, "android", "manifest").unwrap_or_default(),
             },
             linux: LinuxConfig {
                 id: text_or(
@@ -157,6 +188,11 @@ impl Config {
                 scenes: table_array(rune, "rune-pkg.verify", "scenes").unwrap_or_default(),
                 size: text_or(rune, "rune-pkg.verify", "size", "1120x736"),
                 golden: text_or(rune, "rune-pkg.verify", "golden", ""),
+            },
+            dev: DevConfig {
+                sim: text_or(rune, "rune-pkg.dev", "sim", ""),
+                avd: text_or(rune, "rune-pkg.dev", "avd", ""),
+                inspect_port,
             },
             all: table_array(rune, "rune-pkg", "all").unwrap_or_else(|| {
                 vec![
@@ -186,7 +222,17 @@ pub(crate) fn load_config(root: &Path) -> Result<Config, String> {
     let lib = table_key(&cargo, "lib", "name").unwrap_or_else(|| package.replace('-', "_"));
     let bin = table_key(&rune, "bundle", "bin")
         .unwrap_or_else(|| first_bin_name(&cargo).unwrap_or_else(|| package.clone()));
-    Ok(Config::load(&rune, package, version, lib, bin))
+    // Validation already rejected a bad value; an absent key keeps the default.
+    let inspect_port =
+        table_port(&rune, "rune-pkg.dev", "inspect_port")?.unwrap_or(DEFAULT_INSPECT_PORT);
+    Ok(Config::load(
+        &rune,
+        package,
+        version,
+        lib,
+        bin,
+        inspect_port,
+    ))
 }
 
 /// The allowed `[rune-pkg*]` tables and keys; out-of-table and unknown keys both
@@ -203,6 +249,7 @@ const SCHEMA: &[(&str, &[&str])] = &[
     ("rune-pkg.android", &["sources"]),
     ("rune-pkg.linux", &["id", "icon", "category"]),
     ("rune-pkg.verify", &["scenes", "size", "golden"]),
+    ("rune-pkg.dev", &["sim", "avd", "inspect_port"]),
 ];
 
 pub(crate) fn validate_rune_pkg(text: &str) -> Result<(), String> {
@@ -222,7 +269,7 @@ pub(crate) fn validate_rune_pkg(text: &str) -> Result<(), String> {
                 return Err(format!(
                     "rune.toml:{}: unknown config table [{section}] (allowed: [rune-pkg], \
                      [rune-pkg.ios], [rune-pkg.web], [rune-pkg.icons], [rune-pkg.windows], \
-                     [rune-pkg.android], [rune-pkg.linux], [rune-pkg.verify])",
+                     [rune-pkg.android], [rune-pkg.linux], [rune-pkg.verify], [rune-pkg.dev])",
                     line_no + 1
                 ));
             }
@@ -283,7 +330,39 @@ pub(crate) fn validate_rune_pkg(text: &str) -> Result<(), String> {
             ));
         }
     }
+    table_port(text, "rune-pkg.dev", "inspect_port")?;
     Ok(())
+}
+
+/// A bare integer 1..=65535 in `[table]`; a wrong type is an error rather than a
+/// silent fallback to the default, so a typo cannot move the inspect tunnel.
+pub(crate) fn table_port(text: &str, table: &str, key: &str) -> Result<Option<u16>, String> {
+    let mut section = String::new();
+    for line in text.lines() {
+        let trimmed = line.trim();
+        if trimmed.starts_with('[') {
+            section = section_of(trimmed);
+            continue;
+        }
+        if section != table {
+            continue;
+        }
+        let Some((name, value)) = trimmed.split_once('=') else {
+            continue;
+        };
+        if name.trim() != key {
+            continue;
+        }
+        let raw = value.split('#').next().unwrap_or_default().trim();
+        let port = raw.parse::<u16>().ok().filter(|port| *port > 0);
+        return match port {
+            Some(port) => Ok(Some(port)),
+            None => Err(format!(
+                "rune.toml: [{table}] {key} must be an integer 1..=65535, got `{raw}`"
+            )),
+        };
+    }
+    Ok(None)
 }
 
 /// `[table]` / `[[array-of-tables]]`, with an optional trailing comment, -> `table`.
@@ -357,7 +436,7 @@ pub(crate) fn table_header(line: &str) -> Option<String> {
 
 /// Linux app id when `[rune-pkg.linux].id` is omitted.
 ///
-/// WSLg truncates dotted `.desktop` names to their last segment, so drop the last segment
+/// `WSLg` truncates dotted `.desktop` names to their last segment, so drop the last segment
 /// (`dev.ander.app` → `dev.ander`) to keep a distinct two-segment id that still matches after
 /// truncation. A two-segment bundle id has no parent to drop, so it stays as-is.
 pub(crate) fn linux_id_from_bundle(bundle_id: &str) -> &str {

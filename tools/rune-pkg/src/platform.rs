@@ -109,18 +109,62 @@ impl Platform {
     }
 }
 
-/// Config platform names -> enums; a misspelling fails immediately instead of
-/// silently dropping a platform.
-pub(crate) fn parse_platforms(names: &[String]) -> Result<Vec<Platform>, String> {
+/// Platform names -> enums; a misspelling fails immediately instead of silently
+/// dropping a platform. `source` names where the list came from, so the message
+/// points at `rune.toml` or at `--platform`.
+pub(crate) fn parse_platforms(names: &[String], source: &str) -> Result<Vec<Platform>, String> {
     names
         .iter()
         .map(|name| {
             Platform::from_name(name).ok_or_else(|| {
                 format!(
-                    "rune.toml: unknown platform `{name}` in [rune-pkg] all \
-                     (allowed: mac/windows/android/ios/linux/wasm)"
+                    "unknown platform `{name}` in {source} (allowed: mac/windows/android/ios/linux/wasm)"
                 )
             })
         })
         .collect()
+}
+
+/// Split one `--platform` value on commas; an empty entry is a typo, not "all".
+pub(crate) fn push_platform_names(value: &str, names: &mut Vec<String>) -> Result<(), String> {
+    for name in value.split(',') {
+        let name = name.trim();
+        if name.is_empty() {
+            return Err("--platform needs a non-empty platform name".to_string());
+        }
+        names.push(name.to_string());
+    }
+    Ok(())
+}
+
+/// `--platform MAC,WEB` / `--platform=mac` (repeatable), removed from the remaining
+/// argv so each command's own flag loop only sees what it owns.
+pub(crate) fn take_platform(args: &[String]) -> Result<(Vec<String>, Vec<String>), String> {
+    let mut rest = Vec::with_capacity(args.len());
+    let mut names = Vec::new();
+    let mut i = 0;
+    while i < args.len() {
+        let arg = &args[i];
+        if let Some(value) = arg.strip_prefix("--platform=") {
+            push_platform_names(value, &mut names)?;
+            i += 1;
+            continue;
+        }
+        if arg == "--platform" {
+            let value = args
+                .get(i + 1)
+                .ok_or_else(|| "--platform needs a value".to_string())?;
+            if value.starts_with("--") {
+                return Err(format!(
+                    "--platform needs a value, found another flag `{value}`"
+                ));
+            }
+            push_platform_names(value, &mut names)?;
+            i += 2;
+            continue;
+        }
+        rest.push(arg.clone());
+        i += 1;
+    }
+    Ok((rest, names))
 }

@@ -25,13 +25,27 @@ pub(crate) fn has_exact_flag(args: &[String], flag: &str) -> bool {
 }
 
 pub(crate) fn profile_of(args: &[String]) -> Result<Profile, String> {
+    profile_or(args, Profile::Release)
+}
+
+/// Packaging commands default to release (the artifacts are the deliverable); run
+/// commands default to debug (a debugger wants symbols). An explicit flag always wins,
+/// and asking for both is a contradiction rather than a silent preference.
+pub(crate) fn profile_or(args: &[String], default: Profile) -> Result<Profile, String> {
     let release = has_exact_flag(args, "--release");
     let debug = has_exact_flag(args, "--debug");
     match (release, debug) {
         (true, true) => Err("--release and --debug are mutually exclusive".into()),
+        (false, false) => Ok(default),
+        (true, false) => Ok(Profile::Release),
         (false, true) => Ok(Profile::Debug),
-        _ => Ok(Profile::Release),
     }
+}
+
+/// One rejection template for every command: name the command, the argument, and the
+/// help page that documents it.
+pub(crate) fn unknown_arg(command: &str, arg: &str) -> String {
+    format!("`{command}`: unknown argument `{arg}`; run `cargo rune-pkg {command} --help`")
 }
 
 /// Drop `--release`/`--debug`: rune-pkg decides how to pass the profile downstream.
@@ -79,6 +93,37 @@ pub(crate) fn quote(arg: &str) -> String {
 
 pub(crate) fn is_plain_arg_char(c: char) -> bool {
     c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | '/' | '=' | ':' | ',' | '@' | '+')
+}
+
+/// `program args…` as one plan/log line. Every dry-run line and every executed command
+/// goes through here, so a path with spaces reads the same in both.
+#[must_use]
+pub(crate) fn shown(program: &str, args: &[String]) -> String {
+    let mut out = quote(program);
+    for arg in args {
+        out.push(' ');
+        out.push_str(&quote(arg));
+    }
+    out
+}
+
+/// `argv[0] args…` for plan vectors that already carry their program (headless scenes).
+#[must_use]
+pub(crate) fn shown_argv(cmd: &[String]) -> String {
+    match cmd.split_first() {
+        Some((program, rest)) => shown(program, rest),
+        None => String::new(),
+    }
+}
+
+/// The first `max` characters of a rev. A byte slice like `&rev[..12]` panics when the
+/// cut lands inside a multi-byte character, and `rev` comes from `Cargo.toml` or a
+/// session file, both user-editable.
+pub(crate) fn short_rev(rev: &str, max: usize) -> &str {
+    match rev.char_indices().nth(max) {
+        Some((at, _)) => &rev[..at],
+        None => rev,
+    }
 }
 
 /// Extract the tool's own global flags; return the remaining argv and an explicit

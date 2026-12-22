@@ -13,11 +13,19 @@ use crate::prelude::*;
 /// everything finishes.
 pub(crate) fn all(root: &Path, rest: &[String]) -> Result<(), String> {
     let (rest, out) = take_out(rest)?;
-    let flags = all_flags(&rest)?;
+    let (rest, names) = take_platform(&rest)?;
+    let (rest, features) = split_features(&rest)?;
+    let mut flags = all_flags(&rest)?;
+    flags.extend(features);
     let dry_run = has_exact_flag(&flags, "--dry-run");
     let profile = profile_of(&flags)?.dir();
     let cfg = load_config(root)?;
-    let platforms = parse_platforms(&cfg.all)?;
+    let names = if names.is_empty() {
+        cfg.all.clone()
+    } else {
+        names
+    };
+    let platforms = parse_platforms(&names, "cargo rune-pkg all --platform")?;
     let base = out
         .as_deref()
         .map_or_else(|| root.join(&cfg.out_dir), |dir| root.join(dir));
@@ -58,31 +66,44 @@ pub(crate) fn all(root: &Path, rest: &[String]) -> Result<(), String> {
     if let Some(why) = failure_summary(&failed) {
         return Err(why);
     }
-    println!(
-        "\nAll done ({:.0}s), artifacts in {}",
-        started.elapsed().as_secs_f64(),
-        base.display()
-    );
+    if dry_run {
+        println!(
+            "\nAll done ({:.0}s), dry run: nothing written",
+            started.elapsed().as_secs_f64()
+        );
+    } else {
+        println!(
+            "\nAll done ({:.0}s), artifacts in {}",
+            started.elapsed().as_secs_f64(),
+            base.display()
+        );
+    }
     Ok(())
 }
 
-/// `all` only accepts flags every platform recognizes; mixing in `--dmg`/`--abi`/
-/// `--target` etc. would be passed through verbatim to `rune` by another platform's
-/// step and fail immediately with `unknown argument`.
+/// `all` only accepts flags every platform recognizes; mixing in `--abi`/`--target`
+/// etc. would be passed through verbatim to `rune` by another platform's step and
+/// fail immediately with `unknown argument`.
+///
+/// `--dmg` is accepted and dropped: `all` always builds the macOS dmg, so naming it
+/// explicitly is harmless. Keeping it out of the returned flags prevents the macOS
+/// step from passing it twice.
 pub(crate) fn all_flags(rest: &[String]) -> Result<Vec<String>, String> {
+    let mut flags = Vec::with_capacity(rest.len());
     for arg in rest {
         match arg.as_str() {
-            "--release" | "--debug" | "--dry-run" => {}
+            "--release" | "--debug" | "--dry-run" => flags.push(arg.clone()),
+            "--dmg" => {}
             other => {
                 return Err(format!(
-                    "cargo rune-pkg all only accepts --release / --debug / --dry-run; use \
-                     the matching subcommand for `{other}` (cargo rune-pkg mac / android / ios / windows)"
+                    "{} (platform-specific flags need their own subcommand: cargo rune-pkg mac / windows / linux / android / ios / wasm)",
+                    unknown_arg("all", other)
                 ));
             }
         }
     }
     profile_of(rest)?;
-    Ok(rest.to_vec())
+    Ok(flags)
 }
 
 /// The macOS step always adds `--dmg`; a duplicate `--dmg` would be passed downstream

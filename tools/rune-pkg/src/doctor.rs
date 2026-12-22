@@ -143,48 +143,22 @@ pub(crate) fn doctor(root: &Path, args: &[String]) -> Result<(), String> {
 
 /// Platform list defaults to `[rune-pkg] all`; `--platform` narrows it.
 pub(crate) fn doctor_args(args: &[String], cfg: &Config) -> Result<(Vec<Platform>, bool), String> {
-    let mut names = Vec::new();
+    let (rest, mut names) = take_platform(args)?;
     let mut strict = false;
-    let mut i = 0;
-    while i < args.len() {
-        let arg = &args[i];
+    for arg in &rest {
         if arg == "--strict" {
             strict = true;
-        } else if let Some(value) = arg.strip_prefix("--platform=") {
-            push_platform_names(value, &mut names)?;
-        } else if arg == "--platform" {
-            i += 1;
-            let value = args
-                .get(i)
-                .ok_or_else(|| "--platform needs a value".to_string())?;
-            if value.starts_with("--") {
-                return Err(format!(
-                    "--platform needs a value, found another flag `{value}`"
-                ));
-            }
-            push_platform_names(value, &mut names)?;
         } else {
-            return Err(format!(
-                "unknown argument `{arg}` (cargo rune-pkg doctor --help for usage)"
-            ));
+            return Err(unknown_arg("doctor", arg));
         }
-        i += 1;
     }
     if names.is_empty() {
         names.clone_from(&cfg.all);
     }
-    Ok((parse_platforms(&names)?, strict))
-}
-
-pub(crate) fn push_platform_names(value: &str, names: &mut Vec<String>) -> Result<(), String> {
-    for name in value.split(',') {
-        let name = name.trim();
-        if name.is_empty() {
-            return Err("--platform needs a non-empty platform name".to_string());
-        }
-        names.push(name.to_string());
-    }
-    Ok(())
+    Ok((
+        parse_platforms(&names, "cargo rune-pkg doctor --platform")?,
+        strict,
+    ))
 }
 
 fn host_checks(root: &Path) -> Vec<Check> {
