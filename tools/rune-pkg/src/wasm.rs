@@ -55,6 +55,9 @@ pub(crate) fn wasm(root: &Path, args: &[String]) -> Result<(), String> {
         println!("+ {}", shown("cargo", &build));
         println!("+ {}", shown("wasm-bindgen", &bind));
         println!("would write: {}", out.join("index.html").display());
+        for asset in &cfg.web.assets {
+            println!("would copy: {asset}");
+        }
         return Ok(());
     }
     let version = wasm_bindgen_version(root)?;
@@ -89,6 +92,19 @@ pub(crate) fn wasm(root: &Path, args: &[String]) -> Result<(), String> {
     let fonts = root.join(&cfg.web.fonts);
     if fonts.is_dir() {
         copy_tree(&fonts, &out.join("fonts"))?;
+    }
+    for asset in &cfg.web.assets {
+        let source = root.join(asset);
+        let name = source
+            .file_name()
+            .ok_or_else(|| format!("invalid web asset path {asset}"))?;
+        if source.is_dir() {
+            copy_tree(&source, &out.join(name))?;
+        } else if source.is_file() {
+            fs::copy(&source, out.join(name)).map_err(|e| format!("{}: {e}", source.display()))?;
+        } else {
+            return Err(format!("missing web asset {asset}"));
+        }
     }
     println!("==> {}", out.join("index.html").display());
     println!("==> {}", out.join(format!("{}_bg.wasm", cfg.lib)).display());

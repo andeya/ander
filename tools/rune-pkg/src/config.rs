@@ -64,6 +64,9 @@ pub(crate) struct IosConfig {
 pub(crate) struct WebConfig {
     pub(crate) template: String,
     pub(crate) fonts: String,
+    /// Extra files or directories copied next to `index.html` (manifest, service
+    /// worker, icons). Relative to the project root; a directory keeps its name.
+    pub(crate) assets: Vec<String>,
 }
 
 pub(crate) struct IconConfig {
@@ -146,6 +149,7 @@ impl Config {
             web: WebConfig {
                 template: text_or(rune, "rune-pkg.web", "template", "packaging/web/index.html"),
                 fonts: text_or(rune, "rune-pkg.web", "fonts", "packaging/web/fonts"),
+                assets: table_array(rune, "rune-pkg.web", "assets").unwrap_or_default(),
             },
             icons: IconConfig {
                 source: text_or(rune, "rune-pkg.icons", "source", "assets/icon-1024.png"),
@@ -240,7 +244,7 @@ pub(crate) fn load_config(root: &Path) -> Result<Config, String> {
 const SCHEMA: &[(&str, &[&str])] = &[
     ("rune-pkg", &["all"]),
     ("rune-pkg.ios", &["template", "min"]),
-    ("rune-pkg.web", &["template", "fonts"]),
+    ("rune-pkg.web", &["template", "fonts", "assets"]),
     (
         "rune-pkg.icons",
         &["source", "mac", "android", "ios", "runtime"],

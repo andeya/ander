@@ -855,6 +855,15 @@ fn load_config_defaults_to_cargo_and_reads_rune_toml() {
     assert_eq!(cfg.name, "Demo App");
     assert_eq!(cfg.bin, "demo-bin");
     assert_eq!(cfg.out_dir, "out");
+    assert!(cfg.web.assets.is_empty());
+
+    fs::write(
+        root.join("rune.toml"),
+        "[rune-pkg.web]\nassets = [\"packaging/web/sw.js\", \"packaging/web/icons\"]\n",
+    )
+    .unwrap();
+    let cfg = load_config(&root).expect("web assets are recognized");
+    assert_eq!(cfg.web.assets, ["packaging/web/sw.js", "packaging/web/icons"]);
 
     let _ = fs::remove_dir_all(&root);
 }
