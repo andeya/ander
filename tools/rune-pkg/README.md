@@ -25,7 +25,10 @@ Zero third-party dependencies (no serde/clap/anyhow), single-file binary.
 
 The Web command produces a loadable wasm-bindgen package; the host page must provide
 the canvas/application entry. The default template only boots the wasm module, so
-check your app's Web host before treating `dist/web` as a runnable app.
+check your app's Web host before treating `dist/web` as a runnable app. When
+`wasm-opt` (Binaryen) is on `PATH`, `<lib>_bg.wasm` is then shrunk with
+`wasm-opt -Oz`; without it the bindgen output is kept and only its size is reported
+(`doctor --platform wasm` lists it as an optional tool).
 
 ## Install and invoke
 

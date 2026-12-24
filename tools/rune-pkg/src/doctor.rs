@@ -512,6 +512,13 @@ fn ios_checks(checks: &mut Vec<Check>) {
 
 fn wasm_checks(root: &Path, checks: &mut Vec<Check>) {
     checks.push(target_check("Web", WASM_TARGET));
+    checks.push(optional_tool_check(
+        "Web",
+        "wasm-opt",
+        "wasm-opt",
+        "not found; `wasm` builds still work but `<lib>_bg.wasm` is not optimized",
+        "install binaryen (brew install binaryen) to shrink the web package",
+    ));
     let expected = wasm_bindgen_version(root).ok();
     if !in_path("wasm-bindgen") {
         let hint = expected.as_deref().map_or_else(

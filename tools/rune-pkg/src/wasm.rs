@@ -54,6 +54,9 @@ pub(crate) fn wasm(root: &Path, args: &[String]) -> Result<(), String> {
     if dry_run {
         println!("+ {}", shown("cargo", &build));
         println!("+ {}", shown("wasm-bindgen", &bind));
+        if in_path("wasm-opt") {
+            println!("+ {}", shown("wasm-opt", &wasm_opt_args()));
+        }
         println!("would write: {}", out.join("index.html").display());
         for asset in &cfg.web.assets {
             println!("would copy: {asset}");
@@ -106,9 +109,75 @@ pub(crate) fn wasm(root: &Path, args: &[String]) -> Result<(), String> {
             return Err(format!("missing web asset {asset}"));
         }
     }
+    let bg = out.join(format!("{}_bg.wasm", cfg.lib));
+    optimize_wasm(root, &bg)?;
     println!("==> {}", out.join("index.html").display());
-    println!("==> {}", out.join(format!("{}_bg.wasm", cfg.lib)).display());
+    println!("==> {}", bg.display());
     layout.record(&cfg)?;
+    Ok(())
+}
+
+/// `wasm-opt` arguments before the input/output paths. Only features the
+/// `wasm32-unknown-unknown` target enables are listed: the binaryen default is
+/// `sign-ext,mutable-globals`, which rejects the module's `memory.copy`/`ref.func`,
+/// and `--all-features` lets it emit encodings browsers cannot compile.
+#[must_use]
+pub(crate) fn wasm_opt_args() -> Vec<String> {
+    [
+        "-Oz",
+        "--enable-bulk-memory",
+        "--enable-bulk-memory-opt",
+        "--enable-mutable-globals",
+        "--enable-sign-ext",
+        "--enable-nontrapping-float-to-int",
+        "--enable-reference-types",
+        "--enable-multivalue",
+        "--enable-extended-const",
+        "--enable-call-indirect-overlong",
+        "--enable-simd",
+    ]
+    .iter()
+    .map(|option| (*option).to_owned())
+    .collect()
+}
+
+/// `wasm-opt -Oz` post-pass. Binaryen is not a project dependency: a missing
+/// `wasm-opt` keeps the built file (only the size is reported).
+fn optimize_wasm(root: &Path, path: &Path) -> Result<(), String> {
+    let before = fs::metadata(path)
+        .map_err(|e| format!("{}: {e}", path.display()))?
+        .len();
+    if !in_path("wasm-opt") {
+        println!(
+            "==> wasm-opt not found, keeping {} ({before} bytes); install binaryen to shrink it",
+            path.display()
+        );
+        return Ok(());
+    }
+    let temp = path.with_extension("opt.wasm");
+    let mut options = wasm_opt_args();
+    let input = path.to_string_lossy().into_owned();
+    let output = temp.to_string_lossy().into_owned();
+    options.extend([input, "-o".to_owned(), output]);
+    run_env("wasm-opt", &options, root, &[])?;
+    let after = fs::metadata(&temp)
+        .map_err(|e| format!("{}: {e}", temp.display()))?
+        .len();
+    if after == 0 {
+        let _ = fs::remove_file(&temp);
+        return Err(format!("wasm-opt produced an empty {}", temp.display()));
+    }
+    if after >= before {
+        // 输出没有变小：保留原文件，manifest 记录的仍是 wasm-bindgen 的产物。
+        let _ = fs::remove_file(&temp);
+        println!("==> wasm-opt -Oz: no size win, keeping {before} bytes");
+        return Ok(());
+    }
+    fs::rename(&temp, path).map_err(|e| format!("{}: {e}", path.display()))?;
+    println!(
+        "==> wasm-opt -Oz: {before} -> {after} bytes (-{}%)",
+        (before - after) * 100 / before
+    );
     Ok(())
 }
 

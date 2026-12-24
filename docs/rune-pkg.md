@@ -43,7 +43,9 @@ of the installed invocation.
 `cargo pkg wasm` produces a loadable wasm-bindgen package. The checked-in
 `packaging/web/index.html` only boots the wasm module and does not create a canvas
 or application entry yet, so `dist/web/` is not a runnable UI until a Web host is
-wired in.
+wired in. When `wasm-opt` (Binaryen) is on `PATH`, `<lib>_bg.wasm` is then shrunk
+with `wasm-opt -Oz` (23.7 MB → 21.7 MB on the current app); without it the bindgen
+output is kept and only its size is reported.
 
 `cargo rune-pkg init` is scaffolding, not a packaging step: it generates a minimal
 `rune.toml`, a `packaging/` directory, `.cargo/config.toml` (Windows static CRT plus

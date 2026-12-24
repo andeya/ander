@@ -855,7 +855,7 @@ fn load_config_defaults_to_cargo_and_reads_rune_toml() {
     assert_eq!(cfg.name, "Demo App");
     assert_eq!(cfg.bin, "demo-bin");
     assert_eq!(cfg.out_dir, "out");
-    assert!(cfg.web.assets.is_empty());
+    assert_eq!(cfg.web.assets, Vec::<String>::new());
 
     fs::write(
         root.join("rune.toml"),
@@ -863,7 +863,10 @@ fn load_config_defaults_to_cargo_and_reads_rune_toml() {
     )
     .unwrap();
     let cfg = load_config(&root).expect("web assets are recognized");
-    assert_eq!(cfg.web.assets, ["packaging/web/sw.js", "packaging/web/icons"]);
+    assert_eq!(
+        cfg.web.assets,
+        ["packaging/web/sw.js", "packaging/web/icons"]
+    );
 
     let _ = fs::remove_dir_all(&root);
 }
@@ -1437,6 +1440,20 @@ fn layout_refuses_to_clobber_a_foreign_directory() {
     assert!(!layout.dir().join("keep.txt").exists());
     assert!(layout.dir().is_dir());
     let _ = fs::remove_dir_all(root);
+}
+
+#[test]
+fn wasm_opt_args_enable_only_target_features() {
+    let args = wasm_opt_args();
+    assert_eq!(args[0], "-Oz", "{args:?}");
+    // binaryen 默认只开 sign-ext/mutable-globals，读 rustc 的 bulk-memory 模块会校验失败
+    assert!(args.iter().any(|a| a == "--enable-bulk-memory"), "{args:?}");
+    // `--all-features` 会让 binaryen 产出浏览器无法编译的编码
+    assert!(!args.iter().any(|a| a == "--all-features"), "{args:?}");
+    // 每个特性都在 binaryen 123+ 中存在（更老的版本会以 Unknown option 退出）
+    for flag in args.iter().skip(1) {
+        assert!(flag.starts_with("--enable-"), "{args:?}");
+    }
 }
 
 #[test]
