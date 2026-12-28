@@ -43,6 +43,9 @@ pub(crate) struct Config {
     /// Artifact root directory (from `[bundle] out_dir`, default `dist`); each
     /// platform lives in a fixed subdirectory of it.
     pub(crate) out_dir: String,
+    /// `[bundle] min_macos`; when set, exported as `MACOSX_DEPLOYMENT_TARGET`
+    /// for packaging so the binary matches the plist's minimum system version.
+    pub(crate) min_macos: String,
     pub(crate) version: String,
     pub(crate) ios: IosConfig,
     pub(crate) web: WebConfig,
@@ -92,6 +95,17 @@ pub(crate) struct AndroidConfig {
     /// `[android] manifest` (upstream's field); empty means upstream's default,
     /// `<crate>/AndroidManifest.xml`.
     pub(crate) manifest: String,
+    /// `[android] abis`: more than one entry runs one build per ABI so each gets
+    /// its own bindgen target environment.
+    pub(crate) abis: Vec<String>,
+    /// Release-build `--strip` value (`none`/`debuginfo`/`symbols`); empty adds
+    /// nothing and leaves Rune's default.
+    pub(crate) strip: String,
+    /// Release-build `--compress-native-libs`; off by default.
+    pub(crate) compress_native_libs: bool,
+    /// `[android] min_sdk`: the clang target API level used for bindgen; also read
+    /// by upstream `rune android build`. `None` falls back to the manifest.
+    pub(crate) min_sdk: Option<u32>,
 }
 
 pub(crate) struct LinuxConfig {
@@ -131,6 +145,7 @@ impl Config {
         lib: String,
         bin: String,
         inspect_port: u16,
+        min_sdk: Option<u32>,
     ) -> Self {
         let windows = WindowsConfig::default();
         let bundle_id = table_key(rune, "bundle", "id").unwrap_or_default();
@@ -139,6 +154,7 @@ impl Config {
             bin,
             bundle_id: bundle_id.clone(),
             out_dir: table_key(rune, "bundle", "out_dir").unwrap_or_else(|| "dist".to_string()),
+            min_macos: table_key(rune, "bundle", "min_macos").unwrap_or_default(),
             package,
             lib,
             version,
@@ -177,6 +193,13 @@ impl Config {
                 // The upstream table, not `[rune-pkg.android]`: `--inspect` must patch the
                 // same manifest `rune android build` would read.
                 manifest: table_key(rune, "android", "manifest").unwrap_or_default(),
+                abis: table_array(rune, "android", "abis").unwrap_or_default(),
+                strip: table_key(rune, "rune-pkg.android", "strip").unwrap_or_default(),
+                compress_native_libs: table_bool(rune, "rune-pkg.android", "compress_native_libs")
+                    .ok()
+                    .flatten()
+                    .unwrap_or(false),
+                min_sdk,
             },
             linux: LinuxConfig {
                 id: text_or(
@@ -210,6 +233,9 @@ impl Config {
     }
 }
 
+/// Upstream's Cargo-level Android table, lower precedence than `rune.toml`'s `[android]`.
+const CARGO_ANDROID_METADATA: &str = "package.metadata.rune.android";
+
 pub(crate) fn load_config(root: &Path) -> Result<Config, String> {
     let cargo =
         fs::read_to_string(root.join("Cargo.toml")).map_err(|e| format!("Cargo.toml: {e}"))?;
@@ -227,16 +253,37 @@ pub(crate) fn load_config(root: &Path) -> Result<Config, String> {
     let bin = table_key(&rune, "bundle", "bin")
         .unwrap_or_else(|| first_bin_name(&cargo).unwrap_or_else(|| package.clone()));
     // Validation already rejected a bad value; an absent key keeps the default.
-    let inspect_port =
-        table_port(&rune, "rune-pkg.dev", "inspect_port")?.unwrap_or(DEFAULT_INSPECT_PORT);
-    Ok(Config::load(
-        &rune,
-        package,
-        version,
-        lib,
-        bin,
-        inspect_port,
-    ))
+    let inspect_port = table_port(&rune, "rune-pkg.dev", "inspect_port")
+        .map_err(|err| format!("rune.toml: {err}"))?
+        .unwrap_or(DEFAULT_INSPECT_PORT);
+    let min_sdk = table_positive_u32(&rune, "android", "min_sdk")
+        .map_err(|err| format!("rune.toml: {err}"))?;
+    let mut cfg = Config::load(&rune, package, version, lib, bin, inspect_port, min_sdk);
+    // `rune android build` itself merges `[package.metadata.rune.android]` under
+    // `rune.toml`'s `[android]`. The ABI loop and the bindgen clang target are decided
+    // before that command runs, so the same merge happens here: file values in
+    // `rune.toml` win, Cargo metadata fills the gaps.
+    if cfg.android.manifest.is_empty() {
+        cfg.android.manifest =
+            table_key(&cargo, CARGO_ANDROID_METADATA, "manifest").unwrap_or_default();
+    }
+    if cfg.android.abis.is_empty() {
+        cfg.android.abis = table_array(&cargo, CARGO_ANDROID_METADATA, "abis").unwrap_or_default();
+    }
+    cfg.android.min_sdk =
+        cfg.android.min_sdk.or(
+            table_positive_u32(&cargo, CARGO_ANDROID_METADATA, "min_sdk")
+                .map_err(|err| format!("Cargo.toml: {err}"))?,
+        );
+    // Upstream builds each distinct ABI once; a duplicated entry must not loop twice.
+    let mut abis: Vec<String> = Vec::with_capacity(cfg.android.abis.len());
+    for abi in std::mem::take(&mut cfg.android.abis) {
+        if !abis.contains(&abi) {
+            abis.push(abi);
+        }
+    }
+    cfg.android.abis = abis;
+    Ok(cfg)
 }
 
 /// The allowed `[rune-pkg*]` tables and keys; out-of-table and unknown keys both
@@ -250,7 +297,10 @@ const SCHEMA: &[(&str, &[&str])] = &[
         &["source", "mac", "android", "ios", "runtime"],
     ),
     ("rune-pkg.windows", &["icon", "manifest"]),
-    ("rune-pkg.android", &["sources"]),
+    (
+        "rune-pkg.android",
+        &["sources", "strip", "compress_native_libs"],
+    ),
     ("rune-pkg.linux", &["id", "icon", "category"]),
     ("rune-pkg.verify", &["scenes", "size", "golden"]),
     ("rune-pkg.dev", &["sim", "avd", "inspect_port"]),
@@ -334,13 +384,23 @@ pub(crate) fn validate_rune_pkg(text: &str) -> Result<(), String> {
             ));
         }
     }
-    table_port(text, "rune-pkg.dev", "inspect_port")?;
+    table_port(text, "rune-pkg.dev", "inspect_port").map_err(|err| format!("rune.toml: {err}"))?;
+    if let Some(strip) = table_key(text, "rune-pkg.android", "strip")
+        && !matches!(strip.as_str(), "none" | "debuginfo" | "symbols")
+    {
+        return Err(format!(
+            "rune.toml: [rune-pkg.android] strip = \"{strip}\" must be none, debuginfo, or symbols"
+        ));
+    }
+    table_bool(text, "rune-pkg.android", "compress_native_libs")
+        .map_err(|err| format!("rune.toml: {err}"))?;
     Ok(())
 }
 
-/// A bare integer 1..=65535 in `[table]`; a wrong type is an error rather than a
-/// silent fallback to the default, so a typo cannot move the inspect tunnel.
-pub(crate) fn table_port(text: &str, table: &str, key: &str) -> Result<Option<u16>, String> {
+/// Raw value text of `key` in `[table]`, with a trailing comment cut; `None` when
+/// the table or the key is absent. Typed parsers below reject a present but
+/// malformed value, so a typo never silently falls back to the default.
+fn table_raw<'a>(text: &'a str, table: &str, key: &str) -> Option<&'a str> {
     let mut section = String::new();
     for line in text.lines() {
         let trimmed = line.trim();
@@ -354,19 +414,58 @@ pub(crate) fn table_port(text: &str, table: &str, key: &str) -> Result<Option<u1
         let Some((name, value)) = trimmed.split_once('=') else {
             continue;
         };
-        if name.trim() != key {
-            continue;
+        if name.trim() == key {
+            return Some(value.split('#').next().unwrap_or_default().trim());
         }
-        let raw = value.split('#').next().unwrap_or_default().trim();
-        let port = raw.parse::<u16>().ok().filter(|port| *port > 0);
-        return match port {
-            Some(port) => Ok(Some(port)),
-            None => Err(format!(
-                "rune.toml: [{table}] {key} must be an integer 1..=65535, got `{raw}`"
-            )),
-        };
     }
-    Ok(None)
+    None
+}
+
+/// A TOML boolean in `[table]`; anything else is an error naming the key, so a
+/// typo cannot silently turn a packaging flag off.
+pub(crate) fn table_bool(text: &str, table: &str, key: &str) -> Result<Option<bool>, String> {
+    let Some(raw) = table_raw(text, table, key) else {
+        return Ok(None);
+    };
+    match raw {
+        "true" => Ok(Some(true)),
+        "false" => Ok(Some(false)),
+        other => Err(format!(
+            "[{table}] {key} must be true or false, got `{other}`"
+        )),
+    }
+}
+
+/// A bare integer 1..=65535 in `[table]`; a wrong type is an error rather than a
+/// silent fallback to the default, so a typo cannot move the inspect tunnel.
+pub(crate) fn table_port(text: &str, table: &str, key: &str) -> Result<Option<u16>, String> {
+    let Some(raw) = table_raw(text, table, key) else {
+        return Ok(None);
+    };
+    match raw.parse::<u16>().ok().filter(|port| *port > 0) {
+        Some(port) => Ok(Some(port)),
+        None => Err(format!(
+            "[{table}] {key} must be an integer 1..=65535, got `{raw}`"
+        )),
+    }
+}
+
+/// A bare positive integer in `[table]`; a wrong type is an error rather than a
+/// silent fallback to the default, so a typo cannot pick a wrong clang API level.
+pub(crate) fn table_positive_u32(
+    text: &str,
+    table: &str,
+    key: &str,
+) -> Result<Option<u32>, String> {
+    let Some(raw) = table_raw(text, table, key) else {
+        return Ok(None);
+    };
+    match raw.parse::<u32>().ok().filter(|value| *value > 0) {
+        Some(value) => Ok(Some(value)),
+        None => Err(format!(
+            "[{table}] {key} must be a positive integer, got `{raw}`"
+        )),
+    }
 }
 
 /// `[table]` / `[[array-of-tables]]`, with an optional trailing comment, -> `table`.

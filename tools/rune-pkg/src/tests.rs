@@ -1245,6 +1245,68 @@ fn android_release_and_debug_map_to_upstream_flags() {
 }
 
 #[test]
+fn android_release_flags_follow_config_unless_passed_explicitly() {
+    let android = AndroidConfig {
+        sources: Vec::new(),
+        manifest: String::new(),
+        abis: Vec::new(),
+        strip: "symbols".into(),
+        compress_native_libs: true,
+        min_sdk: None,
+    };
+    let mut cmd = Vec::new();
+    append_release_flags(&mut cmd, &[], &android, Profile::Release);
+    assert_eq!(cmd, ["--strip=symbols", "--compress-native-libs"]);
+
+    let mut cmd = Vec::new();
+    append_release_flags(
+        &mut cmd,
+        &["--strip=none".into(), "--compact".into()],
+        &android,
+        Profile::Release,
+    );
+    assert!(cmd.is_empty(), "explicit flags win: {cmd:?}");
+
+    let mut cmd = Vec::new();
+    append_release_flags(
+        &mut cmd,
+        &["--keep-debug-symbols".into()],
+        &android,
+        Profile::Release,
+    );
+    assert_eq!(
+        cmd,
+        ["--compress-native-libs"],
+        "keep-debug-symbols replaces the strip but still compresses"
+    );
+
+    let mut cmd = Vec::new();
+    append_release_flags(&mut cmd, &[], &android, Profile::Debug);
+    assert!(cmd.is_empty(), "debug builds keep symbols: {cmd:?}");
+}
+
+#[test]
+fn android_config_parses_abis_strip_and_compress() {
+    let root = test_project("android-config");
+    fs::write(
+        root.join("rune.toml"),
+        "[bundle]\nmin_macos = \"13.0\"\n\n[android]\nabis = [\"arm64-v8a\", \"armeabi-v7a\"]\n\n\
+         [rune-pkg.android]\nstrip = \"symbols\"\ncompress_native_libs = true\n",
+    )
+    .unwrap();
+    let cfg = load_config(&root).unwrap();
+    assert_eq!(cfg.min_macos, "13.0");
+    assert_eq!(cfg.android.abis, ["arm64-v8a", "armeabi-v7a"]);
+    assert_eq!(cfg.android.strip, "symbols");
+    assert!(cfg.android.compress_native_libs);
+    let envs = deployment_target_env(&cfg);
+    if env::var_os("MACOSX_DEPLOYMENT_TARGET").is_none() {
+        assert_eq!(envs, vec![("MACOSX_DEPLOYMENT_TARGET", "13.0".to_string())]);
+    }
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
 fn size_report_reads_profile_and_artifacts() {
     let cargo =
         "[profile.release]\nlto = \"thin\"\nstrip = \"symbols\"\n\n[profile.dev]\nopt-level = 1\n";
@@ -1563,7 +1625,10 @@ fn init_scaffolds_a_rune_app_and_keeps_existing_files() {
         cargo_config.contains("pkg = \"rune-pkg\""),
         "{cargo_config}"
     );
-    assert!(!cargo_config.contains("pkg-init"), "{cargo_config}");
+    assert!(
+        cargo_config.contains("pkg-init = \"pkg init\""),
+        "{cargo_config}"
+    );
     let png = fs::read(root.join("assets/icon-1024.png")).unwrap();
     assert_eq!(&png[..8], b"\x89PNG\r\n\x1a\n");
     let icns = fs::read(root.join("packaging/macos/AppIcon.icns")).unwrap();
@@ -1731,7 +1796,12 @@ offline = true
         1,
         "{merged}"
     );
-    assert!(!merged.contains("pkg-init"), "{merged}");
+    assert!(merged.contains("pkg-init = \"pkg init\""), "{merged}");
+    assert!(
+        merged.contains("pkg-android-run = \"pkg android run\""),
+        "{merged}"
+    );
+    assert!(merged.contains("pkg-dev = \"pkg dev\""), "{merged}");
 
     // Re-running must be a no-op, and --force must not turn this user-owned file
     // back into a generated template.
@@ -2406,6 +2476,28 @@ fn android_sources_are_forwarded_in_config_order() {
 fn rune_pkg_android_sources_parse_and_are_validated() {
     assert!(validate_rune_pkg("[rune-pkg.android]\nsources = [\"android/src\"]\n").is_ok());
     assert!(validate_rune_pkg("[rune-pkg.android]\nsource = \"android/src\"\n").is_err());
+    assert!(
+        validate_rune_pkg("[rune-pkg.android]\nstrip = \"symbols\"\ncompress_native_libs = true\n")
+            .is_ok()
+    );
+    assert!(validate_rune_pkg("[rune-pkg.android]\nstrip = \"all\"\n").is_err());
+    assert!(validate_rune_pkg("[rune-pkg.android]\ncompress_native_libs = \"yes\"\n").is_err());
+    assert_eq!(
+        table_bool(
+            "[rune-pkg.android]\ncompress_native_libs = true # size\n",
+            "rune-pkg.android",
+            "compress_native_libs"
+        ),
+        Ok(Some(true))
+    );
+    assert_eq!(
+        table_bool(
+            "[rune-pkg.android]\nsources = []\n",
+            "rune-pkg.android",
+            "compress_native_libs"
+        ),
+        Ok(None)
+    );
     let text = "[rune-pkg.android]\nsources = [\n    \"android/src\",\n    \"shared/kotlin\",\n]\n";
     assert_eq!(
         table_array(text, "rune-pkg.android", "sources"),

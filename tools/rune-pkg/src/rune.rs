@@ -443,10 +443,20 @@ pub(crate) fn help_lists(help: &str, flag: &str) -> bool {
 /// `--dry-run` reaches upstream unchanged (its dry run prints the real plan), but the CLI
 /// itself is never installed on that path.
 pub(crate) fn rune(root: &Path, args: &[String], envs: &[(&str, String)]) -> Result<(), String> {
+    rune_with_env(root, args, envs, &[])
+}
+
+/// Like [`rune`], with inherited variables removed for the child.
+pub(crate) fn rune_with_env(
+    root: &Path,
+    args: &[String],
+    envs: &[(&str, String)],
+    remove: &[&str],
+) -> Result<(), String> {
     let bin = if has_exact_flag(args, "--dry-run") {
         rune_cli_installed(root)?
     } else {
         rune_cli(root)?
     };
-    run_env(&bin.to_string_lossy(), args, root, envs)
+    run_env_with(&bin.to_string_lossy(), args, root, envs, remove)
 }

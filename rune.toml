@@ -1,5 +1,7 @@
-# Rune 官方 CLI 的打包配置。`cargo pkg` 只转发，不重复这里的一切。
+# Rune 官方 CLI 的打包配置：字段只有 Rune 一个来源，`cargo pkg` 不复制默认值，只做转发。
 # 读取者：`rune bundle`（[bundle]）与 `rune android build`（[android]）。
+# `cargo pkg` 另外读 `[bundle] min_macos`（导出 MACOSX_DEPLOYMENT_TARGET）与
+# `[android] abis/manifest/min_sdk`（按 ABI 拆分构建、推导 bindgen 的 clang 目标）。
 
 [bundle]
 bin = "ander"

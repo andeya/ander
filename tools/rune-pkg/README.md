@@ -17,11 +17,26 @@ Zero third-party dependencies (no serde/clap/anyhow), single-file binary.
 | Windows | `windows [--target TRIPLE]` | `windows/*.zip`, `windows/*-setup.exe` | Windows, or any host with `cargo-xwin` and the rustup target |
 | Linux | `linux [--target TRIPLE] [--format FMT]` | `linux/*.deb` by default; other formats pass through to Rune | Linux natively; elsewhere `cargo-zigbuild` plus zig from `ZIG`, PATH, or Python `ziglang` |
 | iOS | `ios` | `ios/<Name>.xcframework` (or `lib/`), `Template/`, `.zip` | macOS, rustup iOS targets, and Xcode for the xcframework |
-| Android | `android [--abi ABI]` | `android/*.apk` | SDK/NDK/JDK, rustup Android targets, and Kotlin from `KOTLIN_HOME` or Android Studio |
+| Android | `android [--abi ABI]` | `android/*.apk` | SDK/NDK/JDK discovered from exported vars or standard install locations, rustup Android targets, and Kotlin from `KOTLIN_HOME` or Android Studio |
 | Web (wasm32) | `wasm` (config alias `web`) | `web/index.html`, `<lib>.js`, `<lib>_bg.wasm`, optional `fonts/` | rustup `wasm32-unknown-unknown` and a `wasm-bindgen-cli` matching `Cargo.lock` |
 
 `ios` and `wasm` forward `-F`/`--features`, `--features=...`, and
 `--no-default-features` to their `cargo build`, preserving order and comma lists.
+
+Android builds fill unset `ANDROID_HOME`, `ANDROID_NDK_HOME`, and `JAVA_HOME` from the
+standard SDK/Android Studio locations, put `JAVA_HOME/bin` first on `PATH`, and derive
+`CXX_<target>` from the NDK (upstream sets `CC_<target>`/`AR_<target>` itself). When
+`[android] abis` lists more than one ABI and the command has no `--abi`/`--split-per-abi`,
+each ABI runs in its own `rune android build --abi=<abi>` invocation so bindgen gets the
+right sysroot per target. Crates with a `bindgen` dependency also get `LIBCLANG_PATH` and
+`BINDGEN_EXTRA_CLANG_ARGS`; the clang API level follows CLI `--min-sdk`, then `[android]
+min_sdk` in `rune.toml`, then `[package.metadata.rune.android] min_sdk` in `Cargo.toml`,
+then the manifest's `minSdkVersion`, then Rune's default 26. `abis` and `manifest` follow
+the same order, so the ABI loop and the clang target match the values `rune android build`
+resolves itself. A cached `rquickjs-sys` build-script directory is cleared when those
+arguments change (not with an explicit `--target-dir`), in either Cargo build-directory
+layout. `sccache` as `RUSTC_WRAPPER` is removed for the Android child process because
+`cc` hands the NDK compiler to it. Exported values always win.
 
 The Web command produces a loadable wasm-bindgen package; the host page must provide
 the canvas/application entry. The default template only boots the wasm module, so
@@ -112,9 +127,10 @@ comments, and values are preserved. `init` only adds the missing
 `-C target-feature=+crt-static` pair and missing alias keys; an existing alias always
 wins, and `--force` does not rewrite this file. A `rustflags` string is rejected rather
 than guessed at, because splitting it safely is impossible; a `rustflags` array that
-contains a comment is likewise rejected rather than reflowed. The generated aliases omit
-`pkg-init` (init is one-time; use `cargo pkg init` or `cargo rune-pkg init`) and the
-app-specific `snap`/`layout`/`scenes` shortcuts.
+contains a comment is likewise rejected rather than reflowed. The generated aliases cover
+every generic command — including `pkg-init`, `pkg-dev`, `pkg-headless`, `pkg-inspect`,
+`pkg-android-run`, and `pkg-ios-run` — and omit the app-specific `snap`/`layout`/`scenes`
+shortcuts.
 
 ## Config schema
 
@@ -123,8 +139,8 @@ are fixed by table:
 
 | Table | Read by | Responsibility |
 |---|---|---|
-| `[bundle]` | `rune bundle` | upstream fields such as package name/bin/id/format/icon; this tool only takes `name`, `bin`, `out_dir` |
-| `[android]` | `rune android build` | upstream fields such as manifest/res/ABI |
+| `[bundle]` | `rune bundle` | upstream fields such as package name/bin/id/format/icon; this tool takes `name`, `bin`, `out_dir`, and exports `min_macos` as `MACOSX_DEPLOYMENT_TARGET` for `mac` when unset |
+| `[android]` | `rune android build` | upstream fields such as manifest/res/ABI; `rune-pkg` reads `abis`, `manifest`, and `min_sdk` (falling back to `[package.metadata.rune.android]` in `Cargo.toml`) for the ABI loop and the bindgen target |
 | `[rune-pkg]` | `cargo-rune-pkg` | platform orchestration |
 | `[rune-pkg.*]` | `cargo-rune-pkg` | project glue (templates, icons, verification, local dev defaults) |
 
@@ -173,6 +189,8 @@ The template's `./%LIB%.js` entry (or the legacy `./ander.js`) is replaced with
 | Key | Default | Meaning |
 |---|---|---|
 | `sources` | `[]` | extra Kotlin source roots or files, each forwarded as `rune android build --source <path>`; paths are relative to the project root |
+| `strip` | empty | `none`/`debuginfo`/`symbols`; release packages add `--strip=<value>` unless the command passes `--strip` or `--keep-debug-symbols` |
+| `compress_native_libs` | `false` | release packages add `--compress-native-libs` unless the command passes `--compress-native-libs` or `--compact` |
 
 ### `[rune-pkg.linux]`
 
@@ -353,8 +371,8 @@ included), and `--settle SECS` delays the capture for a first frame or a network
 fetch. It needs no device-side file and no shell redirect, so the path is safe on
 every host. When `Cargo.lock` contains `bindgen`, Android and iOS builds also get
 a host `LIBCLANG_PATH` (Xcode or `llvm-config`) and `BINDGEN_EXTRA_CLANG_ARGS`
-(the selected NDK ABI sysroot, or the Apple SDK); exported values win, and a
-multi-ABI Android build leaves the target flags to the caller.
+(the selected NDK ABI sysroot, or the Apple SDK); exported values win, and
+multi-ABI Android builds run one invocation per ABI so each gets its own target flags.
 
 Every command that compiles accepts `-F/--features` and `--no-default-features`;
 every command that runs tools or writes files accepts `--dry-run`. Packaging

@@ -100,8 +100,9 @@ fn template(pkg: &str) -> String {
     out
 }
 
-/// `init` is one-time, so it deliberately has no `pkg-init` alias; app-specific
-/// headless shortcuts (`snap`/`layout`/`scenes`) are not generic Rune flags.
+/// Every generic `rune-pkg` command gets an alias; app-specific headless
+/// shortcuts (`snap`/`layout`/`scenes`) are not generic Rune flags and stay
+/// project-owned.
 fn alias_entries(pkg: &str) -> Vec<(&'static str, String)> {
     vec![
         ("pkg", pkg.to_string()),
@@ -112,11 +113,17 @@ fn alias_entries(pkg: &str) -> Vec<(&'static str, String)> {
         ("pkg-ios", "pkg ios".into()),
         ("pkg-wasm", "pkg wasm".into()),
         ("pkg-all", "pkg all".into()),
+        ("pkg-init", "pkg init".into()),
         ("pkg-version", "pkg version".into()),
         ("pkg-doctor", "pkg doctor".into()),
         ("pkg-icons", "pkg icons".into()),
         ("pkg-verify", "pkg verify".into()),
         ("pkg-size", "pkg size".into()),
+        ("pkg-dev", "pkg dev".into()),
+        ("pkg-headless", "pkg headless".into()),
+        ("pkg-inspect", "pkg inspect".into()),
+        ("pkg-android-run", "pkg android run".into()),
+        ("pkg-ios-run", "pkg ios run".into()),
     ]
 }
 

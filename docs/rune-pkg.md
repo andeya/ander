@@ -128,7 +128,9 @@ each of these directories. `dist/manifest.json` is the summary written by
 ## Boundaries of the platform scripts
 
 - `[bundle]` / `[android]` belong to the official Rune CLI; rune-pkg only reads
-  `name`, `bin`, and `out_dir`.
+  `name`, `bin`, `out_dir`, `min_macos`, and `[android]` `abis`/`manifest`/`min_sdk`
+  (the ABI loop and the bindgen clang target need them before `rune android build`
+  resolves the same values itself).
 - Filenames inside each platform keep the upstream convention; rune-pkg does not
   rename `.app`, `.deb`, or `.apk` files, to avoid breaking signatures and
   installers.

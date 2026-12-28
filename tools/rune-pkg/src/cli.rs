@@ -24,6 +24,17 @@ pub(crate) fn has_exact_flag(args: &[String], flag: &str) -> bool {
     args.iter().any(|arg| arg == flag)
 }
 
+/// A flag is present in either `--flag value` or `--flag=value` form.
+#[must_use]
+pub(crate) fn has_flag(args: &[String], flag: &str) -> bool {
+    args.iter().any(|arg| {
+        arg == flag
+            || arg
+                .strip_prefix(flag)
+                .is_some_and(|rest| rest.starts_with('='))
+    })
+}
+
 pub(crate) fn profile_of(args: &[String]) -> Result<Profile, String> {
     profile_or(args, Profile::Release)
 }

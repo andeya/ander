@@ -59,11 +59,11 @@ pub(crate) fn single_abi(args: &[String]) -> Option<String> {
 /// Environment for one Android target: libclang plus the NDK sysroot include paths.
 /// An already exported `LIBCLANG_PATH`/`BINDGEN_EXTRA_CLANG_ARGS` wins, so a CI image
 /// with an unusual layout stays in control.
-pub(crate) fn android_env(root: &Path, abi: &str) -> Vec<(&'static str, String)> {
+pub(crate) fn android_env(root: &Path, abi: &str, min_sdk: u32) -> Vec<(&'static str, String)> {
     if !project_uses_bindgen(root) {
         return Vec::new();
     }
-    let Some(target) = android_target(abi) else {
+    let Some((clang, include)) = android_clang_target(abi) else {
         return Vec::new();
     };
     let mut envs = Vec::new();
@@ -79,11 +79,11 @@ pub(crate) fn android_env(root: &Path, abi: &str) -> Vec<(&'static str, String)>
             .join(host)
             .join("sysroot");
         if sysroot.is_dir() {
-            let target_include = sysroot.join("usr/include").join(target);
+            let target_include = sysroot.join("usr/include").join(include);
             envs.push((
                 "BINDGEN_EXTRA_CLANG_ARGS",
                 format!(
-                    "--target={target} --sysroot={} -I{} -I{}",
+                    "--target={clang}{min_sdk} --sysroot={} -I{} -I{}",
                     sysroot.display(),
                     sysroot.join("usr/include").display(),
                     target_include.display()
@@ -92,6 +92,24 @@ pub(crate) fn android_env(root: &Path, abi: &str) -> Vec<(&'static str, String)>
         }
     }
     envs
+}
+
+/// The clang target triple (without the API level) and the sysroot include
+/// directory name for an Android ABI. 32-bit ARM differs in both: clang spells
+/// the triple `armv7a-linux-androideabi` while the sysroot directory is
+/// `arm-linux-androideabi`.
+pub(crate) fn android_clang_target(abi: &str) -> Option<(&'static str, &'static str)> {
+    Some(match abi {
+        "arm64-v8a" | "aarch64" | "aarch64-linux-android" => {
+            ("aarch64-linux-android", "aarch64-linux-android")
+        }
+        "armeabi-v7a" | "armv7" | "armv7-linux-androideabi" => {
+            ("armv7a-linux-androideabi", "arm-linux-androideabi")
+        }
+        "x86_64" | "x86_64-linux-android" => ("x86_64-linux-android", "x86_64-linux-android"),
+        "x86" | "i686" | "i686-linux-android" => ("i686-linux-android", "i686-linux-android"),
+        _ => return None,
+    })
 }
 
 /// Environment for one iOS target; `sdk` is `iphoneos` or `iphonesimulator`. Clang only
@@ -116,8 +134,13 @@ pub(crate) fn ios_env(root: &Path, target: &str, sdk: &str) -> Vec<(&'static str
     envs
 }
 
-fn ndk() -> Option<PathBuf> {
-    for key in ["NDK_HOME", "ANDROID_NDK_HOME"] {
+pub(crate) fn ndk() -> Option<PathBuf> {
+    for key in [
+        "ANDROID_NDK_LATEST_HOME",
+        "ANDROID_NDK_HOME",
+        "NDK_HOME",
+        "ANDROID_NDK_ROOT",
+    ] {
         if let Some(dir) = env::var_os(key).map(PathBuf::from)
             && dir.is_dir()
         {
@@ -131,13 +154,14 @@ fn ndk() -> Option<PathBuf> {
     if let Some(home) = env::var_os("HOME").map(PathBuf::from) {
         sdk_roots.push(home.join("Library/Android/sdk"));
         sdk_roots.push(home.join("Android/Sdk"));
+        sdk_roots.push(home.join("Android/sdk"));
     }
     sdk_roots
         .into_iter()
         .find_map(|sdk| newest_version_dir(&sdk.join("ndk")))
 }
 
-fn ndk_host() -> Option<&'static str> {
+pub(crate) fn ndk_host() -> Option<&'static str> {
     Some(match std::env::consts::OS {
         "macos" => "darwin-x86_64",
         "linux" => "linux-x86_64",
@@ -193,7 +217,7 @@ fn llvm_config_libdir() -> Option<PathBuf> {
 
 /// Newest `llvm-*`/`<major.rs>` directory under a root: version components compare
 /// numerically (`llvm-9` loses to `llvm-18`, where lexicographic order says otherwise).
-fn newest_version_dir(root: &Path) -> Option<PathBuf> {
+pub(crate) fn newest_version_dir(root: &Path) -> Option<PathBuf> {
     let entries = fs::read_dir(root).ok()?;
     let mut best: Option<(Vec<u64>, PathBuf)> = None;
     for entry in entries.flatten() {
@@ -260,6 +284,27 @@ mod tests {
             None
         );
         assert_eq!(single_abi(&args(&["--debug"])), None);
+    }
+
+    #[test]
+    fn android_clang_targets_match_the_ndk_sysroot_directories() {
+        assert_eq!(
+            android_clang_target("arm64-v8a"),
+            Some(("aarch64-linux-android", "aarch64-linux-android"))
+        );
+        assert_eq!(
+            android_clang_target("armeabi-v7a"),
+            Some(("armv7a-linux-androideabi", "arm-linux-androideabi"))
+        );
+        assert_eq!(
+            android_clang_target("x86_64"),
+            Some(("x86_64-linux-android", "x86_64-linux-android"))
+        );
+        assert_eq!(
+            android_clang_target("x86"),
+            Some(("i686-linux-android", "i686-linux-android"))
+        );
+        assert_eq!(android_clang_target("riscv64"), None);
     }
 
     #[test]

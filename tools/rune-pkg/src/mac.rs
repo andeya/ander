@@ -91,17 +91,19 @@ fn parse_mac_with(root: &Path, cfg: &Config, args: &[String]) -> Result<MacArgs,
     Ok(parsed)
 }
 
-/// A flag is present in either `--flag value` or `--flag=value` form.
-pub(crate) fn has_flag(argv: &[String], flag: &str) -> bool {
-    argv.iter().any(|arg| {
-        arg == flag
-            || arg
-                .strip_prefix(flag)
-                .is_some_and(|rest| rest.starts_with('='))
-    })
+/// `[bundle] min_macos` must match the binary's `LC_BUILD_VERSION`, which comes from
+/// `MACOSX_DEPLOYMENT_TARGET` at compile time; exported values win.
+pub(crate) fn deployment_target_env(cfg: &Config) -> Vec<(&'static str, String)> {
+    if cfg.min_macos.is_empty()
+        || std::env::var_os("MACOSX_DEPLOYMENT_TARGET").is_some_and(|value| !value.is_empty())
+    {
+        return Vec::new();
+    }
+    vec![("MACOSX_DEPLOYMENT_TARGET", cfg.min_macos.clone())]
 }
 
 pub(crate) fn run_mac(root: &Path, parsed: &MacArgs) -> Result<(), String> {
+    let cfg = load_config(root)?;
     let mut argv = vec!["bundle".to_string()];
     argv.extend(parsed.passthrough.iter().cloned());
     if parsed.debug {
@@ -120,11 +122,11 @@ pub(crate) fn run_mac(root: &Path, parsed: &MacArgs) -> Result<(), String> {
         argv.push("--build-version".to_string());
         argv.push(version_code(&cargo_version(root)?)?.to_string());
     }
-    rune(root, &argv, &[])?;
+    let envs = deployment_target_env(&cfg);
+    rune(root, &argv, &envs)?;
     if parsed.dmg {
         let arch = mac_arch(parsed.target.as_deref())?;
         if parsed.dry_run {
-            let cfg = load_config(root)?;
             println!(
                 "would write: {} (drag-to-install image of {}.app)",
                 parsed

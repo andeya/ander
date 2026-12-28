@@ -394,6 +394,14 @@ pub(crate) fn android_run(root: &Path, args: &[String]) -> Result<(), String> {
         return Ok(());
     }
 
+    let custom_target_dir = required_value(&forwarded, "--target-dir")?.is_some();
+    let remove: &[&str] = if remove_sccache_wrapper() {
+        &["RUSTC_WRAPPER"]
+    } else {
+        &[]
+    };
+    // Discover the host toolchain and API level once; the rebuild loop only rebuilds.
+    let env = AndroidEnv::discover(root, &cfg, &forwarded, false)?;
     let mut first = true;
     loop {
         if !first {
@@ -402,11 +410,16 @@ pub(crate) fn android_run(root: &Path, args: &[String]) -> Result<(), String> {
                 .output();
         }
         first = false;
-        let mut envs = kotlin_env(root, false)?;
+        let envs = env.for_abi(abi.as_deref());
         if let Some(abi) = abi.as_deref() {
-            envs.extend(android_env(root, abi));
+            prepare_bindgen_cache(&envs, root, abi, profile.dir(), false, custom_target_dir)?;
         }
-        rune(root, &cmd, &envs)?;
+        rune_with_env(root, &cmd, &envs, remove)?;
+        if let Some(abi) = abi.as_deref()
+            && !custom_target_dir
+        {
+            record_bindgen_cache(&envs, root, abi, profile.dir())?;
+        }
         if let Some(capture) = &capture {
             settle(capture);
             crate::capture::android_screenshot(&adb, &serial, &capture.path, dry_run)?;

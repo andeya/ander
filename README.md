@@ -112,12 +112,19 @@ cargo pkg-wasm                          # = cargo pkg wasm         dist/web（wa
 cargo pkg-all                           # = cargo pkg all          默认四平台（不含 Linux / Web）
 
 # 维护
-cargo pkg init                          # 新应用：生成 rune.toml、packaging/、.cargo/config.toml 与默认图标
+cargo pkg-init                          # 新应用：生成 rune.toml、packaging/、.cargo/config.toml 与默认图标
 cargo pkg-doctor                        # 只读检查各平台外部工具与 Rust 目标，给出安装提示
 cargo pkg-version [X.Y.Z]               # 不带参数查版本；带参数同步 Cargo.toml / iOS / Android
 cargo pkg-icons                         # 从 assets/icon-1024.png 重生成各平台图标（需 macOS）
 cargo pkg-verify                        # cargo test + [rune-pkg.verify] 配置的场景快照
 cargo pkg size                          # release profile 与 dist/ 产物体积
+
+# 本地开发与设备循环
+cargo pkg-dev [--inspect]               # 宿主机热开发（rune dev）
+cargo pkg-headless --scene home         # 离屏出图 + 布局树
+cargo pkg-inspect hello                 # 查询运行中的 dev 会话
+cargo pkg-android-run                   # 构建、安装并启动 Android（可选 --inspect/--logs/--watch）
+cargo pkg-ios-run                       # 构建并启动 iOS 模拟器（可选 --inspect/--logs/--watch）
 
 # 需要单次改参数时用完整命令（六平台开关形状一致：[-o DIR] [--debug] [--dry-run]）
 cargo pkg mac     [--dmg] [-o DIR]
@@ -131,7 +138,7 @@ cargo pkg wasm    [-o DIR]
 `tools/rune-pkg` 是标准 Cargo 子命令 crate（package/binary 均为 `cargo-rune-pkg`）：
 `cargo install --path tools/rune-pkg` 后，任何项目无需 alias 直接 `cargo rune-pkg mac`；
 新项目先在应用 crate 根跑 `cargo rune-pkg init`，生成 `rune.toml`、`packaging/`、
-`.cargo/config.toml`（Windows 静态 CRT + 可选 `cargo pkg*` 别名）与可替换的默认图标。
+`.cargo/config.toml`（Windows 静态 CRT + 可选覆盖全部通用命令的 `cargo pkg*` 别名）与可替换的默认图标。
 本仓库的 `cargo pkg` / `cargo pkg-*` 是开发期快捷别名，定义在 `.cargo/config.toml`，等价于
 `cargo run --quiet --manifest-path tools/rune-pkg/Cargo.toml --`。在其它目录打包时加
 `--manifest-path <Cargo.toml>`。

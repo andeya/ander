@@ -12,7 +12,7 @@
 
 | 项 | 事实 |
 |---|---|
-| 规模 | `tools/rune-pkg` 22 个源文件；`src/` 7,062 行，其中 `tests.rs` 1,832 行；最大非测试文件 `doctor.rs` 624 行 |
+| 规模 | `tools/rune-pkg` 33 个源文件；`src/` 13,252 行，其中 `tests.rs` 3,121 行；最大非测试文件 `config.rs` 793 行 |
 | crate 依赖 | `tools/rune-pkg/Cargo.toml` 的 `[dependencies]` 为空 |
 | 项目字面量 | 身份/产物名读 `Cargo.toml` + `rune.toml [bundle]`；剩余字面量集中在 iOS/Web 模板、图标源与测试夹具 |
 | 委托 | `rune bundle`：app、app-zip、dmg、win-dir、win-zip、win-setup、msix、linux-dir、tar-gz、deb、appimage；`rune android build`：APK |

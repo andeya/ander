@@ -186,11 +186,26 @@ pub(crate) fn run_env(
     cwd: &Path,
     envs: &[(&str, String)],
 ) -> Result<(), String> {
+    run_env_with(program, args, cwd, envs, &[])
+}
+
+/// Like [`run_env`], with inherited variables removed for the child (`RUSTC_WRAPPER`
+/// during Android builds, where sccache cannot wrap the NDK cross compiler).
+pub(crate) fn run_env_with(
+    program: &str,
+    args: &[String],
+    cwd: &Path,
+    envs: &[(&str, String)],
+    remove: &[&str],
+) -> Result<(), String> {
     println!("+ {}", shown(program, args));
     let mut cmd = Command::new(program);
     cmd.args(args).current_dir(cwd).stdin(Stdio::null());
     for (key, value) in envs {
         cmd.env(key, value);
+    }
+    for key in remove {
+        cmd.env_remove(key);
     }
     let status = cmd
         .status()

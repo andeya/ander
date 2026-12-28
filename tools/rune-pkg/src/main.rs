@@ -14,6 +14,7 @@
 
 mod all;
 mod android;
+mod android_env;
 mod bindgen;
 mod capture;
 mod cargo_config;
@@ -46,6 +47,7 @@ mod windows;
 pub(crate) mod prelude {
     pub(crate) use crate::all::*;
     pub(crate) use crate::android::*;
+    pub(crate) use crate::android_env::*;
     pub(crate) use crate::bindgen::*;
     pub(crate) use crate::capture::*;
     pub(crate) use crate::cli::*;
@@ -191,6 +193,8 @@ image named <bin>-macos-<arch>.dmg, where the arch follows --target
 (aarch64-apple-darwin / x86_64-apple-darwin; default: the host arch).
 Artifacts: <out>/mac/ (default dist/mac/) plus manifest.json.
 Profile: release by default; --debug builds debug.
+[bundle] min_macos is exported as MACOSX_DEPLOYMENT_TARGET when unset, so the binary's
+minimum system version matches the Info.plist.
 Everything not listed above is forwarded to `rune bundle`.
 ",
     },
@@ -226,6 +230,11 @@ Everything not listed above is forwarded to `rune bundle`.
         body: r"
 Package the Android APK with `rune android build`. [rune-pkg.android] sources are passed as
 --source, and a Kotlin shim is set up when the bundled kotlinc lacks the executable bit.
+The Android SDK, NDK, and JDK are discovered from the standard install locations when unset;
+NDK C++ compilers and the bindgen clang target are derived per ABI. When [android] abis has
+more than one entry and no --abi/--split-per-abi is given, each ABI is built in its own
+invocation. [rune-pkg.android] strip and compress_native_libs add the release packaging
+flags unless passed explicitly.
 Artifacts: <out>/android/ (default dist/android/).
 Profile: release by default; --debug builds debug.
 Everything not listed above is forwarded to `rune android build`. For a local device loop
@@ -254,7 +263,8 @@ Build, install, and launch the app with `rune android run`.
 The host environment for crates whose build scripts run `bindgen` is derived
 automatically when Cargo.lock has a bindgen entry: LIBCLANG_PATH from Xcode or
 llvm-config, and BINDGEN_EXTRA_CLANG_ARGS from the NDK sysroot of the selected
---abi (a multi-ABI build leaves it to the caller). Exported values win.
+--abi. The SDK/NDK/JDK variables and the NDK C++ compiler (CXX_<target>) are
+filled from the standard install locations. Exported values win.
 Artifacts: <out>/android/ (default target/dev/android/).
 Profile: debug by default; --release opts in (upstream only accepts --release).
 Everything not listed above is forwarded to `rune android run`.

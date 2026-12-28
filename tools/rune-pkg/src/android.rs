@@ -1,4 +1,5 @@
-//! Android APK: forward to `rune android build`.
+//! Android APK: forward to `rune android build`, one invocation per ABI so each
+//! target gets its own bindgen environment.
 
 use std::path::Path;
 
@@ -21,19 +22,104 @@ pub(crate) fn android(root: &Path, args: &[String]) -> Result<(), String> {
             ));
         }
     }
-    let mut cmd = android_args(&args, &cfg.android.sources, &features, profile);
-    cmd.push("--out-dir".into());
-    cmd.push(layout.dir().to_string_lossy().into_owned());
-    // --dry-run must not create target/kotlin-home just to print the command.
-    let mut envs = kotlin_env(root, has_exact_flag(&args, "--dry-run"))?;
-    if let Some(abi) = single_abi(&args) {
-        envs.extend(android_env(root, &abi));
+    // `--dry-run` only prints upstream's plan: it may not write the Kotlin shim,
+    // clear the bindgen cache, or record a stamp.
+    let plan_only = has_exact_flag(&args, "--dry-run");
+    // `--target-dir` moves cargo's cache away from `target/`; skip the bindgen
+    // cache cleanup rather than guess the path.
+    let custom_target_dir = required_value(&args, "--target-dir")?.is_some();
+    let remove: &[&str] = if remove_sccache_wrapper() {
+        &["RUSTC_WRAPPER"]
+    } else {
+        &[]
+    };
+    let env = AndroidEnv::discover(root, &cfg, &args, plan_only)?;
+    if let Some(abis) = abis_for_build(&cfg, &args) {
+        for abi in abis {
+            let mut cmd = android_args(&args, &cfg.android.sources, &features, profile);
+            cmd.push(format!("--abi={abi}"));
+            append_release_flags(&mut cmd, &args, &cfg.android, profile);
+            push_out_dir(&mut cmd, &layout);
+            let envs = env.for_abi(Some(&abi));
+            prepare_bindgen_cache(
+                &envs,
+                root,
+                &abi,
+                profile.dir(),
+                plan_only,
+                custom_target_dir,
+            )?;
+            rune_with_env(root, &cmd, &envs, remove)?;
+            if !plan_only && !custom_target_dir {
+                record_bindgen_cache(&envs, root, &abi, profile.dir())?;
+            }
+        }
+        if !plan_only {
+            layout.record(&cfg)?;
+        }
+        return Ok(());
     }
-    rune(root, &cmd, &envs)?;
-    if !has_exact_flag(&args, "--dry-run") {
+    let effective_abi = match single_abi(&args) {
+        Some(abi) => Some(abi),
+        None if cfg.android.abis.len() == 1 => cfg.android.abis.first().cloned(),
+        None if has_exact_flag(&args, "--split-per-abi") => None,
+        // Upstream's default when no `--abi` or `[android] abis` selects one.
+        None => Some("x86_64".to_string()),
+    };
+    let mut cmd = android_args(&args, &cfg.android.sources, &features, profile);
+    append_release_flags(&mut cmd, &args, &cfg.android, profile);
+    push_out_dir(&mut cmd, &layout);
+    let envs = env.for_abi(effective_abi.as_deref());
+    if let Some(abi) = effective_abi.as_deref() {
+        prepare_bindgen_cache(
+            &envs,
+            root,
+            abi,
+            profile.dir(),
+            plan_only,
+            custom_target_dir,
+        )?;
+    }
+    rune_with_env(root, &cmd, &envs, remove)?;
+    if !plan_only {
+        if let Some(abi) = effective_abi.as_deref()
+            && !custom_target_dir
+        {
+            record_bindgen_cache(&envs, root, abi, profile.dir())?;
+        }
         layout.record(&cfg)?;
     }
     Ok(())
+}
+
+fn push_out_dir(cmd: &mut Vec<String>, layout: &Layout) {
+    cmd.push("--out-dir".into());
+    cmd.push(layout.dir().to_string_lossy().into_owned());
+}
+
+/// `[rune-pkg.android] strip` / `compress_native_libs` add the release packaging
+/// flags unless the caller passed the same switch explicitly. Debug builds keep
+/// symbols; `--keep-debug-symbols` is upstream's `--strip none` and would conflict
+/// with a configured strip, while `--compact` already enables lib compression.
+pub(crate) fn append_release_flags(
+    cmd: &mut Vec<String>,
+    args: &[String],
+    android: &AndroidConfig,
+    profile: Profile,
+) {
+    if profile != Profile::Release {
+        return;
+    }
+    let keep_symbols = has_exact_flag(args, "--keep-debug-symbols");
+    if !android.strip.is_empty() && !has_flag(args, "--strip") && !keep_symbols {
+        cmd.push(format!("--strip={}", android.strip));
+    }
+    if android.compress_native_libs
+        && !has_exact_flag(args, "--compress-native-libs")
+        && !has_exact_flag(args, "--compact")
+    {
+        cmd.push("--compress-native-libs".to_string());
+    }
 }
 
 /// Upstream only supports `--release`; debug means omitting the flag. `--debug` must not be forwarded verbatim (it would fail with "unknown").
