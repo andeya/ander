@@ -78,8 +78,8 @@ pub(crate) fn plan_version(root: &Path, next: &str) -> Result<(u32, Vec<VersionW
     let cargo_next = set_cargo_version(&cargo, next)?;
     let mut writes = Vec::new();
     if let Some(text) = optional_text(root, "packaging/ios/Info.plist")? {
-        let text = set_plist_string(&text, "CFBundleShortVersionString", next);
-        let text = set_plist_string(&text, "CFBundleVersion", &code.to_string());
+        let text = set_plist_string(&text, "CFBundleShortVersionString", next)?;
+        let text = set_plist_string(&text, "CFBundleVersion", &code.to_string())?;
         writes.push(VersionWrite {
             label: "packaging/ios/Info.plist",
             path: root.join("packaging/ios/Info.plist"),
@@ -219,15 +219,27 @@ pub(crate) fn version_code(v: &str) -> Result<u32, String> {
         .ok_or_else(|| format!("version {v} is too large for an Android versionCode"))
 }
 
-pub(crate) fn set_plist_string(text: &str, key: &str, value: &str) -> String {
+/// Replace the `<string>` that follows the first `<key>key</key>` line. A key with no
+/// `<string>` line after it is a malformed plist: replacing whatever line happens to follow
+/// would overwrite an unrelated key and leave the plist unreadable, so that is an error.
+pub(crate) fn set_plist_string(text: &str, key: &str, value: &str) -> Result<String, String> {
     let mut out = String::with_capacity(text.len());
     let mut lines = text.lines();
     while let Some(line) = lines.next() {
         out.push_str(line);
         out.push('\n');
-        if line.trim() == format!("<key>{key}</key>")
-            && let Some(old) = lines.next()
-        {
+        if line.trim() == format!("<key>{key}</key>") {
+            let Some(old) = lines.next() else {
+                return Err(format!(
+                    "Info.plist: <key>{key}</key> has no <string> value after it"
+                ));
+            };
+            if !old.trim_start().starts_with("<string>") {
+                return Err(format!(
+                    "Info.plist: <key>{key}</key> is followed by `{}` instead of a <string> value",
+                    old.trim()
+                ));
+            }
             let indent: String = old.chars().take_while(|c| c.is_whitespace()).collect();
             out.push_str(&indent);
             out.push_str("<string>");
@@ -235,7 +247,7 @@ pub(crate) fn set_plist_string(text: &str, key: &str, value: &str) -> String {
             out.push_str("</string>\n");
         }
     }
-    out
+    Ok(out)
 }
 
 /// Replace the value of `attr="..."` with `value`, independent of the old value (idempotent).

@@ -137,8 +137,9 @@ pub(crate) fn push_platform_names(value: &str, names: &mut Vec<String>) -> Resul
     Ok(())
 }
 
-/// `--platform MAC,WEB` / `--platform=mac` (repeatable), removed from the remaining
-/// argv so each command's own flag loop only sees what it owns.
+/// `--platform mac,web` / `--platform=mac` (repeatable), removed from the remaining
+/// argv so each command's own flag loop only sees what it owns. Names are lowercase and
+/// case-sensitive, like the values in `[rune-pkg] all`.
 pub(crate) fn take_platform(args: &[String]) -> Result<(Vec<String>, Vec<String>), String> {
     let mut rest = Vec::with_capacity(args.len());
     let mut names = Vec::new();

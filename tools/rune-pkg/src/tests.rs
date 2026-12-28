@@ -123,6 +123,12 @@ fn pe_with_rsrc(rsrc: Vec<u8>) -> Vec<u8> {
 /// An `.rsrc` section whose types are laid out exactly like `build.rs`: root -> type ->
 /// name -> language -> data entry. Every frame of a type becomes resource 1..=n.
 fn rsrc_section(types: &[(u32, &[&[u8]])]) -> Vec<u8> {
+    rsrc_section_with_named(types, 0)
+}
+
+/// The same tree with `named_count` string-keyed entries before the numeric root ids, the
+/// shape a generator produces when any resource type has a string name.
+fn rsrc_section_with_named(types: &[(u32, &[&[u8]])], named_count: usize) -> Vec<u8> {
     fn put(bytes: &mut [u8], at: usize, value: u32) {
         bytes[at..at + 4].copy_from_slice(&value.to_le_bytes());
     }
@@ -136,7 +142,7 @@ fn rsrc_section(types: &[(u32, &[&[u8]])]) -> Vec<u8> {
         at
     }
 
-    let mut cursor = 16 + 8 * types.len();
+    let mut cursor = 16 + 8 * (types.len() + named_count);
     let type_dirs: Vec<usize> = types
         .iter()
         .map(|(_, frames)| take(&mut cursor, 16 + 8 * frames.len()))
@@ -159,10 +165,15 @@ fn rsrc_section(types: &[(u32, &[&[u8]])]) -> Vec<u8> {
     }
 
     let mut rsrc = vec![0u8; cursor];
+    rsrc[12..14].copy_from_slice(&(named_count as u16).to_le_bytes());
     rsrc[14..16].copy_from_slice(&(types.len() as u16).to_le_bytes());
     for (ti, (kind, frames)) in types.iter().enumerate() {
-        put(&mut rsrc, 16 + 8 * ti, *kind);
-        put(&mut rsrc, 20 + 8 * ti, 0x8000_0000 | type_dirs[ti] as u32);
+        put(&mut rsrc, 16 + 8 * named_count + 8 * ti, *kind);
+        put(
+            &mut rsrc,
+            20 + 8 * named_count + 8 * ti,
+            0x8000_0000 | type_dirs[ti] as u32,
+        );
         let type_dir = type_dirs[ti];
         rsrc[type_dir + 14..type_dir + 16].copy_from_slice(&(frames.len() as u16).to_le_bytes());
         for i in 0..frames.len() {
@@ -267,6 +278,28 @@ fn windows_manifest_is_read_through_the_language_level() {
     let mut cut = good;
     cut.truncate(0x150);
     assert_eq!(embedded_manifest(&cut), None);
+}
+
+#[test]
+fn named_entries_do_not_hide_numeric_resource_ids() {
+    let manifest = b"<assembly/>";
+    let frames: &[&[u8]] = &[b"icon-16", b"icon-256"];
+    let pe = pe_with_rsrc(rsrc_section_with_named(
+        &[(3, frames), (24, &[manifest])],
+        1,
+    ));
+    assert_eq!(
+        embedded_manifest(&pe),
+        Some(manifest.as_slice()),
+        "a named root entry precedes RT_MANIFEST and must be skipped"
+    );
+    let mut want: Vec<&[u8]> = frames.to_vec();
+    want.sort_unstable();
+    assert_eq!(
+        embedded_icon_payloads(&pe),
+        Some(want),
+        "RT_ICON ids are found after the named entries too"
+    );
 }
 
 #[test]
@@ -378,6 +411,14 @@ fn version_bump_touches_only_the_package_line() {
         "[package]\nname = \"ander\"\nversion = \"1.2.3\"\nedition = \"2024\"\n\n[dependencies]\nander = { version = \"9.9.9\" }\n"
     );
     assert_eq!(package_key(&next, "version").as_deref(), Some("1.2.3"));
+}
+
+#[test]
+fn wasm_version_comparison_is_exact() {
+    assert!(wasm_version_matches("0.2.10", "wasm-bindgen 0.2.10"));
+    assert!(!wasm_version_matches("0.2.10", "wasm-bindgen 0.2.100"));
+    assert!(!wasm_version_matches("0.2.10", "wasm-bindgen 0.2.1"));
+    assert!(!wasm_version_matches("0.2.10", "wasm-bindgen"));
 }
 
 #[test]
@@ -499,6 +540,42 @@ fn zig_exe_is_read_from_python_ziglang_env() {
 }
 
 #[test]
+fn linux_cross_build_carries_features() {
+    let root = test_project("linux-cross-args");
+    let cfg = load_config(&root).expect("the fixture project loads");
+    let plan = linux_cross_args(
+        &cfg,
+        "aarch64-unknown-linux-gnu",
+        "release",
+        &["--features".into(), "media".into()],
+    );
+    assert_eq!(
+        plan,
+        [
+            "zigbuild",
+            "--bin",
+            "demo",
+            "--target",
+            "aarch64-unknown-linux-gnu",
+            "--release",
+            "--features",
+            "media"
+        ]
+        .map(String::from)
+        .to_vec(),
+        "the ELF is packaged via --bin-path, so features reach only this build"
+    );
+    assert_eq!(
+        shown("cargo", &plan),
+        "cargo zigbuild --bin demo --target aarch64-unknown-linux-gnu --release --features media",
+        "the dry-run plan names the subcommand once"
+    );
+    let debug = linux_cross_args(&cfg, "aarch64-unknown-linux-gnu", "debug", &[]);
+    assert!(!debug.iter().any(|arg| arg == "--release"));
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
 fn linux_injects_deb_unless_format_given() {
     let args = [String::from("--dry-run")];
     assert_eq!(linux_formats(&args), ["--format", "deb"]);
@@ -521,7 +598,7 @@ fn linux_id_override_yields_to_explicit_arguments() {
 
 #[test]
 fn windows_plan_matches_host_and_profile() {
-    let (program, args) = windows_build_plan("release", "x86_64-pc-windows-msvc");
+    let (program, args) = windows_build_plan("release", "x86_64-pc-windows-msvc", &[]);
     assert_eq!(program, "cargo");
     assert_eq!(
         args,
@@ -535,8 +612,19 @@ fn windows_plan_matches_host_and_profile() {
         .map(String::from)
         .to_vec()
     );
-    let (_, debug) = windows_build_plan("debug", "aarch64-pc-windows-msvc");
+    let (_, debug) = windows_build_plan("debug", "aarch64-pc-windows-msvc", &[]);
     assert!(!debug.iter().any(|a| a == "--release"));
+    // The prebuilt exe is packaged through `--bin-path`, so features reach only this build.
+    let (_, featured) = windows_build_plan(
+        "release",
+        "x86_64-pc-windows-msvc",
+        &["--features".into(), "media".into()],
+    );
+    assert_eq!(
+        featured[featured.len() - 2..],
+        ["--features".to_string(), "media".to_string()],
+        "features must be part of the cross build"
+    );
 }
 
 #[test]
@@ -587,11 +675,21 @@ fn version_bump_is_idempotent() {
 #[test]
 fn plist_and_manifest_writes_are_idempotent() {
     let plist = "<key>CFBundleVersion</key>\n    <string>1</string>\n";
-    let plist = set_plist_string(plist, "CFBundleVersion", "100");
+    let plist =
+        set_plist_string(plist, "CFBundleVersion", "100").expect("the key is followed by a string");
     assert_eq!(
         plist,
         "<key>CFBundleVersion</key>\n    <string>100</string>\n"
     );
+    // A key without its <string> line is malformed; replacing the following key would
+    // corrupt the plist instead of reporting it.
+    let malformed =
+        "<key>CFBundleVersion</key>\n    <key>CFBundleIdentifier</key>\n    <string>x</string>\n";
+    let err = set_plist_string(malformed, "CFBundleVersion", "100")
+        .expect_err("a key must be followed by its own <string>");
+    assert!(err.contains("CFBundleIdentifier"), "{err}");
+    let truncated = "<key>CFBundleVersion</key>\n";
+    assert!(set_plist_string(truncated, "CFBundleVersion", "100").is_err());
 
     let xml = "<manifest android:versionCode=\"1\" android:versionName=\"0.1.0\">";
     let xml =
@@ -1283,6 +1381,34 @@ fn android_release_flags_follow_config_unless_passed_explicitly() {
     let mut cmd = Vec::new();
     append_release_flags(&mut cmd, &[], &android, Profile::Debug);
     assert!(cmd.is_empty(), "debug builds keep symbols: {cmd:?}");
+}
+
+#[test]
+fn android_run_forwards_upstream_flags_as_whole_tokens() {
+    let args: Vec<String> = [
+        "--device=emulator-5554",
+        "--serial",
+        "R58M",
+        "--min-sdk=28",
+        "--keystore",
+        "keys/release.jks",
+        "--inspect",
+        "--debug",
+    ]
+    .iter()
+    .map(ToString::to_string)
+    .collect();
+    let request = parse_run_request(&args).expect("the flags are well formed");
+    assert_eq!(request.device.as_deref(), Some("emulator-5554"));
+    assert_eq!(request.serial.as_deref(), Some("R58M"));
+    assert!(request.inspect);
+    assert_eq!(
+        request.forwarded,
+        ["--min-sdk=28", "--keystore", "keys/release.jks"],
+        "`--flag=value` must reach upstream as one token"
+    );
+    let err = parse_run_request(&["--avd".to_string()]).expect_err("--avd needs a value");
+    assert!(err.contains("--avd"), "{err}");
 }
 
 #[test]

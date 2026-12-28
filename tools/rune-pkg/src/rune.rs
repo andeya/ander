@@ -121,10 +121,12 @@ fn cached_install(bin: &Path, dir: &Path, pinned: Option<&str>) -> PathBuf {
         return PathBuf::new();
     }
     let matches = match pinned {
-        Some(rev) => {
-            fs::read_to_string(dir.join("REV")).is_ok_and(|seen| seen.trim() == rev)
-                || command_version(bin).is_some_and(|version| version_has_rev(&version, rev))
-        }
+        // A binary that reports a version is authoritative: a leftover stamp from another
+        // rev must not make a replaced binary look current.
+        Some(rev) => command_version(bin).map_or_else(
+            || fs::read_to_string(dir.join("REV")).is_ok_and(|seen| seen.trim() == rev),
+            |version| version_has_rev(&version, rev),
+        ),
         None => true,
     };
     if matches {
@@ -504,6 +506,13 @@ mod tests {
             cached_install(&bin, &dir, Some(PINNED)),
             PathBuf::new(),
             "a different rev must not be reused"
+        );
+        // A leftover stamp from the rev this binary replaced must not rescue it.
+        fs::write(dir.join("REV"), format!("{PINNED}\n")).unwrap();
+        assert_eq!(
+            cached_install(&bin, &dir, Some(PINNED)),
+            PathBuf::new(),
+            "the binary's own version outranks a stale stamp"
         );
         let _ = fs::remove_dir_all(&root);
     }

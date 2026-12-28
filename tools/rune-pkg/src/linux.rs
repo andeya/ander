@@ -35,7 +35,7 @@ pub(crate) fn linux(root: &Path, args: &[String]) -> Result<(), String> {
     let mut cmd = vec!["bundle".to_string()];
     cmd.extend(linux_formats(args));
     cmd.extend(args.iter().filter(|a| *a != "--release").cloned());
-    cmd.extend(features);
+    cmd.extend(features.iter().cloned());
     cmd.push("--out-dir".into());
     cmd.push(layout.dir().to_string_lossy().into_owned());
     if cross && !target_given {
@@ -69,13 +69,13 @@ pub(crate) fn linux(root: &Path, args: &[String]) -> Result<(), String> {
         .ok_or_else(|| "Rune deb packages only support x86_64 / aarch64".to_string())?;
     if has_exact_flag(args, "--dry-run") {
         if cross {
-            let mut zig = Vec::new();
-            if matches!(profile, Profile::Release) {
-                zig.push("--release".to_string());
-            }
-            zig.push("--target".to_string());
-            zig.push(target.clone().unwrap_or_default());
-            println!("+ cargo {}", shown("zigbuild", &zig));
+            let zig = linux_cross_args(
+                &cfg,
+                target.as_deref().unwrap_or_default(),
+                profile.dir(),
+                &features,
+            );
+            println!("+ {}", shown("cargo", &zig));
         }
         // Upstream's own dry run validates the flags and prints its plan; ours adds the
         // zigbuild pre-build and the expected artifact path.
@@ -95,7 +95,7 @@ pub(crate) fn linux(root: &Path, args: &[String]) -> Result<(), String> {
             .any(|a| a == "--bin-path" || a.starts_with("--bin-path="))
     {
         let triple = target.as_deref().unwrap_or_default();
-        let bin = build_linux_cross(root, triple, profile.dir())?;
+        let bin = build_linux_cross(root, triple, profile.dir(), &features)?;
         cmd.push("--bin-path".into());
         cmd.push(bin);
     }
@@ -153,12 +153,35 @@ pub(crate) fn linux_wants_deb(args: &[String]) -> bool {
     deb
 }
 
+/// `cargo zigbuild` arguments for the prebuilt ELF. `--bin-path` later hands this binary to
+/// `rune bundle`, which then skips the build entirely, so the features must be baked in here.
+pub(crate) fn linux_cross_args(
+    cfg: &Config,
+    triple: &str,
+    profile: &str,
+    features: &[String],
+) -> Vec<String> {
+    let mut args = vec![
+        "zigbuild".to_string(),
+        "--bin".into(),
+        cfg.bin.clone(),
+        "--target".into(),
+        triple.to_string(),
+    ];
+    if profile == "release" {
+        args.push("--release".into());
+    }
+    args.extend(features.iter().cloned());
+    args
+}
+
 /// Cross-compiling a Linux package first runs `cargo zigbuild` to produce an ELF, then has rune
 /// package that binary directly.
 pub(crate) fn build_linux_cross(
     root: &Path,
     triple: &str,
     profile: &str,
+    features: &[String],
 ) -> Result<String, String> {
     let zig = zig_path().ok_or_else(|| {
         "cross-compiling a Linux package needs zig: install `zig`, set ZIG, or \
@@ -169,11 +192,7 @@ pub(crate) fn build_linux_cross(
         return Err("missing cargo-zigbuild: `cargo install cargo-zigbuild --locked`".into());
     }
     let cfg = load_config(root)?;
-    let mut args = vec!["zigbuild".to_string(), "--bin".into(), cfg.bin.clone()];
-    args.extend(["--target".to_string(), triple.to_string()]);
-    if profile == "release" {
-        args.push("--release".into());
-    }
+    let args = linux_cross_args(&cfg, triple, profile, features);
     let zig = zig.to_string_lossy().into_owned();
     run_env("cargo", &args, root, &[("CARGO_ZIGBUILD_ZIG_PATH", zig)])?;
     Ok(target_dir(root)

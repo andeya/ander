@@ -79,7 +79,7 @@ pub(crate) fn windows(root: &Path, args: &[String]) -> Result<(), String> {
     // Fallback path: build in place once when the exe is missing or its resources are stale
     // (via cargo-xwin on macOS/Linux).
     if bundled.is_none() && !dry_run {
-        let (program, plan) = windows_build_plan(profile, triple);
+        let (program, plan) = windows_build_plan(profile, triple, &features);
         let borrow: Vec<&str> = plan.iter().map(String::as_str).collect();
         run(&program, &borrow, root).map_err(|why| {
             format!("{why} (cross-compiling requires `cargo install cargo-xwin --locked`)")
@@ -93,7 +93,7 @@ pub(crate) fn windows(root: &Path, args: &[String]) -> Result<(), String> {
         // `--dry-run` only prints the plan: it doesn't read the 33 MB exe, nor fail when the
         // artifact is missing.
         if !dry_run {
-            check_windows_bin(root, bin, &cfg, profile)?;
+            check_windows_bin(root, bin, &cfg, profile, &features)?;
         }
         if explicit_bin.is_none() {
             cmd.push("--bin-path".to_string());
@@ -121,14 +121,21 @@ pub(crate) fn windows(root: &Path, args: &[String]) -> Result<(), String> {
 }
 
 /// Build command when the exe is missing: `cargo build` on a Windows host, `cargo xwin`
-/// elsewhere.
-pub(crate) fn windows_build_plan(profile: &str, triple: &str) -> (String, Vec<String>) {
+/// elsewhere. `[rune-pkg] all` forwards `-F`/`--no-default-features` to every step, so the
+/// prebuilt exe must carry the same features as the `rune bundle` invocation that consumes
+/// it through `--bin-path`.
+pub(crate) fn windows_build_plan(
+    profile: &str,
+    triple: &str,
+    features: &[String],
+) -> (String, Vec<String>) {
     let mut args = vec!["build".to_string()];
     if profile == "release" {
         args.push("--release".to_string());
     }
     args.push("--target".to_string());
     args.push(triple.to_string());
+    args.extend(features.iter().cloned());
     if cfg!(windows) {
         ("cargo".into(), args)
     } else {
@@ -196,8 +203,8 @@ fn read_if_file(path: &Path) -> Result<Option<Vec<u8>>, String> {
 }
 
 /// The command that refreshes the exe on this host and profile, so the error is copy-pasteable.
-fn rebuild_hint(profile: &str) -> String {
-    let (program, args) = windows_build_plan(profile, WINDOWS_TRIPLE);
+fn rebuild_hint(profile: &str, features: &[String]) -> String {
+    let (program, args) = windows_build_plan(profile, WINDOWS_TRIPLE, features);
     format!("rerun `{}`", shown(&program, &args))
 }
 
@@ -236,7 +243,13 @@ fn resource_error(
 /// Validate the exe before packaging: the resource tree must yield `RT_MANIFEST/1` and an
 /// `RT_ICON` set, and both must match the source files byte for byte. `profile` selects the
 /// rebuild command named in the error.
-fn check_windows_bin(root: &Path, bin: &Path, cfg: &Config, profile: &str) -> Result<(), String> {
+fn check_windows_bin(
+    root: &Path,
+    bin: &Path,
+    cfg: &Config,
+    profile: &str,
+    features: &[String],
+) -> Result<(), String> {
     let Some(issue) = inspect_exe(root, bin, cfg)? else {
         return Ok(());
     };
@@ -247,7 +260,7 @@ fn check_windows_bin(root: &Path, bin: &Path, cfg: &Config, profile: &str) -> Re
         bin,
         &manifest,
         &icon,
-        &rebuild_hint(profile),
+        &rebuild_hint(profile, features),
     ))
 }
 
@@ -269,14 +282,14 @@ pub(crate) fn embedded_manifest(bytes: &[u8]) -> Option<&[u8]> {
     if !is_dir {
         return None;
     }
-    // The first entry of the language directory is the payload; if the language level is again
-    // a directory, the tree is malformed.
+    // The first numeric entry of the language directory is the payload; if the language level
+    // is again a directory, the tree is malformed.
     let languages = rsrc.checked_add(names)?;
-    let count = read_u16(bytes, languages.checked_add(14)?)?;
+    let (first, count) = id_entries(bytes, languages)?;
     if count == 0 {
         return None;
     }
-    let target = read_u32(bytes, languages.checked_add(20)?)?;
+    let target = read_u32(bytes, first.checked_add(4)?)?;
     if entry_is_dir(target) {
         return None;
     }
@@ -287,14 +300,25 @@ pub(crate) fn embedded_manifest(bytes: &[u8]) -> Option<&[u8]> {
     bytes.get(offset..offset.checked_add(size)?)
 }
 
+/// First numeric-id entry of a resource directory and how many there are. The directory
+/// header is 16 bytes, then `NumberOfNamedEntries` string-keyed entries (+16) before the
+/// numeric ids (+12 counts the named ones); scanning from +16 would read those first.
+fn id_entries(bytes: &[u8], at: usize) -> Option<(usize, usize)> {
+    let named = usize::from(read_u16(bytes, at.checked_add(12)?)?);
+    let count = usize::from(read_u16(bytes, at.checked_add(14)?)?);
+    let first = at
+        .checked_add(16)?
+        .checked_add(8usize.checked_mul(named)?)?;
+    Some((first, count))
+}
+
 /// One numeric-id entry of a resource directory: the offset relative to the resource section
 /// and whether it points to a subdirectory (high bit of the target) or to a data entry.
 fn resource_dir_entry(bytes: &[u8], rsrc: usize, dir: usize, want: u32) -> Option<(usize, bool)> {
     let at = rsrc.checked_add(dir)?;
-    // NumberOfIdEntries counts the numeric-id entries (+12 counts the named ones).
-    let count = usize::from(read_u16(bytes, at.checked_add(14)?)?);
+    let (first, count) = id_entries(bytes, at)?;
     (0..count).find_map(|i| {
-        let rec = at.checked_add(16)?.checked_add(8usize.checked_mul(i)?)?;
+        let rec = first.checked_add(8usize.checked_mul(i)?)?;
         if read_u32(bytes, rec)? != want {
             return None;
         }
@@ -316,12 +340,10 @@ pub(crate) fn embedded_icon_payloads(bytes: &[u8]) -> Option<Vec<&[u8]>> {
         return None;
     }
     let type_dir = rsrc.checked_add(types)?;
-    let count = usize::from(read_u16(bytes, type_dir.checked_add(14)?)?);
+    let (first, count) = id_entries(bytes, type_dir)?;
     let mut payloads = Vec::new();
     for i in 0..count {
-        let rec = type_dir
-            .checked_add(16)?
-            .checked_add(8usize.checked_mul(i)?)?;
+        let rec = first.checked_add(8usize.checked_mul(i)?)?;
         collect_payloads(
             bytes,
             &sections,
@@ -358,9 +380,9 @@ fn collect_payloads<'a>(
         return Some(());
     }
     let dir = rsrc.checked_add(usize::try_from(target & 0x7fff_ffff).ok()?)?;
-    let count = usize::from(read_u16(bytes, dir.checked_add(14)?)?);
+    let (first, count) = id_entries(bytes, dir)?;
     for i in 0..count {
-        let rec = dir.checked_add(16)?.checked_add(8usize.checked_mul(i)?)?;
+        let rec = first.checked_add(8usize.checked_mul(i)?)?;
         collect_payloads(
             bytes,
             sections,

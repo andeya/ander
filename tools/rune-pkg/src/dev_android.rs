@@ -222,21 +222,29 @@ fn wait_for_boot(adb: &Path) -> Result<String, String> {
     }
 }
 
-pub(crate) fn android_run(root: &Path, args: &[String]) -> Result<(), String> {
-    let cfg = load_config(root)?;
-    let profile = profile_or(args, Profile::Debug)?;
-    let (args, out) = take_out(args)?;
-    let (args, features) = split_features(&args)?;
-    let mut device: Option<String> = None;
-    let mut serial_flag: Option<String> = None;
-    let mut avd: Option<String> = None;
-    let mut inspect = false;
-    let mut logs = false;
-    let mut watch = false;
-    let mut dry_run = false;
-    let mut forwarded = Vec::new();
-    // --screenshot/--settle are this command's flags, not rune's.
-    let (args, capture) = take_capture(&args, "android run")?;
+/// The flags `android run` consumes itself; everything else belongs to `rune android run`
+/// and is forwarded verbatim.
+#[derive(Debug, Default, PartialEq)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each bool is one independent CLI switch; the switches combine freely, so an enum would misrepresent them"
+)]
+pub(crate) struct RunRequest {
+    pub(crate) device: Option<String>,
+    pub(crate) serial: Option<String>,
+    pub(crate) avd: Option<String>,
+    pub(crate) inspect: bool,
+    pub(crate) logs: bool,
+    pub(crate) watch: bool,
+    pub(crate) dry_run: bool,
+    pub(crate) forwarded: Vec<String>,
+}
+
+/// Parse only this command's flags. An unknown argument — including `--flag=value` — is
+/// forwarded as the original token: splitting it to the bare name would leave upstream
+/// without its value and make it consume the next argument instead.
+pub(crate) fn parse_run_request(args: &[String]) -> Result<RunRequest, String> {
+    let mut request = RunRequest::default();
     let mut i = 0;
     while i < args.len() {
         let arg = &args[i];
@@ -255,20 +263,40 @@ pub(crate) fn android_run(root: &Path, args: &[String]) -> Result<(), String> {
                         .clone()
                 };
                 match name {
-                    "--device" => device = Some(value),
-                    "--serial" => serial_flag = Some(value),
-                    _ => avd = Some(value),
+                    "--device" => request.device = Some(value),
+                    "--serial" => request.serial = Some(value),
+                    _ => request.avd = Some(value),
                 }
             }
-            "--inspect" => inspect = true,
-            "--logs" => logs = true,
-            "--watch" => watch = true,
-            "--dry-run" => dry_run = true,
+            "--inspect" => request.inspect = true,
+            "--logs" => request.logs = true,
+            "--watch" => request.watch = true,
+            "--dry-run" => request.dry_run = true,
             "--release" | "--debug" => {}
-            other => forwarded.push(other.to_string()),
+            _ => request.forwarded.push(arg.clone()),
         }
         i += 1;
     }
+    Ok(request)
+}
+
+pub(crate) fn android_run(root: &Path, args: &[String]) -> Result<(), String> {
+    let cfg = load_config(root)?;
+    let profile = profile_or(args, Profile::Debug)?;
+    let (args, out) = take_out(args)?;
+    let (args, features) = split_features(&args)?;
+    // --screenshot/--settle are this command's flags, not rune's.
+    let (args, capture) = take_capture(&args, "android run")?;
+    let RunRequest {
+        device,
+        serial: serial_flag,
+        avd,
+        inspect,
+        logs,
+        watch,
+        dry_run,
+        forwarded,
+    } = parse_run_request(&args)?;
     if watch && logs {
         return Err(
             "--watch and --logs both need the foreground; run --logs on its own or tail \

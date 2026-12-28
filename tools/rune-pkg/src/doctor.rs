@@ -221,7 +221,8 @@ fn rune_check(root: &Path) -> Check {
         root.join("target/rune-cli/bin")
             .join(if cfg!(windows) { "rune.exe" } else { "rune" });
     if cached.is_file() {
-        return Check::ok("Host", "rune", format!("cached at {}", cached.display()));
+        // The cache is a per-rev install: a stale binary there is not "ok".
+        return rune_version_check(&cached, pinned.as_deref(), "target/rune-cli");
     }
     match pinned {
         Some(rev) => Check::flag(
@@ -389,8 +390,15 @@ fn android_ndk_check() -> Check {
     )
 }
 
+/// The NDK root `rune android build` will use, discovered like the build itself: the
+/// exported variables first, then the newest version under `<sdk>/ndk`.
 fn android_ndk_path() -> Option<PathBuf> {
-    for name in ["ANDROID_NDK_HOME", "ANDROID_NDK_ROOT"] {
+    for name in [
+        "ANDROID_NDK_LATEST_HOME",
+        "ANDROID_NDK_HOME",
+        "NDK_HOME",
+        "ANDROID_NDK_ROOT",
+    ] {
         if let Some(value) = env::var_os(name) {
             let path = PathBuf::from(value);
             if path.is_dir() {
@@ -399,11 +407,10 @@ fn android_ndk_path() -> Option<PathBuf> {
         }
     }
     for name in ["ANDROID_HOME", "ANDROID_SDK_ROOT"] {
-        if let Some(value) = env::var_os(name) {
-            let ndk = PathBuf::from(value).join("ndk");
-            if ndk.is_dir() {
-                return Some(ndk);
-            }
+        if let Some(value) = env::var_os(name)
+            && let Some(ndk) = newest_version_dir(&PathBuf::from(value).join("ndk"))
+        {
+            return Some(ndk);
         }
     }
     None
@@ -411,9 +418,13 @@ fn android_ndk_path() -> Option<PathBuf> {
 
 fn java_check() -> Check {
     if let Some(home) = env::var_os("JAVA_HOME") {
-        let java = PathBuf::from(home).join("bin/java");
-        if java.is_file() {
-            return Check::ok("Android", "java", format!("JAVA_HOME={}", java.display()));
+        // Windows JDKs ship `java.exe`; a bare `java` check would report a working JDK as missing.
+        let bin = PathBuf::from(home).join("bin");
+        for name in ["java", "java.exe"] {
+            let java = bin.join(name);
+            if java.is_file() {
+                return Check::ok("Android", "java", format!("JAVA_HOME={}", java.display()));
+            }
         }
     }
     if in_path("java") {
@@ -540,13 +551,15 @@ fn wasm_checks(root: &Path, checks: &mut Vec<Check>) {
         return;
     }
     match (expected, command_version("wasm-bindgen")) {
-        (Some(expected), Some(actual)) if !actual.contains(&expected) => checks.push(Check::flag(
-            Status::Missing,
-            "Web",
-            "wasm-bindgen",
-            format!("version mismatch: expected {expected}, found {actual}"),
-            format!("cargo install wasm-bindgen-cli --version {expected} --locked"),
-        )),
+        (Some(expected), Some(actual)) if !wasm_version_matches(&expected, &actual) => {
+            checks.push(Check::flag(
+                Status::Missing,
+                "Web",
+                "wasm-bindgen",
+                format!("version mismatch: expected {expected}, found {actual}"),
+                format!("cargo install wasm-bindgen-cli --version {expected} --locked"),
+            ));
+        }
         (Some(expected), Some(actual)) => checks.push(Check::ok(
             "Web",
             "wasm-bindgen",
@@ -567,6 +580,12 @@ fn wasm_checks(root: &Path, checks: &mut Vec<Check>) {
             "add the wasm-bindgen dependency before building the web package",
         )),
     }
+}
+
+/// `wasm-bindgen --version` prints a name and the version; only the last token is the
+/// version, and a plain `contains` would accept `0.2.10` inside `0.2.100`.
+pub(crate) fn wasm_version_matches(expected: &str, actual: &str) -> bool {
+    actual.split_whitespace().last() == Some(expected)
 }
 
 fn target_check(scope: &'static str, target: &str) -> Check {
