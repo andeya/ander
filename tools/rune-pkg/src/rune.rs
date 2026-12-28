@@ -112,14 +112,22 @@ fn resolve_rune_cli(root: &Path, install: bool) -> Result<PathBuf, String> {
     Ok(bin)
 }
 
+/// The per-rev copy in `target/rune-cli`, accepted when the `REV` stamp matches or, for an
+/// install done by hand (`cargo install --path … --root target/rune-cli`), when the binary
+/// itself reports the pinned rev. Without the second check a manual install is ignored and
+/// `cargo install` runs again, printing `Replacing …` for a binary that was already correct.
 fn cached_install(bin: &Path, dir: &Path, pinned: Option<&str>) -> PathBuf {
-    let stamp = dir.join("REV");
-    let current = fs::read_to_string(stamp).ok();
+    if !bin.is_file() {
+        return PathBuf::new();
+    }
     let matches = match pinned {
-        Some(rev) => current.as_deref().map(str::trim) == Some(rev),
-        None => bin.is_file(),
+        Some(rev) => {
+            fs::read_to_string(dir.join("REV")).is_ok_and(|seen| seen.trim() == rev)
+                || command_version(bin).is_some_and(|version| version_has_rev(&version, rev))
+        }
+        None => true,
     };
-    if bin.is_file() && matches {
+    if matches {
         bin.to_path_buf()
     } else {
         PathBuf::new()
@@ -459,4 +467,61 @@ pub(crate) fn rune_with_env(
         rune_cli(root)?
     };
     run_env_with(&bin.to_string_lossy(), args, root, envs, remove)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const PINNED: &str = "12d3a1cf84400808fc11e4a1e84951d82df16f8c";
+
+    fn temp_root(tag: &str) -> PathBuf {
+        let root =
+            std::env::temp_dir().join(format!("ander-rune-pkg-{tag}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        root
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_unstamped_install_is_reused_when_the_binary_reports_the_rev() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let root = temp_root("cache-unstamped");
+        let dir = root.join("target/rune-cli");
+        fs::create_dir_all(dir.join("bin")).unwrap();
+        let bin = dir.join("bin/rune");
+        fs::write(&bin, "#!/bin/sh\necho 'rune 0.0.1 (12d3a1cf8440)'\n").unwrap();
+        fs::set_permissions(&bin, fs::Permissions::from_mode(0o755)).unwrap();
+
+        // The documented manual install leaves no REV stamp; its version output still
+        // identifies the rev, so a later command must not reinstall over it.
+        assert_eq!(cached_install(&bin, &dir, Some(PINNED)), bin);
+        assert_eq!(cached_install(&bin, &dir, None), bin);
+
+        fs::write(&bin, "#!/bin/sh\necho 'rune 0.0.1 (deadbeef0000)'\n").unwrap();
+        assert_eq!(
+            cached_install(&bin, &dir, Some(PINNED)),
+            PathBuf::new(),
+            "a different rev must not be reused"
+        );
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_rev_stamp_is_enough_without_running_the_binary() {
+        let root = temp_root("cache-stamped");
+        let dir = root.join("target/rune-cli");
+        fs::create_dir_all(dir.join("bin")).unwrap();
+        let bin = dir.join("bin/rune");
+        fs::write(&bin, "not a program").unwrap();
+        fs::write(dir.join("REV"), format!("{PINNED}\n")).unwrap();
+        assert_eq!(cached_install(&bin, &dir, Some(PINNED)), bin);
+        assert_eq!(
+            cached_install(&bin, &dir, Some("0123456789abcdef")),
+            PathBuf::new(),
+            "a stale stamp must not satisfy another rev"
+        );
+        let _ = fs::remove_dir_all(&root);
+    }
 }
