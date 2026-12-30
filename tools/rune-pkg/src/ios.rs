@@ -130,7 +130,9 @@ pub(crate) fn ios(root: &Path, args: &[String]) -> Result<(), String> {
 
     // App Store bitcode is deprecated and unused by current Xcode, but rustc embeds LLVM
     // bitcode in every LTO staticlib: it is ~76% of each archive. Strip it before both the
-    // xcframework and the fallback lib layout are assembled.
+    // xcframework and the fallback lib layout are assembled. Cargo's `strip = "symbols"`
+    // does not reach staticlibs, so they still carry every local symbol: `strip -x` drops
+    // the non-global ones (about a tenth of the archive) while keeping the exported API.
     for lib in &libs {
         let tmp = lib.with_extension("a.stripped");
         let input = lib.to_string_lossy().into_owned();
@@ -141,6 +143,7 @@ pub(crate) fn ios(root: &Path, args: &[String]) -> Result<(), String> {
             root,
         )?;
         fs::rename(&tmp, lib).map_err(|e| format!("{}: {e}", lib.display()))?;
+        run("xcrun", &["strip", "-x", &input], root)?;
     }
 
     let stage = out;
