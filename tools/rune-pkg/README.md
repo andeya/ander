@@ -226,8 +226,11 @@ bin 的链接，exe 在**链接期**就带 `RT_GROUP_ICON`/`RT_MANIFEST`，满�
 | Key | Default | Notes |
 |---|---|---|
 | `id` | `[bundle].id` with the last segment dropped (`dev.ander.app` → `dev.ander`) | Linux app id; WSLg truncates dotted `.desktop` names to their last segment |
-| `icon` | `assets/icon.svg` | |
 | `category` | `Utility` (FreeDesktop category) | |
+
+Icons are upstream's: list PNG/SVG files in rune.toml's `[bundle.linux].icons` to stage them into
+`usr/share/icons/hicolor/<W>x<H>/apps/` (and `scalable/apps/` for SVG); rune-pkg no longer passes
+`--icon` for Linux. Debian `Depends` / `Recommends` go in `[bundle.deb]` (`depends`, `recommends`).
 
 ### `[rune-pkg.dev]`
 

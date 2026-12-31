@@ -1052,7 +1052,6 @@ fn project_paths_come_from_rune_pkg_table_with_sane_defaults() {
     assert_eq!(cfg.ios.min, "16.0");
     assert_eq!(cfg.web.template, "packaging/web/index.html");
     assert_eq!(cfg.icons.source, "assets/icon-1024.png");
-    assert_eq!(cfg.linux.icon, "assets/icon.svg");
     assert_eq!(cfg.linux.id, "");
     assert_eq!(cfg.linux.category, "Utility");
     assert!(

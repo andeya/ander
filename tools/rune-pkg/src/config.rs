@@ -112,7 +112,6 @@ pub(crate) struct LinuxConfig {
     /// Empty means use `[bundle].id`; set a two-segment ID when `WSLg` truncates dotted
     /// `.desktop` names to their last segment.
     pub(crate) id: String,
-    pub(crate) icon: String,
     pub(crate) category: String,
 }
 
@@ -208,7 +207,6 @@ impl Config {
                     "id",
                     linux_id_from_bundle(&bundle_id),
                 ),
-                icon: text_or(rune, "rune-pkg.linux", "icon", "assets/icon.svg"),
                 category: text_or(rune, "rune-pkg.linux", "category", "Utility"),
             },
             verify: VerifyConfig {
@@ -301,7 +299,7 @@ const SCHEMA: &[(&str, &[&str])] = &[
         "rune-pkg.android",
         &["sources", "strip", "compress_native_libs"],
     ),
-    ("rune-pkg.linux", &["id", "icon", "category"]),
+    ("rune-pkg.linux", &["id", "category"]),
     ("rune-pkg.verify", &["scenes", "size", "golden"]),
     ("rune-pkg.dev", &["sim", "avd", "inspect_port"]),
 ];
@@ -353,7 +351,8 @@ pub(crate) fn validate_rune_pkg(text: &str) -> Result<(), String> {
                     "icon_source" | "mac_icon" | "android_res" | "ios_iconset" | "runtime_icon",
                 ) => " (moved to [rune-pkg.icons])",
                 ("rune-pkg", "win_icon" | "win_manifest") => " (moved to [rune-pkg.windows])",
-                ("rune-pkg", "linux_icon" | "linux_category") => " (moved to [rune-pkg.linux])",
+                ("rune-pkg", "linux_category") => " (moved to [rune-pkg.linux])",
+                ("rune-pkg", "linux_icon") => " (use [bundle.linux].icons in rune.toml)",
                 ("rune-pkg", "verify_scenes" | "verify_size") => " (moved to [rune-pkg.verify])",
                 _ => "",
             };

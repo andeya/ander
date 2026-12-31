@@ -42,15 +42,10 @@ pub(crate) fn linux(root: &Path, args: &[String]) -> Result<(), String> {
         cmd.push("--target".into());
         cmd.push(target.clone().unwrap_or_default());
     }
-    // rune.toml's icon/category is macOS .icns and UTI; the Linux desktop needs png/svg and a
-    // FreeDesktop category.
-    if !args
-        .iter()
-        .any(|a| a == "--icon" || a.starts_with("--icon="))
-    {
-        cmd.push("--icon".into());
-        cmd.push(cfg.linux.icon.clone());
-    }
+    // Icons are upstream's job: `[bundle.linux].icons` in rune.toml stages multi-size hicolor
+    // PNG/SVG (falling back to the single `[bundle].icon`); `--icon` still overrides when given.
+    // The Linux desktop needs a FreeDesktop category, which rune.toml's `[bundle].category`
+    // (a macOS UTI) does not provide.
     if !args
         .iter()
         .any(|a| a == "--category" || a.starts_with("--category="))
