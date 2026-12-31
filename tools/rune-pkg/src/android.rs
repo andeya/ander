@@ -35,6 +35,7 @@ pub(crate) fn android(root: &Path, args: &[String]) -> Result<(), String> {
     };
     let env = AndroidEnv::discover(root, &cfg, &args, plan_only)?;
     if let Some(abis) = abis_for_build(&cfg, &args) {
+        ensure_android_targets(abis.iter().map(String::as_str))?;
         for abi in abis {
             let mut cmd = android_args(&args, &cfg.android.sources, &features, profile);
             cmd.push(format!("--abi={abi}"));
@@ -59,13 +60,10 @@ pub(crate) fn android(root: &Path, args: &[String]) -> Result<(), String> {
         }
         return Ok(());
     }
-    let effective_abi = match single_abi(&args) {
-        Some(abi) => Some(abi),
-        None if cfg.android.abis.len() == 1 => cfg.android.abis.first().cloned(),
-        None if has_exact_flag(&args, "--split-per-abi") => None,
-        // Upstream's default when no `--abi` or `[android] abis` selects one.
-        None => Some("x86_64".to_string()),
-    };
+    let effective_abi = selected_abi(&cfg.android, &args);
+    if let Some(abi) = effective_abi.as_deref() {
+        ensure_android_targets(std::iter::once(abi))?;
+    }
     let mut cmd = android_args(&args, &cfg.android.sources, &features, profile);
     append_release_flags(&mut cmd, &args, &cfg.android, profile);
     push_out_dir(&mut cmd, &layout);
@@ -88,6 +86,41 @@ pub(crate) fn android(root: &Path, args: &[String]) -> Result<(), String> {
             record_bindgen_cache(&envs, root, abi, profile.dir())?;
         }
         layout.record(&cfg)?;
+    }
+    Ok(())
+}
+
+/// The one ABI a single-command build targets. `--abi` and `[android] abis` name it;
+/// `--split-per-abi` builds all of them in one command; upstream's default when neither
+/// applies is `x86_64`.
+pub(crate) fn selected_abi(android: &AndroidConfig, args: &[String]) -> Option<String> {
+    match single_abi(args) {
+        Some(abi) => Some(abi),
+        None if android.abis.len() == 1 => android.abis.first().cloned(),
+        None if has_exact_flag(args, "--split-per-abi") => None,
+        None => Some("x86_64".to_string()),
+    }
+}
+
+/// Fail before the build starts when an ABI's rustup target is absent: rustc reports
+/// E0463 only after `rune android build` has compiled every earlier ABI, which is
+/// minutes of wasted work (and one release build per ABI).
+pub(crate) fn ensure_android_targets<'a>(
+    abis: impl IntoIterator<Item = &'a str>,
+) -> Result<(), String> {
+    // A toolchain without rustup cannot be probed; rustc's own E0463 remains the report.
+    let Ok(installed) = installed_rustup_targets() else {
+        return Ok(());
+    };
+    for abi in abis {
+        let Some(target) = android_target(abi) else {
+            continue;
+        };
+        if !installed.iter().any(|installed| installed == target) {
+            return Err(format!(
+                "Missing Rust target {target} for ABI {abi}: run `rustup target add {target}`"
+            ));
+        }
     }
     Ok(())
 }

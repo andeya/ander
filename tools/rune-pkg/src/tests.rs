@@ -1299,7 +1299,7 @@ fn web_entry_is_rewritten_to_the_crate_lib_name() {
 
 #[test]
 fn windows_assets_use_configured_paths_or_bin_convention() {
-    let root = Path::new("/app");
+    let root = Path::new("/app/");
     assert_eq!(
         win_asset(root, "", "demo", "ico"),
         PathBuf::from("/app/packaging/windows/demo.ico")
@@ -1339,6 +1339,43 @@ fn android_release_and_debug_map_to_upstream_flags() {
             Profile::Debug
         ),
         ["android", "build", "--dry-run"]
+    );
+}
+
+#[test]
+fn selected_abi_follows_flag_then_single_config_then_default() {
+    let single = AndroidConfig {
+        sources: Vec::new(),
+        manifest: String::new(),
+        abis: vec!["arm64-v8a".into()],
+        strip: String::new(),
+        compress_native_libs: false,
+        min_sdk: None,
+    };
+    assert_eq!(selected_abi(&single, &[]).as_deref(), Some("arm64-v8a"));
+    assert_eq!(
+        selected_abi(&single, &["--abi".into(), "armeabi-v7a".into()]).as_deref(),
+        Some("armeabi-v7a")
+    );
+    assert_eq!(
+        selected_abi(&single, &["--split-per-abi".into()]).as_deref(),
+        Some("arm64-v8a"),
+        "a single configured ABI wins over --split-per-abi"
+    );
+
+    let multi = AndroidConfig {
+        abis: vec!["arm64-v8a".into(), "armeabi-v7a".into()],
+        ..single
+    };
+    assert_eq!(
+        selected_abi(&multi, &[]).as_deref(),
+        Some("x86_64"),
+        "several configured ABIs and no flag falls back to upstream's default"
+    );
+    assert_eq!(
+        selected_abi(&multi, &["--split-per-abi".into()]),
+        None,
+        "--split-per-abi builds every configured ABI in one command"
     );
 }
 
