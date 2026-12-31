@@ -57,6 +57,14 @@ cargo rune-pkg mac --dmg
 cargo install cargo-rune-pkg
 ```
 
+The dmg is laid out the way mainstream macOS installers are: the app on the left, the
+`/Applications` shortcut on the right, and a drag arrow between them. Finder only honours a
+background picture it referenced itself, so `--dmg` mounts a temporary read-write image and
+arranges it through Finder (AppleScript) before compressing — the same approach as
+`create-dmg`. The first run asks for permission to control Finder; in a headless session (CI,
+SSH) or if that is declined, the dmg is built with the left/right layout and no arrow, and the
+log says so.
+
 Cargo's subcommand rule: `cargo rune-pkg ...` runs `cargo-rune-pkg` from `PATH`
 and passes `rune-pkg` as the first argument; this tool strips it, so running
 `cargo-rune-pkg mac` directly also works. The host project needs no alias or

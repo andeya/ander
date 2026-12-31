@@ -24,6 +24,7 @@ mod dev;
 mod dev_android;
 mod dev_ios;
 mod dev_watch;
+mod dmg_layout;
 mod doctor;
 mod headless;
 mod icons;
