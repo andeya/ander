@@ -1,7 +1,5 @@
 //! Windows: cargo xwin builds, PE manifest validation, and artifact checks.
 
-use std::env;
-use std::ffi::OsString;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -70,8 +68,10 @@ pub(crate) fn windows(root: &Path, args: &[String]) -> Result<(), String> {
     // 秒过），资源在每次构建前重新生成，因此“exe 在但依赖已变”的陈旧产物不可能出现。
     // 显式 `--bin-path` 是外部产物：不构建、只校验资源。
     if explicit_bin.is_none() && !dry_run {
-        let envs = windows_build_env(root, &cfg, triple, profile)?;
-        let (program, plan) = windows_build_plan(profile, triple, &features);
+        let envs = windows_build_envs();
+        let res = write_res(root, &cfg, triple, profile)?;
+        let (program, plan) =
+            windows_build_plan(profile, triple, &features, Some((&cfg.bin, &res)));
         run_env(&program, &plan, root, &envs).map_err(|why| {
             format!("{why} (cross-compiling requires `cargo install cargo-xwin --locked`)")
         })?;
@@ -84,7 +84,7 @@ pub(crate) fn windows(root: &Path, args: &[String]) -> Result<(), String> {
         // `--dry-run` only prints the plan: it doesn't read the 33 MB exe, nor fail when the
         // artifact is missing.
         if !dry_run {
-            check_windows_bin(root, bin, &cfg, profile, &features)?;
+            check_windows_bin(root, bin, &cfg)?;
         }
         if explicit_bin.is_none() {
             cmd.push("--bin-path".to_string());
@@ -119,21 +119,30 @@ pub(crate) fn windows_build_plan(
     profile: &str,
     triple: &str,
     features: &[String],
+    bin_res: Option<(&str, &Path)>,
 ) -> (String, Vec<String>) {
-    let mut args = vec!["build".to_string()];
+    // 带 `.res` 时用 `cargo rustc --bin …`：链接参数只作用于最终 bin 的链接，
+    // 不会像全局 RUSTFLAGS 那样也注入依赖里产出的 cdylib（rten 等），造成重复资源。
+    let subcommand = if bin_res.is_some() { "rustc" } else { "build" };
+    let mut args = Vec::new();
+    if !cfg!(windows) {
+        args.push("xwin".to_string());
+    }
+    args.push(subcommand.to_string());
     if profile == "release" {
         args.push("--release".to_string());
     }
     args.push("--target".to_string());
     args.push(triple.to_string());
     args.extend(features.iter().cloned());
-    if cfg!(windows) {
-        ("cargo".into(), args)
-    } else {
-        let mut with_xwin = vec!["xwin".to_string()];
-        with_xwin.extend(args);
-        ("cargo".into(), with_xwin)
+    if let Some((bin, res)) = bin_res {
+        args.push("--bin".to_string());
+        args.push(bin.to_string());
+        args.push("--".to_string());
+        args.push("-C".to_string());
+        args.push(format!("link-arg={}", res.display()));
     }
+    ("cargo".into(), args)
 }
 
 /// Why the exe's embedded resources no longer match the packaging sources.
@@ -194,9 +203,8 @@ fn read_if_file(path: &Path) -> Result<Option<Vec<u8>>, String> {
 }
 
 /// The command that refreshes the exe on this host and profile, so the error is copy-pasteable.
-fn rebuild_hint(profile: &str, features: &[String]) -> String {
-    let (program, args) = windows_build_plan(profile, WINDOWS_TRIPLE, features);
-    format!("rerun `{}`", shown(&program, &args))
+fn rebuild_hint() -> String {
+    "rerun `cargo rune-pkg windows` (it regenerates the .res and links it into the exe)".to_owned()
 }
 
 fn resource_error(
@@ -234,13 +242,7 @@ fn resource_error(
 /// Validate the exe before packaging: the resource tree must yield `RT_MANIFEST/1` and an
 /// `RT_ICON` set, and both must match the source files byte for byte. `profile` selects the
 /// rebuild command named in the error.
-fn check_windows_bin(
-    root: &Path,
-    bin: &Path,
-    cfg: &Config,
-    profile: &str,
-    features: &[String],
-) -> Result<(), String> {
+fn check_windows_bin(root: &Path, bin: &Path, cfg: &Config) -> Result<(), String> {
     let Some(issue) = inspect_exe(root, bin, cfg)? else {
         return Ok(());
     };
@@ -251,7 +253,7 @@ fn check_windows_bin(
         bin,
         &manifest,
         &icon,
-        &rebuild_hint(profile, features),
+        &rebuild_hint(),
     ))
 }
 
@@ -486,22 +488,24 @@ pub(crate) fn rva_to_offset(sections: &[PeSection], rva: u32) -> Option<usize> {
     })
 }
 
-/// Windows 构建环境：缺 `llvm-ar` 时注入 `AR_x86_64_pc_windows_msvc`（macOS/Linux 交叉，
-/// ring 等 C 依赖的 cc 构建需要），并把生成的 `.res` 通过 `RUSTFLAGS` 链接参数注入，
-/// 让 exe 在链接期就内嵌 manifest 与图标（`check_windows_bin` 的契约）。
-fn windows_build_env(
-    root: &Path,
-    cfg: &Config,
-    triple: &str,
-    profile: &str,
-) -> Result<Vec<(&'static str, String)>, String> {
-    let mut envs = Vec::new();
-    if let Some(ar) = llvm_ar_to_export() {
-        envs.push((
-            "AR_x86_64_pc_windows_msvc",
-            ar.to_string_lossy().into_owned(),
-        ));
-    }
+/// Windows 构建环境（只补 C 工具链）：缺 `llvm-ar` 时注入 `AR_x86_64_pc_windows_msvc`，
+/// macOS/Linux 交叉下 ring 等 C 依赖的 cc 构建需要它归档 COFF 对象。
+fn windows_build_envs() -> Vec<(&'static str, String)> {
+    llvm_ar_to_export()
+        .map(|ar| {
+            vec![(
+                "AR_x86_64_pc_windows_msvc",
+                ar.to_string_lossy().into_owned(),
+            )]
+        })
+        .unwrap_or_default()
+}
+
+/// 生成 `<bin>.res`（manifest + 可选 ico），返回它的路径。
+///
+/// `.res` 只作为最终 bin 的 `-C link-arg`（`cargo rustc --bin`）注入，让 exe 在链接期就带上
+/// `RT_GROUP_ICON`/`RT_MANIFEST`，满足 `rune bundle` 的 `check_windows_bin` 字节比对。
+fn write_res(root: &Path, cfg: &Config, triple: &str, profile: &str) -> Result<PathBuf, String> {
     let manifest = win_asset(root, &cfg.windows.manifest, &cfg.bin, "manifest");
     let manifest = fs::read(&manifest).map_err(|err| format!("{}: {err}", manifest.display()))?;
     let icon_path = win_asset(root, &cfg.windows.icon, &cfg.bin, "ico");
@@ -516,193 +520,5 @@ fn windows_build_env(
         fs::create_dir_all(parent).map_err(|err| format!("{}: {err}", parent.display()))?;
     }
     fs::write(&res_path, &res).map_err(|err| format!("{}: {err}", res_path.display()))?;
-    let link_arg = format!("-C link-arg={}", res_path.display());
-    envs.push((
-        "RUSTFLAGS",
-        windows_rustflags(root, triple, &link_arg, env::var_os("RUSTFLAGS")),
-    ));
-    Ok(envs)
-}
-
-/// cargo 的 `RUSTFLAGS` 环境变量会整体取代 `.cargo/config.toml` 的 `[build]` 与
-/// `[target.<triple>]` rustflags：这里复刻 cargo 的合并（build 在前、target 在后），
-/// 再把 `.res` 链接参数追加到末尾；用户已导出的 `RUSTFLAGS` 原样保留并追加。
-/// 限制：RUSTFLAGS 是空白分隔的，路径含空格时 `.res` 链接参数会被拆散（项目路径无空格）。
-fn windows_rustflags(
-    root: &Path,
-    triple: &str,
-    link_arg: &str,
-    existing: Option<OsString>,
-) -> String {
-    let mut flags = Vec::new();
-    if let Some(existing) = existing {
-        flags.extend(
-            existing
-                .to_string_lossy()
-                .split_whitespace()
-                .map(str::to_owned),
-        );
-    } else if let Ok(text) = fs::read_to_string(root.join(".cargo/config.toml")) {
-        flags.extend(config_rustflags(&text, "build"));
-        flags.extend(config_rustflags(&text, triple));
-    }
-    flags.push(link_arg.to_owned());
-    flags.join(" ")
-}
-
-/// 提取某个 TOML 节（`[build]` 或 `[target.<triple>]`，支持单引号/双引号键）里的
-/// `rustflags = [...]` 字符串数组（可跨行）。零依赖手解析，只服务于本项目 config 的
-/// 简单形态；解析失败只当没有该节。
-fn config_rustflags(text: &str, section: &str) -> Vec<String> {
-    let mut out = Vec::new();
-    let mut active = false;
-    let mut collecting = false;
-    for line in text.lines() {
-        let line = line.split('#').next().unwrap_or(line).trim();
-        if line.is_empty() {
-            continue;
-        }
-        if line.starts_with('[') {
-            active = section_name(line).as_deref() == Some(section);
-            collecting = false;
-            continue;
-        }
-        if !active {
-            continue;
-        }
-        if collecting {
-            collect_array_tokens(line, &mut out);
-            if line.contains(']') {
-                collecting = false;
-            }
-            continue;
-        }
-        let Some(rest) = line.strip_prefix("rustflags") else {
-            continue;
-        };
-        let Some(eq) = rest.find('=') else {
-            continue;
-        };
-        let array = rest[eq + 1..].trim();
-        if array.starts_with('[') {
-            collect_array_tokens(array, &mut out);
-            if !array.ends_with(']') {
-                collecting = true;
-            }
-        }
-    }
-    out
-}
-
-/// 节名：`[build]` → `"build"`；`[target.x86_64-pc-windows-msvc]`（键可带引号）→ triple。
-fn section_name(line: &str) -> Option<String> {
-    let inner = line.strip_prefix('[')?.strip_suffix(']')?;
-    if inner == "build" {
-        return Some("build".to_owned());
-    }
-    let target = inner.strip_prefix("target.")?;
-    Some(crate::cargo_config::bare_key(target.trim()).to_owned())
-}
-
-/// 收集 `[...]` 数组片段里的引号字符串（元素之间用逗号分隔，跨行时逐行喂入）。
-fn collect_array_tokens(fragment: &str, out: &mut Vec<String>) {
-    for part in fragment.split(',') {
-        let part = part.trim().trim_matches(['[', ']']);
-        let part = part.trim();
-        if part.is_empty() {
-            continue;
-        }
-        if let Some(value) = part.strip_prefix('"').and_then(|s| s.strip_suffix('"')) {
-            out.push(value.to_owned());
-        } else if let Some(value) = part.strip_prefix('\'').and_then(|s| s.strip_suffix('\'')) {
-            out.push(value.to_owned());
-        }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn config_rustflags_extracts_build_and_target_sections() {
-        let text = "[build]\n\
-                     rustflags = [\"-C\", \"target-feature=+crt-static\"]\n\
-                     [target.x86_64-pc-windows-msvc]\n\
-                     rustflags = [\"-C\", \"link-arg=/foo\"]\n\
-                     [target.'aarch64-linux-android']\n\
-                     rustflags = [\"-C\", \"opt-level=3\"]\n";
-        assert_eq!(
-            config_rustflags(text, "build"),
-            ["-C", "target-feature=+crt-static"]
-        );
-        assert_eq!(
-            config_rustflags(text, "x86_64-pc-windows-msvc"),
-            ["-C", "link-arg=/foo"]
-        );
-        assert_eq!(
-            config_rustflags(text, "aarch64-linux-android"),
-            ["-C", "opt-level=3"]
-        );
-        assert_eq!(
-            config_rustflags(text, "i686-linux-android"),
-            Vec::<String>::new()
-        );
-    }
-
-    #[test]
-    fn config_rustflags_reads_multiline_arrays() {
-        let text = "[target.x86_64-pc-windows-msvc]\nrustflags = [\n  \"-C\",\n  \"target-feature=+crt-static\",\n]\n";
-        assert_eq!(
-            config_rustflags(text, "x86_64-pc-windows-msvc"),
-            ["-C", "target-feature=+crt-static"]
-        );
-    }
-
-    #[test]
-    fn config_rustflags_ignores_other_sections_and_comments() {
-        let text =
-            "[build]\nrustflags = [\"-C\", \"x\"] # keep\n[net]\nrustflags = [\"-C\", \"y\"]\n";
-        assert_eq!(config_rustflags(text, "build"), ["-C", "x"]);
-        assert_eq!(
-            config_rustflags(text, "net"),
-            Vec::<String>::new(),
-            "net 不是 rustflags 来源"
-        );
-    }
-
-    #[test]
-    fn windows_rustflags_merges_config_then_appends_link_arg() {
-        let root =
-            std::env::temp_dir().join(format!("ander-rune-pkg-rustflags-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&root);
-        fs::create_dir_all(root.join(".cargo")).unwrap();
-        fs::write(
-            root.join(".cargo/config.toml"),
-            "[build]\nrustflags = [\"-C\", \"target-feature=+crt-static\"]\n",
-        )
-        .unwrap();
-        let flags = windows_rustflags(
-            &root,
-            "x86_64-pc-windows-msvc",
-            "-C link-arg=/tmp/x.res",
-            None,
-        );
-        assert_eq!(
-            flags,
-            "-C target-feature=+crt-static -C link-arg=/tmp/x.res"
-        );
-        let _ = fs::remove_dir_all(&root);
-    }
-
-    #[test]
-    fn windows_rustflags_keeps_exported_env() {
-        let flags = windows_rustflags(
-            Path::new("/nope"),
-            "x86_64-pc-windows-msvc",
-            "-C link-arg=/x.res",
-            Some(OsString::from("--cfg foo")),
-        );
-        assert_eq!(flags, "--cfg foo -C link-arg=/x.res");
-    }
+    Ok(res_path)
 }

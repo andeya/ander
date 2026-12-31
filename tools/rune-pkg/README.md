@@ -186,11 +186,12 @@ The template's `./%LIB%.js` entry (or the legacy `./ander.js`) is replaced with
 
 `windows` 在每次构建前把 `icon` + `manifest` 按微软 `.res` 二进制格式写成
 `target/<triple>/<profile>/<bin>.res`（`win_res`，零依赖，`lld-link`/`link.exe` 都接受），
-经 `RUSTFLAGS=-C link-arg=…` 注入，exe 在**链接期**就带 `RT_GROUP_ICON`/`RT_MANIFEST`，
-满足 `rune bundle` 的 `check_windows_bin` 字节比对——因此 macOS/Linux 上交叉打包不再需要
-`rc.exe`/`llvm-rc` 或项目自带的 `build.rs`。注入用的 `RUSTFLAGS` 会先复刻
-`.cargo/config.toml` 的 `[build]`/`[target.<triple>]` `rustflags`（如 `+crt-static`），
-再追加 `.res`；已导出的 `RUSTFLAGS` 原样保留并追加。命令**总是**跑一次 cargo 构建
+再用 `cargo (xwin) rustc --bin <bin> -- -C link-arg=<bin>.res` 注入：链接参数只作用于最终
+bin 的链接，exe 在**链接期**就带 `RT_GROUP_ICON`/`RT_MANIFEST`，满足 `rune bundle` 的
+`check_windows_bin` 字节比对——因此 macOS/Linux 上交叉打包不再需要 `rc.exe`/`llvm-rc` 或
+项目自带的 `build.rs`，也不必改写 `RUSTFLAGS`（项目 `.cargo/config.toml` 的 rustflags
+照常生效）。**不要**把 `.res` 放进全局 `RUSTFLAGS`：那会同时链接进依赖产出的 cdylib
+（如 rten 的 `cdylib`），lld-link 报 `duplicate resource`。命令**总是**跑一次 cargo 构建
 （cargo 自己判新鲜度，未变则秒过），所以依赖/构建脚本变了也不会把陈旧 exe 打进包里；
 显式 `--bin-path` 视为外部产物，只校验、不构建。
 

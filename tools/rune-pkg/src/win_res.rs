@@ -48,7 +48,7 @@ pub(crate) fn generate(manifest: &[u8], icon: Option<&[u8]>) -> Result<Vec<u8>, 
     if let Some(icon) = icon {
         write_icon_resources(&mut out, icon)?;
     }
-    write_entry(&mut out, RT_MANIFEST, MEM_FIXED_DATA, manifest)?;
+    write_entry(&mut out, RT_MANIFEST, 1, MEM_FIXED_DATA, manifest)?;
     Ok(out)
 }
 
@@ -67,10 +67,16 @@ fn write_icon_resources(out: &mut Vec<u8>, icon: &[u8]) -> Result<(), String> {
                 icon.len()
             )
         })?;
-        write_entry(out, RT_ICON, MEM_ICON, data)?;
+        write_entry(
+            out,
+            RT_ICON,
+            u16::try_from(i + 1).map_err(|_| "ICO 帧数超过 65535".to_string())?,
+            MEM_ICON,
+            data,
+        )?;
     }
     let group = group_icon(&frames)?;
-    write_entry(out, RT_GROUP_ICON, MEM_GROUP_ICON, &group)?;
+    write_entry(out, RT_GROUP_ICON, 1, MEM_GROUP_ICON, &group)?;
     Ok(())
 }
 
@@ -139,9 +145,15 @@ fn group_icon(frames: &[IconFrame]) -> Result<Vec<u8>, String> {
 }
 
 /// 写一条资源：32 字节头 + 数据 + 4 字节对齐。
-fn write_entry(out: &mut Vec<u8>, typ: u16, flags: u16, data: &[u8]) -> Result<(), String> {
+fn write_entry(
+    out: &mut Vec<u8>,
+    typ: u16,
+    name: u16,
+    flags: u16,
+    data: &[u8],
+) -> Result<(), String> {
     let size = u32::try_from(data.len()).map_err(|_| "资源数据超过 4 GiB".to_string())?;
-    write_header(out, size, typ, 1, flags);
+    write_header(out, size, typ, name, flags);
     out.extend_from_slice(data);
     while !out.len().is_multiple_of(4) {
         out.push(0);
@@ -239,6 +251,10 @@ mod tests {
         assert_eq!(entries.len(), 4, "两帧图标 + 图标组 + manifest");
         assert_eq!(entries[0].0, RT_ICON);
         assert_eq!(entries[0].1, 1);
+        assert_eq!(
+            entries[1].1, 2,
+            "每帧图标用自己的序号：重名会被 lld-link 判重复资源"
+        );
         assert_eq!(entries[0].2, MEM_ICON);
         assert_eq!(entries[0].3, b"\x89PNG-frame-one-payload");
         assert_eq!(entries[1].3, b"\x89PNG-frame-two-payload");

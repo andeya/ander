@@ -598,7 +598,7 @@ fn linux_id_override_yields_to_explicit_arguments() {
 
 #[test]
 fn windows_plan_matches_host_and_profile() {
-    let (program, args) = windows_build_plan("release", "x86_64-pc-windows-msvc", &[]);
+    let (program, args) = windows_build_plan("release", "x86_64-pc-windows-msvc", &[], None);
     assert_eq!(program, "cargo");
     assert_eq!(
         args,
@@ -612,13 +612,14 @@ fn windows_plan_matches_host_and_profile() {
         .map(String::from)
         .to_vec()
     );
-    let (_, debug) = windows_build_plan("debug", "aarch64-pc-windows-msvc", &[]);
+    let (_, debug) = windows_build_plan("debug", "aarch64-pc-windows-msvc", &[], None);
     assert!(!debug.iter().any(|a| a == "--release"));
     // The prebuilt exe is packaged through `--bin-path`, so features reach only this build.
     let (_, featured) = windows_build_plan(
         "release",
         "x86_64-pc-windows-msvc",
         &["--features".into(), "media".into()],
+        None,
     );
     assert_eq!(
         featured[featured.len() - 2..],
@@ -3279,4 +3280,33 @@ fn bindgen_detection_reads_the_lock_file() {
     fs::write(root.join("Cargo.lock"), "name = \"bindgen2\"\n").unwrap();
     assert!(!project_uses_bindgen(&root));
     let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn windows_plan_links_the_res_only_into_the_bin() {
+    use std::path::Path;
+    let res = Path::new("/tmp/demo.res");
+    let (program, args) = windows_build_plan(
+        "release",
+        "x86_64-pc-windows-msvc",
+        &[],
+        Some(("demo", res)),
+    );
+    assert_eq!(program, "cargo");
+    assert_eq!(args[0], if cfg!(windows) { "rustc" } else { "xwin" });
+    assert_eq!(args[1], "rustc", "带 .res 时走 cargo rustc");
+    assert!(
+        args.windows(2).any(|w| w[0] == "--bin" && w[1] == "demo"),
+        "只重建最终 bin：{args:?}"
+    );
+    let dash = args.iter().position(|a| a == "--").expect("rustc 参数分隔");
+    assert_eq!(
+        args[dash + 1..],
+        ["-C", "link-arg=/tmp/demo.res"],
+        "{args:?}"
+    );
+    // 不注入时仍是普通 build：全量构建依赖，且不带 rustc 参数。
+    let (_, plain) = windows_build_plan("release", "x86_64-pc-windows-msvc", &[], None);
+    assert_eq!(plain[1], "build");
+    assert!(!plain.iter().any(|a| a == "--"));
 }
