@@ -151,6 +151,8 @@ pub(crate) enum ResourceIssue {
     MissingManifest,
     ManifestDiffers,
     MissingIcons,
+    /// 图标组不叫 1：应用侧 `set_app_icon_resource(1)` 会加载不到，窗口退回默认图标。
+    GroupIconIdNotOne,
     IconsDiffer,
 }
 
@@ -174,12 +176,18 @@ pub(crate) fn resource_issue(
     let Some(icon) = icon else {
         return Ok(None);
     };
-    let expected = ico_payloads(icon)?;
-    match embedded_icon_payloads(bytes) {
-        None => Ok(Some(ResourceIssue::MissingIcons)),
-        Some(found) if found != expected => Ok(Some(ResourceIssue::IconsDiffer)),
-        Some(_) => Ok(None),
+    let Some(found) = embedded_icon_payloads(bytes) else {
+        return Ok(Some(ResourceIssue::MissingIcons));
+    };
+    // `set_app_icon_resource(1)` 按序号 1 读图标组：组名不是 1 时窗口不会有图标。
+    if !has_icon_group(bytes, 1) {
+        return Ok(Some(ResourceIssue::GroupIconIdNotOne));
     }
+    let expected = ico_payloads(icon)?;
+    if found != expected {
+        return Ok(Some(ResourceIssue::IconsDiffer));
+    }
+    Ok(None)
 }
 
 /// Read the exe and its packaging sources, then classify the mismatch. `None` means the exe
@@ -224,6 +232,11 @@ fn resource_error(
             "the manifest in {} differs from {}: comctl32 v6 won't take effect, {hint}",
             bin.display(),
             manifest.display()
+        ),
+        ResourceIssue::GroupIconIdNotOne => format!(
+            "no RT_GROUP_ICON/1 in {} (apps load the title-bar icon with \
+             set_app_icon_resource(1); another id shows the system default): {hint}",
+            bin.display()
         ),
         ResourceIssue::MissingIcons => format!(
             "no RT_ICON group in {} (Explorer and the taskbar would fall back to a generic \
@@ -348,6 +361,22 @@ pub(crate) fn embedded_icon_payloads(bytes: &[u8]) -> Option<Vec<&[u8]>> {
     }
     payloads.sort_unstable();
     Some(payloads)
+}
+
+/// Whether the exe carries an `RT_GROUP_ICON` whose numeric name is `id` (1 is the id Rune apps
+/// load for the title-bar/taskbar icon).
+pub(crate) fn has_icon_group(bytes: &[u8], id: u32) -> bool {
+    (|| {
+        let (sections, rsrc_rva) = pe_layout(bytes)?;
+        let rsrc = rva_to_offset(&sections, rsrc_rva)?;
+        let (groups, is_dir) =
+            resource_dir_entry(bytes, rsrc, 0, u32::from(crate::win_res::RT_GROUP_ICON))?;
+        if !is_dir {
+            return None;
+        }
+        resource_dir_entry(bytes, rsrc, groups, id).map(|_| true)
+    })()
+    .unwrap_or(false)
 }
 
 /// A real `.ico` has a handful of frames; this only bounds crafted resource trees.

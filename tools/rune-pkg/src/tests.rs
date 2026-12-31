@@ -201,7 +201,12 @@ fn rsrc_section_with_named(types: &[(u32, &[&[u8]])], named_count: usize) -> Vec
 /// A PE carrying both the manifest (`RT_MANIFEST`) and the icon frames (`RT_ICON`), like the
 /// exe `build.rs` produces.
 fn exe_with_resources(manifest: &[u8], frames: &[&[u8]]) -> Vec<u8> {
-    pe_with_rsrc(rsrc_section(&[(3, frames), (24, &[manifest])]))
+    // 图标组固定为序号 1：应用侧 `set_app_icon_resource(1)` 按它取窗口图标。
+    pe_with_rsrc(rsrc_section(&[
+        (3, frames),
+        (14, &[b"group-icon"]),
+        (24, &[manifest]),
+    ]))
 }
 
 /// Minimal ICO directory with PNG-ish payloads; only the offsets and sizes matter here.
@@ -3309,4 +3314,24 @@ fn windows_plan_links_the_res_only_into_the_bin() {
     let (_, plain) = windows_build_plan("release", "x86_64-pc-windows-msvc", &[], None);
     assert_eq!(plain[1], "build");
     assert!(!plain.iter().any(|a| a == "--"));
+}
+
+#[test]
+fn resource_issue_requires_the_group_icon_named_one() {
+    let manifest = b"<assembly/>";
+    let frame = b"icon-16";
+    let ico = ico_bytes(&[frame]);
+    // 组图标改叫 2：exe 里其实有图标，但 `set_app_icon_resource(1)` 取不到 → 视为异常。
+    let pe = pe_with_rsrc(rsrc_section(&[(3, &[frame]), (24, &[manifest])]));
+    assert_eq!(
+        resource_issue(&pe, Some(manifest), Some(&ico)),
+        Ok(Some(ResourceIssue::GroupIconIdNotOne)),
+        "没有 RT_GROUP_ICON/1 就不能打包：窗口会退回系统默认图标"
+    );
+    let pe = pe_with_rsrc(rsrc_section(&[
+        (3, &[frame]),
+        (14, &[b"group"]),
+        (24, &[manifest]),
+    ]));
+    assert_eq!(resource_issue(&pe, Some(manifest), Some(&ico)), Ok(None));
 }

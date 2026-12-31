@@ -19,7 +19,7 @@ const RES_HEADER_SIZE: u32 = 32;
 const ORDINAL_MARKER: u16 = 0xffff;
 
 const RT_ICON: u16 = 3;
-const RT_GROUP_ICON: u16 = 14;
+pub(crate) const RT_GROUP_ICON: u16 = 14;
 const RT_MANIFEST: u16 = 24;
 
 /// Win32 资源内存标志（MOVEABLE=0x0010, PURE=0x0020, DISCARDABLE=0x1000），与上游一致。
