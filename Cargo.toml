@@ -17,7 +17,7 @@ path = "src/main.rs"
 # 与 Rune 的 README 一致：固定 dev 分支上一个不可变 rev。
 # 只开应用实际用到的能力：默认特性里的媒体、PDF、浏览器、拼写检查等都会进入
 # 每个平台的最终产物，即使界面从未使用。
-rune = { git = "https://github.com/anomalyco/rune", rev = "12d3a1cf84400808fc11e4a1e84951d82df16f8c", default-features = false, features = [
+rune = { git = "https://github.com/anomalyco/rune", rev = "45c8ed15007fc86cc2dbfc76eb2cc37d8cc09516", default-features = false, features = [
     "a11y-tree",
     "aat",
     "accessibility",
@@ -52,7 +52,7 @@ rune = { git = "https://github.com/anomalyco/rune", rev = "12d3a1cf84400808fc11e
     "wgsl-compiler",
     "x11",
 ] }
-rune-kit = { git = "https://github.com/anomalyco/rune", rev = "12d3a1cf84400808fc11e4a1e84951d82df16f8c", default-features = false, features = ["shell-layout"] }
+rune-kit = { git = "https://github.com/anomalyco/rune", rev = "45c8ed15007fc86cc2dbfc76eb2cc37d8cc09516", default-features = false, features = ["shell-layout"] }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 wasm-bindgen = "0.2"
@@ -62,13 +62,9 @@ console_error_panic_hook = "0.1"
 [target.'cfg(windows)'.dependencies]
 # `rune bundle --format win-setup` 产出的是自解压安装器：exe 必须带 RNWININSTALL_V1 标记，
 # 并在任何 UI/存储初始化之前处理 --install-windows / --uninstall。
-rune-update = { git = "https://github.com/anomalyco/rune", rev = "12d3a1cf84400808fc11e4a1e84951d82df16f8c", default-features = false, features = ["win-install"] }
+rune-update = { git = "https://github.com/anomalyco/rune", rev = "45c8ed15007fc86cc2dbfc76eb2cc37d8cc09516", default-features = false, features = ["win-install"] }
 # 安装向导的原生 TaskDialog：safe Rust 封装（comctl32 v6，需 packaging/windows/ander.manifest）。
 winsafe = { version = "0.0.29", default-features = false, features = ["comctl"] }
-
-[build-dependencies]
-# 仅 windows 目标使用：把 packaging/windows/ander.rc（图标）编进 exe。
-embed-resource = "3"
 
 [profile.release]
 lto = "thin"
