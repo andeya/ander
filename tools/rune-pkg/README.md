@@ -108,8 +108,8 @@ for metadata and generates:
   configuration;
 - `rust-toolchain.toml`: the Cargo channel Rune requires (1.99 or newer), so a
   fresh app does not resolve the pinned Rune rev with an older default toolchain;
-- `packaging/{macos,windows,android,ios,web}/`: platform manifests, templates,
-  and the Windows `.rc`;
+- `packaging/{macos,windows,android,ios,web}/`: platform manifests and templates
+  (the Windows manifest + `.ico` are compiled into the exe by `windows`, so no `.rc` is written);
 - `assets/icon-1024.png` + `icon-256.png` + `icon.svg`, plus the `.icns`, `.ico`,
   Android mipmaps, and iOS appiconset derived from them;
 - `.cargo/config.toml`: the Windows MSVC static-CRT `rustflags` and optional
@@ -182,7 +182,21 @@ The template's `./%LIB%.js` entry (or the legacy `./ander.js`) is replaced with
 | Key | Default | Notes |
 |---|---|---|
 | `icon` | empty → `packaging/windows/<bin>.ico` | shared by packaging and `icons` |
-| `manifest` | empty → `packaging/windows/<bin>.manifest` | the embedded exe manifest is checked only when the file exists |
+| `manifest` | empty → `packaging/windows/<bin>.manifest` | 构建期随图标一起以 `.res` 内嵌进 exe（见下） |
+
+`windows` 在每次构建前把 `icon` + `manifest` 按微软 `.res` 二进制格式写成
+`target/<triple>/<profile>/<bin>.res`（`win_res`，零依赖，`lld-link`/`link.exe` 都接受），
+经 `RUSTFLAGS=-C link-arg=…` 注入，exe 在**链接期**就带 `RT_GROUP_ICON`/`RT_MANIFEST`，
+满足 `rune bundle` 的 `check_windows_bin` 字节比对——因此 macOS/Linux 上交叉打包不再需要
+`rc.exe`/`llvm-rc` 或项目自带的 `build.rs`。注入用的 `RUSTFLAGS` 会先复刻
+`.cargo/config.toml` 的 `[build]`/`[target.<triple>]` `rustflags`（如 `+crt-static`），
+再追加 `.res`；已导出的 `RUSTFLAGS` 原样保留并追加。命令**总是**跑一次 cargo 构建
+（cargo 自己判新鲜度，未变则秒过），所以依赖/构建脚本变了也不会把陈旧 exe 打进包里；
+显式 `--bin-path` 视为外部产物，只校验、不构建。
+
+交叉编译（`cargo-xwin`）时 ring 等 C 依赖的 cc 构建需要 `llvm-ar`：命令按
+已导出的 `AR_x86_64_pc_windows_msvc`/`AR` → PATH 上的 `llvm-ar` → rustup 工具链自带的
+`<toolchain>/lib/rustlib/<host>/bin/llvm-ar` 顺序自动发现并注入，无需手动导出。
 
 ### `[rune-pkg.android]`
 
@@ -403,6 +417,13 @@ the JDK, and system linkers are large, OS-specific, and sometimes license-gated.
 Silently installing them would be surprising and would not reproduce on another
 machine. Cargo-managed tools are one copy-paste command away, so the hint is
 enough. Use `--strict` in CI to fail on missing prerequisites.
+
+Android rows cover **every** ABI listed in `[android] abis` (each one is a rustup
+target `rune android build` needs, and a multi-ABI release builds them one by one —
+a missing target used to surface only after the first ABI had compiled for tens of
+minutes). `android` and `windows` now also check the targets before building and
+fail immediately with the exact `rustup target add <triple>` line. Windows cross
+builds additionally list `llvm-ar` (see above).
 
 ## Development
 

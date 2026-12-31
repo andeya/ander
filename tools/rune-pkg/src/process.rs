@@ -53,6 +53,63 @@ fn read_installed_rustup_targets() -> Result<Vec<String>, String> {
         .collect())
 }
 
+/// A Windows-target `llvm-ar` to inject as `AR_x86_64_pc_windows_msvc`, when none is exported
+/// yet. macOS/Linux 交叉时 ring 等 C 依赖的 cc 构建需要它归档 COFF 对象；优先已导出的
+/// `AR_x86_64_pc_windows_msvc`/`AR`（cc-rs 直接用，无需注入），然后 PATH 上的裸 `llvm-ar`，
+/// 最后扫 rustup 工具链自带的 LLVM binutils（`<toolchain>/lib/rustlib/<host>/bin/llvm-ar`，
+/// rustc 发布里带 llvm-ar 但通常不带 llvm-rc）。
+pub(crate) fn llvm_ar_to_export() -> Option<PathBuf> {
+    if env::var_os("AR_x86_64_pc_windows_msvc").is_some() || env::var_os("AR").is_some() {
+        return None;
+    }
+    llvm_ar_on_path().or_else(llvm_ar_in_rustup)
+}
+
+fn llvm_ar_on_path() -> Option<PathBuf> {
+    in_path("llvm-ar").then(|| PathBuf::from("llvm-ar"))
+}
+
+/// Scan every rustup toolchain for its bundled LLVM binutils.
+fn llvm_ar_in_rustup() -> Option<PathBuf> {
+    llvm_ar_in_rustup_at(&rustup_home()?.join("toolchains"))
+}
+
+fn llvm_ar_in_rustup_at(toolchains: &Path) -> Option<PathBuf> {
+    for toolchain in fs::read_dir(toolchains).ok()?.flatten() {
+        let Ok(rustlib) = fs::read_dir(toolchain.path().join("lib/rustlib")) else {
+            continue;
+        };
+        for host in rustlib.flatten() {
+            let bin = host.path().join("bin/llvm-ar");
+            if bin.is_file() {
+                return Some(bin);
+            }
+        }
+    }
+    None
+}
+
+fn rustup_home() -> Option<PathBuf> {
+    env::var_os("RUSTUP_HOME")
+        .map(PathBuf::from)
+        .or_else(|| home_dir().map(|home| home.join(".rustup")))
+}
+
+/// Fail before a build starts when a rustup target is absent: rustc 报 E0463 前先检查，
+/// 省去整轮编译（android 各 ABI 与 Windows 交叉都用）。
+pub(crate) fn ensure_rustup_target(target: &str) -> Result<(), String> {
+    // 无 rustup 的工具链无法探测；回退到 rustc 自己的 E0463。
+    let Ok(installed) = installed_rustup_targets() else {
+        return Ok(());
+    };
+    if installed.iter().any(|installed| installed == target) {
+        return Ok(());
+    }
+    Err(format!(
+        "Missing Rust target {target}: run `rustup target add {target}`"
+    ))
+}
+
 /// Cargo output root: `CARGO_TARGET_DIR` wins (absolute or relative to the project),
 /// otherwise the conventional `target`.
 pub(crate) fn target_dir(root: &Path) -> PathBuf {
@@ -351,4 +408,32 @@ pub(crate) fn copy_tree(from: &Path, to: &Path) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn llvm_ar_in_rustup_at_finds_bundled_binutils() {
+        let root =
+            std::env::temp_dir().join(format!("ander-rune-pkg-llvm-ar-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let bin = root.join("1.100.0/lib/rustlib/x86_64-apple-darwin/bin");
+        fs::create_dir_all(&bin).unwrap();
+        fs::write(bin.join("llvm-ar"), b"#!/bin/sh\n").unwrap();
+        assert_eq!(llvm_ar_in_rustup_at(&root), Some(bin.join("llvm-ar")));
+        // 没有 llvm-ar 的工具链返回 None。
+        let empty = root.join("empty/lib/rustlib/x86_64-apple-darwin/bin");
+        fs::create_dir_all(&empty).unwrap();
+        let root2 = std::env::temp_dir().join(format!(
+            "ander-rune-pkg-llvm-ar-none-{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&root2);
+        fs::create_dir_all(root2.join("t/lib/rustlib/x86_64-apple-darwin/bin")).unwrap();
+        assert_eq!(llvm_ar_in_rustup_at(&root2), None);
+        let _ = fs::remove_dir_all(&root);
+        let _ = fs::remove_dir_all(&root2);
+    }
 }

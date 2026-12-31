@@ -79,7 +79,7 @@ pub(crate) fn doctor(root: &Path, args: &[String]) -> Result<(), String> {
         match platform {
             Platform::Mac => mac_checks(&mut checks),
             Platform::Windows => windows_checks(&mut checks),
-            Platform::Android => android_checks(&mut checks),
+            Platform::Android => android_checks(&cfg, &mut checks),
             Platform::Ios => ios_checks(&mut checks),
             Platform::Linux => linux_checks(&mut checks),
             Platform::Wasm => wasm_checks(root, &mut checks),
@@ -332,6 +332,17 @@ fn windows_checks(checks: &mut Vec<Check>) {
     }
     checks.push(program_check("Windows", "cargo-xwin", "cargo-xwin", false));
     checks.push(target_check("Windows", WINDOWS_TARGET));
+    if llvm_ar_to_export().is_none() {
+        checks.push(Check::flag(
+            Status::Missing,
+            "Windows",
+            "llvm-ar",
+            "ring 等 C 依赖的 cc 构建需要它归档 COFF 对象",
+            "export AR_x86_64_pc_windows_msvc，或安装 llvm-ar（rustup 工具链自带）",
+        ));
+    } else {
+        checks.push(Check::ok("Windows", "llvm-ar", "found (env/PATH/rustup)"));
+    }
     checks.push(Check::flag(
         Status::Warn,
         "Windows",
@@ -365,7 +376,7 @@ fn linux_checks(checks: &mut Vec<Check>) {
     checks.push(target_check("Linux", linux_triple_for(env::consts::ARCH)));
 }
 
-fn android_checks(checks: &mut Vec<Check>) {
+fn android_checks(cfg: &Config, checks: &mut Vec<Check>) {
     checks.push(java_check());
     checks.push(kotlinc_check());
     checks.push(android_env_check(
@@ -375,6 +386,13 @@ fn android_checks(checks: &mut Vec<Check>) {
         "set ANDROID_HOME to the Android SDK directory",
     ));
     checks.push(android_ndk_check());
+    // 每个配置的 ABI 一个 rustup target：release 多 ABI 打包会逐个编译，缺目标在最后
+    // 才报 E0463（且前面已白编译数十分钟），doctor 在这里提前列出。
+    for abi in &cfg.android.abis {
+        if let Some(target) = android_target(abi) {
+            checks.push(target_check("Android", target));
+        }
+    }
 }
 
 fn android_ndk_check() -> Check {

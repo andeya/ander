@@ -197,12 +197,6 @@ fn scaffold_files(meta: &Meta, code: u32) -> Vec<(String, Vec<u8>)> {
         &format!("packaging/windows/{bin}.manifest"),
         windows_manifest(&meta.name),
     );
-    push_text(
-        &mut files,
-        &format!("packaging/windows/{bin}.rc"),
-        format!("1 ICON \"{bin}.ico\"\n1 24 \"{bin}.manifest\"\n"),
-    );
-
     // Default icons: one matching set; later users can replace assets/icon-1024.png and rerun `icons`.
     files.push(("assets/icon-1024.png".into(), default_icon(1024).to_vec()));
     files.push(("assets/icon-256.png".into(), default_icon(256).to_vec()));

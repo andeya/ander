@@ -42,6 +42,7 @@ mod size;
 mod verify;
 mod version;
 mod wasm;
+mod win_res;
 mod windows;
 
 pub(crate) mod prelude {

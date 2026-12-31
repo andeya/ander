@@ -1769,7 +1769,6 @@ fn init_scaffolds_a_rune_app_and_keeps_existing_files() {
         "packaging/macos/AppIcon.icns",
         "packaging/windows/demo-app.ico",
         "packaging/windows/demo-app.manifest",
-        "packaging/windows/demo-app.rc",
         "packaging/android/AndroidManifest.xml",
         "packaging/android/res/mipmap-xxxhdpi/ic_launcher.png",
         "packaging/ios/Info.plist",
@@ -1864,7 +1863,7 @@ fn init_writes_the_complete_embedded_template_set() {
     let root = rune_project("init-complete");
     let summary = init_report(&root, &[]).unwrap();
     assert!(
-        summary.contains("wrote 20 files, skipped 0 existing files"),
+        summary.contains("wrote 19 files, skipped 0 existing files"),
         "{summary}"
     );
     let mut files = Vec::new();
@@ -1892,18 +1891,17 @@ fn init_writes_the_complete_embedded_template_set() {
             "packaging/web/index.html",
             "packaging/windows/demo-app.ico",
             "packaging/windows/demo-app.manifest",
-            "packaging/windows/demo-app.rc",
         ]
     );
     assert!(root.join("rune.toml").is_file());
     let summary = init_report(&root, &[]).unwrap();
     assert!(
-        summary.contains("wrote 0 files, skipped 20 existing files"),
+        summary.contains("wrote 0 files, skipped 19 existing files"),
         "{summary}"
     );
     let summary = init_report(&root, &["--force".into()]).unwrap();
     assert!(
-        summary.contains("wrote 20 files, skipped 0 existing files (--force overwrites)"),
+        summary.contains("wrote 19 files, skipped 0 existing files (--force overwrites)"),
         "{summary}"
     );
     let _ = fs::remove_dir_all(&root);
