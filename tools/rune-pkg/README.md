@@ -195,6 +195,12 @@ bin 的链接，exe 在**链接期**就带 `RT_GROUP_ICON`/`RT_MANIFEST`，满�
 （cargo 自己判新鲜度，未变则秒过），所以依赖/构建脚本变了也不会把陈旧 exe 打进包里；
 显式 `--bin-path` 视为外部产物，只校验、不构建。
 
+`.res` 的资源编号是固定契约（与上游 `rune-update::win_install::resources` 一致）：
+`RT_GROUP_ICON` 与 `RT_MANIFEST` 的名称都是 **1**，每一帧 `RT_ICON` 用自己的序号 1..n
+（共用同一 ID 会被 lld-link 判 `duplicate resource`）。因此 **窗口/任务栏图标在应用侧
+只需一句 `rune::set_app_icon_resource(1)`**——Rune 不会自动读 exe 图标，不调用就退回
+系统默认图标；图标组 1 就是 packaged exe 里 Explorer 显示的那一个。
+
 交叉编译（`cargo-xwin`）时 ring 等 C 依赖的 cc 构建需要 `llvm-ar`：命令按
 已导出的 `AR_x86_64_pc_windows_msvc`/`AR` → PATH 上的 `llvm-ar` → rustup 工具链自带的
 `<toolchain>/lib/rustlib/<host>/bin/llvm-ar` 顺序自动发现并注入，无需手动导出。
