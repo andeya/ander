@@ -799,6 +799,11 @@ pub fn app() -> App<AppState> {
             QuitResponse::Quit
         },
     );
+    // UI 线程卡顿看门狗：卡住超过 500ms 时采样 UI 线程调用栈并打到 stderr，
+    // 用来定位"界面整个点不动"卡在哪一步。
+    let app = app
+        .stall_watchdog(std::time::Duration::from_millis(500))
+        .on_stall(|report| eprintln!("rune: {}", report.details()));
     #[cfg(target_os = "macos")]
     let app = app.chrome(rune::Chrome {
         full_size_content: true,

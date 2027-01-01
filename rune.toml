@@ -36,6 +36,18 @@ manifest = "packaging/windows/ander.manifest"
 [rune-pkg.verify]
 scenes = ["home", "settings", "rent"]
 
+[bundle.dmg]
+# 拖拽安装布局：app 在左、/Applications 在右（主流 macOS 安装器惯例），中间一条空心虚线箭头。
+# 背景是 1x/2x 两张 PNG，`rune bundle` 用 tiffutil -cathidpicheck 合成多 DPI TIFF，Retina 原生取 2x。
+# 坐标是 Finder 图标中心；与 packaging/macos/dmg-arrow*.png 的绘制位置配套。
+window_size = [760, 400]
+icon_size = 128
+app_position = [170, 150]
+applications_position = [500, 150]
+applications_link = true
+background = "packaging/macos/dmg-arrow@1x.png"
+background_hidpi = "packaging/macos/dmg-arrow@2x.png"
+
 [bundle.linux]
 # Linux app id 缺省由 [bundle] id 去掉最后一段得到（dev.ander.app → dev.ander），
 # 避免 WSLg 把带点的 .desktop 文件名截成最后一段后匹配不到；窗口侧见 src/app.rs。
