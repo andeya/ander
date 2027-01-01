@@ -143,8 +143,10 @@ pub(crate) fn run_mac(root: &Path, parsed: &MacArgs) -> Result<(), String> {
     Ok(())
 }
 
-/// Fallback dmg: a staging folder holding `<name>.app` and an `Applications -> /Applications`
-/// symlink, compressed to UDZO with `hdiutil create`. No Finder, no `osascript`.
+/// Fallback dmg: a staging folder holding `<name>.app`, an `Applications -> /Applications`
+/// symlink, and a synthesised `.DS_Store` that puts the app on the left and the link on the
+/// right ([`crate::dmg_layout`]); compressed to UDZO with `hdiutil create`. No Finder, no
+/// `osascript`.
 #[cfg(target_os = "macos")]
 fn write_plain_dmg(dmg: &Path, app: &Path, name: &str) -> Result<(), String> {
     let stage = dmg.with_extension("stage");
@@ -158,6 +160,8 @@ fn write_plain_dmg(dmg: &Path, app: &Path, name: &str) -> Result<(), String> {
         .map_err(|e| format!("Applications link: {e}"))?;
     fs::rename(app, stage.join(app.file_name().unwrap_or_default()))
         .map_err(|e| format!("{} -> {}: {e}", app.display(), stage.display()))?;
+    fs::write(stage.join(".DS_Store"), crate::dmg_layout::ds_store(name))
+        .map_err(|e| format!(".DS_Store: {e}"))?;
     let out = dmg.to_string_lossy().into_owned();
     let src = stage.to_string_lossy().into_owned();
     let r = run(
