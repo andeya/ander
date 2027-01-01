@@ -1,15 +1,9 @@
-//! Finder folder layout for the drag-to-install dmg, written without Finder.
+//! Finder folder layout for the drag-to-install dmg.
 //!
-//! Upstream `rune bundle` lays the volume out through Finder (`osascript`), which needs a GUI
-//! session and scripting permission, and races Finder's asynchronous volume registration
-//! (`tell disk` -> -1728). When that fails, rune-pkg writes the layout itself: a `.DS_Store`
-//! that puts `{app}.app` on the left and `Applications` on the right, the way every mainstream
-//! macOS installer does. Without it Finder arranges icons alphabetically and reverses the two.
-//!
-//! Finder only honours icon positions when the file also carries valid icon view options
-//! (`icvp` with `viewOptionsVersion`); a file with just positions is ignored. A background
-//! picture cannot be synthesised this way — Finder references it through a bookmark record it
-//! writes itself — so the fallback image has the right layout but no drag arrow.
+//! Without a `.DS_Store`, Finder arranges the volume's icons alphabetically, which puts the
+//! `Applications` symlink on the left and the app on the right — the reverse of every mainstream
+//! macOS installer. Finder only honours icon positions when the file also carries valid icon
+//! view options (`icvp` with `viewOptionsVersion`); a file with just positions is ignored.
 //!
 //! This is a complete, dependency-free writer for the small `.DS_Store` we need: a buddy
 //! allocator file with one leaf B-tree node, two binary plists and two icon locations.
@@ -273,6 +267,144 @@ fn ascii(text: &str) -> Vec<u8> {
     }
     out.extend_from_slice(bytes);
     out
+}
+
+/// Background picture for the dmg window: a thin dashed line ending in an open arrowhead,
+/// pointing from the app to `/Applications`, on pure white. Rendered at 2 px per point and
+/// declared 144 dpi in the PNG, so Finder lays it out at the window size in points and it
+/// stays crisp on Retina.
+///
+/// Everything is round-capped strokes drawn analytically from signed distances (1-pixel
+/// anti-aliased edge, faint drop shadow); no image assets, no dependencies.
+pub(crate) fn background_png(scale: f64) -> Vec<u8> {
+    let (width, height) = (
+        (f64::from(WINDOW.0) * scale) as u32,
+        (f64::from(WINDOW.1) * scale) as u32,
+    );
+    // Finder's `Iloc` is the icon's centre (label hangs below); 128 pt icons → keep 78 pt clear.
+    let y = f64::from(APP_POS.1) + 4.0;
+    let start = f64::from(APP_POS.0) + 78.0;
+    let tip = f64::from(APPLICATIONS_POS.0) - 78.0;
+    let mut rgba = Vec::with_capacity((width * height * 4) as usize);
+    for py in 0..height {
+        for px in 0..width {
+            let p = ((f64::from(px) + 0.5) / scale, (f64::from(py) + 0.5) / scale);
+            // Anti-aliasing spans exactly one *pixel*, so the edge stays crisp at any scale.
+            let edge = 1.0 / scale;
+            let ink =
+                ((edge * 0.5 - stroke_distance(p, start, tip, y, STROKE)) / edge).clamp(0.0, 1.0);
+            let soft = ((edge * 0.5
+                - stroke_distance((p.0, p.1 + 1.5), start, tip, y, STROKE + 2.0) / 2.0)
+                / edge)
+                .clamp(0.0, 1.0);
+            let alpha = ink * 0.86;
+            let shade = soft * 0.05;
+            let blend = |fg: f64| 255.0 - (255.0 - fg) * alpha - 255.0 * shade * (1.0 - alpha);
+            rgba.extend_from_slice(&[
+                blend(154.0).round() as u8,
+                blend(154.0).round() as u8,
+                blend(160.0).round() as u8,
+                255,
+            ]);
+        }
+    }
+    png_rgba(width, height, &rgba)
+}
+
+/// Stroke half-width (points) and the dash pattern (on, off) of the shaft.
+const STROKE: f64 = 1.1;
+const DASH: (f64, f64) = (7.0, 6.0);
+/// Arrowhead: an open chevron this long and this wide (points).
+const HEAD: (f64, f64) = (20.0, 20.0);
+
+/// Signed distance (points, negative inside) to the dashed shaft + chevron head.
+fn stroke_distance(p: (f64, f64), start: f64, tip: f64, y: f64, radius: f64) -> f64 {
+    // Shaft: dashes measured from `start`, each a round-capped capsule.
+    let shaft_end = tip - HEAD.0 + 3.0;
+    let period = DASH.0 + DASH.1;
+    let index = ((p.0 - start) / period).floor().max(0.0);
+    let mut shaft = f64::MAX;
+    for k in [index - 1.0, index, index + 1.0] {
+        let at = start + k * period;
+        if at + DASH.0 <= shaft_end {
+            shaft = shaft.min(capsule(p, (at, y), (at + DASH.0, y)) - radius);
+        } else if at < shaft_end {
+            shaft = shaft.min(capsule(p, (at, y), (shaft_end, y)) - radius);
+        }
+    }
+    // Head: an open chevron ">" stroked like the shaft.
+    let head = capsule(p, (tip - HEAD.0, y - HEAD.1 / 2.0), (tip, y)).min(capsule(
+        p,
+        (tip, y),
+        (tip - HEAD.0, y + HEAD.1 / 2.0),
+    )) - radius;
+    shaft.min(head)
+}
+
+fn capsule(p: (f64, f64), a: (f64, f64), b: (f64, f64)) -> f64 {
+    let (ax, ay) = (b.0 - a.0, b.1 - a.1);
+    let (px, py) = (p.0 - a.0, p.1 - a.1);
+    let h = ((px * ax + py * ay) / (ax * ax + ay * ay)).clamp(0.0, 1.0);
+    ((px - ax * h).powi(2) + (py - ay * h).powi(2)).sqrt()
+}
+
+/// Minimal PNG (8-bit RGBA, filter 0, stored deflate blocks).
+fn png_rgba(w: u32, h: u32, rgba: &[u8]) -> Vec<u8> {
+    let mut raw = Vec::with_capacity((h * (1 + w * 4)) as usize);
+    for row in rgba.chunks_exact((w * 4) as usize) {
+        raw.push(0);
+        raw.extend_from_slice(row);
+    }
+    let mut out = b"\x89PNG\r\n\x1a\n".to_vec();
+    let mut chunk = |kind: &[u8; 4], body: &[u8]| {
+        out.extend_from_slice(&(body.len() as u32).to_be_bytes());
+        out.extend_from_slice(kind);
+        out.extend_from_slice(body);
+        let mut checked = kind.to_vec();
+        checked.extend_from_slice(body);
+        out.extend_from_slice(&crc32(&checked).to_be_bytes());
+    };
+    let mut ihdr = Vec::new();
+    ihdr.extend_from_slice(&w.to_be_bytes());
+    ihdr.extend_from_slice(&h.to_be_bytes());
+    ihdr.extend_from_slice(&[8, 6, 0, 0, 0]);
+    chunk(b"IHDR", &ihdr);
+    chunk(b"IDAT", &zlib_stored(&raw));
+    chunk(b"IEND", &[]);
+    out
+}
+
+fn zlib_stored(data: &[u8]) -> Vec<u8> {
+    let mut out = vec![0x78, 0x01];
+    for (i, block) in data.chunks(65_535).enumerate() {
+        let last = i * 65_535 + block.len() >= data.len();
+        out.push(u8::from(last));
+        out.extend_from_slice(&(block.len() as u16).to_be_bytes());
+        out.extend_from_slice(&(!(block.len() as u16)).to_be_bytes());
+        out.extend_from_slice(block);
+    }
+    let (mut a, mut b) = (1_u32, 0_u32);
+    for &byte in data {
+        a = (a + u32::from(byte)) % 65_521;
+        b = (b + a) % 65_521;
+    }
+    out.extend_from_slice(&((b << 16) | a).to_be_bytes());
+    out
+}
+
+fn crc32(data: &[u8]) -> u32 {
+    let mut crc = 0xFFFF_FFFF_u32;
+    for &byte in data {
+        crc ^= u32::from(byte);
+        for _ in 0..8 {
+            crc = if crc & 1 == 1 {
+                (crc >> 1) ^ 0xEDB8_8320
+            } else {
+                crc >> 1
+            };
+        }
+    }
+    !crc
 }
 
 #[cfg(test)]
