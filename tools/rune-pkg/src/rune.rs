@@ -475,7 +475,7 @@ pub(crate) fn rune_with_env(
 mod tests {
     use super::*;
 
-    const PINNED: &str = "12d3a1cf84400808fc11e4a1e84951d82df16f8c";
+    const PINNED: &str = "45c8ed15007fc86cc2dbfc76eb2cc37d8cc09516";
 
     fn temp_root(tag: &str) -> PathBuf {
         let root =
@@ -493,7 +493,7 @@ mod tests {
         let dir = root.join("target/rune-cli");
         fs::create_dir_all(dir.join("bin")).unwrap();
         let bin = dir.join("bin/rune");
-        fs::write(&bin, "#!/bin/sh\necho 'rune 0.0.1 (12d3a1cf8440)'\n").unwrap();
+        fs::write(&bin, "#!/bin/sh\necho 'rune 0.0.1 (45c8ed15007f)'\n").unwrap();
         fs::set_permissions(&bin, fs::Permissions::from_mode(0o755)).unwrap();
 
         // The documented manual install leaves no REV stamp; its version output still

@@ -781,7 +781,7 @@ fn logged_commands_quote_arguments_with_spaces() {
 
 #[test]
 fn short_revs_never_split_a_character() {
-    assert_eq!(short_rev("12d3a1cf8440ff", 12), "12d3a1cf8440");
+    assert_eq!(short_rev("45c8ed15007fc", 12), "45c8ed15007f");
     assert_eq!(short_rev("äöü", 2), "äö");
     assert_eq!(short_rev("äöü", 9), "äöü");
 }
@@ -1227,8 +1227,8 @@ fn pinned_rev_accepts_both_quote_styles() {
 
 #[test]
 fn rune_version_must_match_the_pinned_rev() {
-    let rev = "12d3a1cf84400808fc11e4a1e84951d82df16f8c";
-    assert!(version_has_rev("rune 0.0.1 (12d3a1cf8440)", rev));
+    let rev = "45c8ed15007fc86cc2dbfc76eb2cc37d8cc09516";
+    assert!(version_has_rev("rune 0.0.1 (45c8ed15007f)", rev));
     assert!(!version_has_rev("rune 0.0.1 (deadbeef0000)", rev));
     assert!(!version_has_rev("rune 0.0.1", rev));
 }

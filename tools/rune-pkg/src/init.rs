@@ -338,7 +338,7 @@ const ICON_SVG: &str = include_str!("../templates/icon.svg");
 ///
 /// It must stay identical to the repository's own pin (`../../Cargo.toml`, enforced by
 /// a test) so the repo still has a single Rune rev; `--rune-rev` overrides it per run.
-pub(crate) const DEFAULT_RUNE_REV: &str = "12d3a1cf84400808fc11e4a1e84951d82df16f8c";
+pub(crate) const DEFAULT_RUNE_REV: &str = "45c8ed15007fc86cc2dbfc76eb2cc37d8cc09516";
 
 const RUNE_REPO: &str = "https://github.com/anomalyco/rune";
 
