@@ -299,6 +299,17 @@ fn arrange_with_finder(out: &Path, stage: &Path, volume: &str) -> Result<PathBuf
         Path::new("/"),
     );
     let mounted = attached.is_ok();
+    if mounted {
+        // `hdiutil create -srcfolder` does not copy directory flags, so the hidden bit is set
+        // on the mounted volume, where Finder will see it: a dot prefix alone still shows
+        // `.background` as a plain folder in the top-left of the install window.
+        let bg = mount.join(".background");
+        let _ = run(
+            "chflags",
+            &["hidden", &bg.to_string_lossy()],
+            Path::new("/"),
+        );
+    }
     let arranged = if mounted {
         // The background picture is referenced by POSIX path, not by volume name: Finder
         // resolves it against the window we just opened, with no `tell disk "<name>"`
@@ -308,12 +319,20 @@ fn arrange_with_finder(out: &Path, stage: &Path, volume: &str) -> Result<PathBuf
             "tell application \"Finder\"\n\
                  set w to make new Finder window to (POSIX file \"{mount_s}\")\n\
                  delay 1.5\n\
-                 set opts to icon view options of w\n\
-                 set icon size of opts to 128\n\
-                 set background picture of opts to (POSIX file \"{mount_s}/.background/background.tiff\" as alias)\n\
-                 set position of item \"{volume}.app\" of w to {{170, 150}}\n\
-                 set position of item \"Applications\" of w to {{500, 150}}\n\
                  set bounds of w to {{100, 100, 860, 500}}\n\
+                 set toolbar visible of w to false\n\
+                 set statusbar visible of w to false\n\
+                 set sidebar width of w to 0\n\
+                 set current view of w to icon view\n\
+                 delay 0.5\n\
+                 set opts to icon view options of w\n\
+                 set arrangement of opts to not arranged\n\
+                 set icon size of opts to 128\n\
+                 set label position of opts to bottom\n\
+                 set background picture of opts to (POSIX file \"{mount_s}/.background/background.tiff\" as alias)\n\
+                 delay 0.5\n\
+                 set position of item \"{volume}.app\" of w to {{170, 200}}\n\
+                 set position of item \"Applications\" of w to {{500, 200}}\n\
                  delay 2\n\
                  close w\n\
                  end tell"

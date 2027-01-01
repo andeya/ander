@@ -20,8 +20,8 @@
 /// Window size of the dmg's Finder window (points).
 const WINDOW: (u32, u32) = (760, 400);
 /// Icon positions inside that window: the app on the left, `/Applications` on the right.
-const APP_POS: (u32, u32) = (170, 150);
-const APPLICATIONS_POS: (u32, u32) = (500, 150);
+const APP_POS: (u32, u32) = (170, 200);
+const APPLICATIONS_POS: (u32, u32) = (500, 200);
 
 /// Build the `.DS_Store` that lays out `{app}.app` on the left and `Applications` on the right.
 pub(crate) fn ds_store(app: &str) -> Vec<u8> {
@@ -282,7 +282,7 @@ pub(crate) fn background_png(scale: f64) -> Vec<u8> {
         (f64::from(WINDOW.1) * scale) as u32,
     );
     // Finder's `Iloc` is the icon's centre (label hangs below); 128 pt icons → keep 78 pt clear.
-    let y = f64::from(APP_POS.1) + 4.0;
+    let y = f64::from(APP_POS.1);
     let start = f64::from(APP_POS.0) + 78.0;
     let tip = f64::from(APPLICATIONS_POS.0) - 78.0;
     let mut rgba = Vec::with_capacity((width * height * 4) as usize);
