@@ -1,5 +1,8 @@
 //! macOS: app/dmg; builds the hdiutil drag-to-install image and volume name.
 
+use std::fs;
+#[cfg(target_os = "macos")]
+use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
 
 use crate::prelude::*;
@@ -115,8 +118,79 @@ pub(crate) fn run_mac(root: &Path, parsed: &MacArgs) -> Result<(), String> {
         argv.push(version_code(&cargo_version(root)?)?.to_string());
     }
     let envs = deployment_target_env(&cfg);
-    rune(root, &argv, &envs)?;
+    let dmg = if parsed.dmg {
+        let arch = mac_arch(required_value(&argv, "--target")?)?;
+        Some((
+            parsed.out.join(format!("{}-macos-{arch}.dmg", cfg.bin)),
+            parsed.out.join(format!("{}.app", cfg.name)),
+        ))
+    } else {
+        None
+    };
+    if let Err(reason) = rune(root, &argv, &envs) {
+        let Some((dmg, app)) = dmg.filter(|(_, app)| app.is_dir()) else {
+            return Err(reason);
+        };
+        // Upstream assembles the drag-to-install layout through Finder (`osascript`), which
+        // needs a GUI session and scripting permission, and races Finder's asynchronous
+        // volume registration. Without it the `.app` is still built, so fall back to a plain
+        // image of app + /Applications link: same install gesture, no custom layout/picture.
+        eprintln!(
+            "rune-pkg: dmg layout via Finder failed ({reason}); falling back to a plain drag-to-install image"
+        );
+        return write_plain_dmg(&dmg, &app, &cfg.name);
+    }
     Ok(())
+}
+
+/// Fallback dmg: a staging folder holding `<name>.app` and an `Applications -> /Applications`
+/// symlink, compressed to UDZO with `hdiutil create`. No Finder, no `osascript`.
+#[cfg(target_os = "macos")]
+fn write_plain_dmg(dmg: &Path, app: &Path, name: &str) -> Result<(), String> {
+    let stage = dmg.with_extension("stage");
+    let _ = fs::remove_dir_all(&stage);
+    fs::create_dir_all(stage.join("Applications"))
+        .map_err(|e| format!("{}: {e}", stage.join("Applications").display()))?;
+    // Replace the placeholder dir with a symlink via `ln -s`; `std::fs::symlink` needs the
+    // target not to exist, so remove it first.
+    fs::remove_dir(stage.join("Applications")).map_err(|e| e.to_string())?;
+    symlink("/Applications", stage.join("Applications"))
+        .map_err(|e| format!("Applications link: {e}"))?;
+    fs::rename(app, stage.join(app.file_name().unwrap_or_default()))
+        .map_err(|e| format!("{} -> {}: {e}", app.display(), stage.display()))?;
+    let out = dmg.to_string_lossy().into_owned();
+    let src = stage.to_string_lossy().into_owned();
+    let r = run(
+        "hdiutil",
+        &[
+            "create",
+            "-volname",
+            name,
+            "-srcfolder",
+            &src,
+            "-ov",
+            "-fs",
+            "HFS+",
+            "-format",
+            "UDZO",
+            &out,
+        ],
+        dmg.parent().unwrap_or(Path::new(".")),
+    );
+    // Put the `.app` back where upstream left it either way: the zip/receipt steps read it.
+    let _ = fs::rename(stage.join(app.file_name().unwrap_or_default()), app);
+    let _ = fs::remove_dir_all(&stage);
+    r.map(|()| {
+        println!(
+            "==> {} (app + /Applications link; Finder layout unavailable)",
+            dmg.display()
+        );
+    })
+}
+
+#[cfg(not(target_os = "macos"))]
+fn write_plain_dmg(_dmg: &Path, _app: &Path, _name: &str) -> Result<(), String> {
+    Err("dmg can only be built on macOS".into())
 }
 
 /// Rejects a non-macOS `--target` before any build starts; upstream only surfaces it after
@@ -131,4 +205,3 @@ pub(crate) fn mac_arch(target: Option<&str>) -> Result<String, String> {
         )),
     }
 }
-
