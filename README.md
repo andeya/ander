@@ -86,8 +86,15 @@ cargo run
 
 快捷键：`⌘/Ctrl ,` 打开设置页；工具栏太阳/月亮/自动图标循环「跟随系统 → 浅色 → 深色」。
 
-打包（下文的 `cargo dist*`）需要先安装打包工具 [`rune-dist`](https://github.com/andeya/rune-dist)，
-运行应用不需要：
+打包（下文的 `cargo dist*`）需要打包工具 [`rune-dist`](https://github.com/andeya/rune-dist)，
+运行应用不需要。本仓库的 `dist*` 别名直接运行同级的工具检出，改工具源码后下一次调用自动重编：
+
+```sh
+git clone https://github.com/andeya/rune-dist.git ../rune-dist
+```
+
+不想检出工具源码的话，改为安装发布版，并把 `.cargo/config.toml` 里的 `dist = "run …"`
+改成 `dist = "rune-dist"`（其余 `dist-*` 同理）：
 
 ```sh
 cargo install cargo-rune-dist
@@ -169,8 +176,8 @@ cargo dist wasm    [-o DIR]
 
 ## 打包
 
-打包命令由 [`rune-dist`](https://github.com/andeya/rune-dist) 提供，新拉取代码先安装一次：
-`cargo install cargo-rune-dist`（详见 [rune-dist README](https://github.com/andeya/rune-dist#install-and-invoke)）。
+打包命令由 [`rune-dist`](https://github.com/andeya/rune-dist) 提供；`dist*` 别名运行同级的工具检出，
+见「快速开始」。
 
 | 平台 | 命令 | 产物（`dist/<平台>/`） | 主机要求 |
 |---|---|---|---|
