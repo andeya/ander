@@ -38,6 +38,11 @@ arguments change (not with an explicit `--target-dir`), in either Cargo build-di
 layout. `sccache` as `RUSTC_WRAPPER` is removed for the Android child process because
 `cc` hands the NDK compiler to it. Exported values always win.
 
+Prebuilt `.dex` files listed in `[rune-pkg.android] dex` are appended to every APK
+after upstream writes it, then the APK is re-aligned and re-signed with upstream's
+key; see [Shipping a prebuilt dex](#shipping-a-prebuilt-dex). Without `dex` the
+APK is left exactly as upstream produced it.
+
 The Web command produces a loadable wasm-bindgen package; the host page must provide
 the canvas/application entry. The default template only boots the wasm module, so
 check your app's Web host before treating `dist/web` as a runnable app. When
@@ -217,9 +222,47 @@ bin 的链接，exe 在**链接期**就带 `RT_GROUP_ICON`/`RT_MANIFEST`，满�
 
 | Key | Default | Meaning |
 |---|---|---|
-| `sources` | `[]` | extra Kotlin source roots or files, each forwarded as `rune android build --source <path>`; paths are relative to the project root |
-| `strip` | empty | `none`/`debuginfo`/`symbols`; release packages add `--strip=<value>` unless the command passes `--strip` or `--keep-debug-symbols` |
-| `compress_native_libs` | `false` | release packages add `--compress-native-libs` unless the command passes `--compress-native-libs` or `--compact` |
+| `sources` | `[]` | Kotlin or Java the APK needs beyond Rune's own host: directories or files compiled into `classes.dex`; paths are relative to the project root |
+| `strip` | empty | how much debug information to drop from native libraries in release APKs: `none`, `debuginfo`, or `symbols`; empty keeps Rune's default. A `--strip` or `--keep-debug-symbols` on the command line wins |
+| `compress_native_libs` | `false` | compress `.so` and `classes*.dex` inside release APKs (smaller download; the system extracts native libraries on install). A `--compress-native-libs` or `--compact` on the command line wins |
+| `dex` | `[]` | prebuilt `.dex` files to add to every APK, in order, as `classes2.dex`, `classes3.dex`, …; paths are relative to the project root. See [Shipping a prebuilt dex](#shipping-a-prebuilt-dex) |
+
+Nothing here is required: with no `[rune-pkg.android]` table, `cargo rune-pkg
+android` builds exactly the APK `rune android build` would. Set a key only when
+the default does not fit — `sources` for Kotlin the app must ship, `dex` for
+bytecode you already have, and the two release switches for smaller artifacts.
+
+#### Shipping a prebuilt dex
+
+`rune android build` compiles Kotlin and Java but has no way to take a `.dex`
+you already have. Declare it under `dex` and `cargo rune-pkg android` adds it to
+each APK after upstream writes it:
+
+```toml
+[rune-pkg.android]
+dex = ["api/host-api.dex", "api/third-party.dex"]
+```
+
+The files go into the APK in the order listed, numbered after Rune's own
+`classes.dex`, and land in the app's class loader — where code loaded from an
+APK expects to find them. Typical uses are a host API that JAR plugins extend
+(a base class they `extend`, compiled into the app) and libraries only published
+as dex.
+
+The injection appends to the archive in place, so every entry Rune wrote stays
+byte-identical, then re-aligns the APK and signs it with the same key `rune
+android build` used: the `RUNE_ANDROID_KEYSTORE`/`_STORE_PASS`/`_KEY_ALIAS`/
+`_KEY_PASS` variables when set, otherwise Rune's generated debug keystore. The
+`.idsig` Rune wrote next to the APK is removed, since it describes the
+pre-injection bytes.
+
+Projects that do not set `dex` are unaffected: the APK is exactly what Rune
+produced, and no SDK tool runs beyond upstream's own.
+
+A configured file that is missing, or one named like `classes.dex`, fails before
+the native build starts rather than minutes later. Injection needs `jar` from the
+JDK and `zipalign`/`apksigner` from SDK build-tools — the same JDK and SDK
+`rune android build` already requires, so there is nothing extra to install.
 
 ### `[rune-pkg.linux]`
 
