@@ -25,10 +25,6 @@ rustc-ice-*.txt
 
 # 本仓库自用
 /dist
-/tools/rune-pkg/target
-
-# crapper/dryer/mutator 的指标输出
-/tools/rune-pkg/.metrics
 Cargo.lock
 .DS_Store
 .metrics/
