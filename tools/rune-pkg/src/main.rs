@@ -14,6 +14,7 @@
 
 mod all;
 mod android;
+mod android_dex;
 mod android_env;
 mod bindgen;
 mod capture;
@@ -49,6 +50,7 @@ mod windows;
 pub(crate) mod prelude {
     pub(crate) use crate::all::*;
     pub(crate) use crate::android::*;
+    pub(crate) use crate::android_dex::*;
     pub(crate) use crate::android_env::*;
     pub(crate) use crate::bindgen::*;
     pub(crate) use crate::capture::*;

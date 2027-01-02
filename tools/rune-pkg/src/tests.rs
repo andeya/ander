@@ -1356,6 +1356,7 @@ fn selected_abi_follows_flag_then_single_config_then_default() {
         strip: String::new(),
         compress_native_libs: false,
         min_sdk: None,
+        dex: Vec::new(),
     };
     assert_eq!(selected_abi(&single, &[]).as_deref(), Some("arm64-v8a"));
     assert_eq!(
@@ -1393,6 +1394,7 @@ fn android_release_flags_follow_config_unless_passed_explicitly() {
         strip: "symbols".into(),
         compress_native_libs: true,
         min_sdk: None,
+        dex: Vec::new(),
     };
     let mut cmd = Vec::new();
     append_release_flags(&mut cmd, &[], &android, Profile::Release);
@@ -3333,4 +3335,97 @@ fn resource_issue_requires_the_group_icon_named_one() {
         (24, &[manifest]),
     ]));
     assert_eq!(resource_issue(&pe, Some(manifest), Some(&ico)), Ok(None));
+}
+
+fn dex(files: &[&str]) -> Vec<String> {
+    files.iter().map(|file| (*file).to_owned()).collect()
+}
+
+#[test]
+fn dex_entry_is_numbered_after_runes_own_classes_dex() {
+    // Rune 的 d8/R8 产出 `classes.dex`；注入的 dex 从 2 起按配置顺序编号。
+    let root =
+        std::env::temp_dir().join(format!("ander-rune-pkg-dex-number-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    fs::create_dir_all(root.join("api")).unwrap();
+    for name in ["catvod-api.dex", "host-deps.dex"] {
+        fs::write(root.join("api").join(name), b"dex\n035\0").unwrap();
+    }
+    let first = DexEntry::resolve(&root, 0, "api/catvod-api.dex").expect("文件存在");
+    let second = DexEntry::resolve(&root, 1, "api/host-deps.dex").expect("文件存在");
+    assert_eq!(first.entry, "classes2.dex");
+    assert_eq!(second.entry, "classes3.dex", "按配置顺序编号，不看文件名");
+    assert_eq!(
+        first.source,
+        root.join("api/catvod-api.dex"),
+        "源路径按项目根解析"
+    );
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn dex_plan_is_empty_when_nothing_is_configured() {
+    // 不配 dex 的项目：计划为空。`stage` 连盘都不读（根目录不存在也不报错）。
+    assert!(DexPlan::stage(Path::new("/nonexistent"), &[]).is_ok());
+}
+
+#[test]
+fn dex_entry_rejects_a_file_named_like_a_dex_slot() {
+    let root = std::env::temp_dir().join(format!("ander-rune-pkg-dex-slot-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    fs::create_dir_all(root.join("x")).unwrap();
+    fs::write(root.join("x/classes.dex"), b"dex\n035\0").unwrap();
+    let error = DexEntry::resolve(&root, 0, "x/classes.dex").expect_err("撞名要报错");
+    assert!(
+        error.contains("x/classes.dex"),
+        "错误要指出是哪个文件：{error}"
+    );
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn dex_plan_fails_before_the_build_when_a_file_is_missing() {
+    let root =
+        std::env::temp_dir().join(format!("ander-rune-pkg-dex-missing-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    fs::create_dir_all(root.join("api")).unwrap();
+    fs::write(root.join("api/real.dex"), b"dex\n035\0").unwrap();
+    let error = DexPlan::stage(&root, &dex(&["api/real.dex", "api/gone.dex"]))
+        .expect_err("缺文件要在构建前报错");
+    assert!(
+        error.contains("api/gone.dex"),
+        "错误要指出缺的文件：{error}"
+    );
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn dex_signing_args_follow_the_keystore_or_runes_debug_key() {
+    // 没给 keystore：用 Rune 生成的 debug keystore。
+    let debug = Signing::Debug.args();
+    assert!(debug.iter().any(|a| a == "androiddebugkey"), "{debug:?}");
+    assert!(
+        debug.iter().any(|a| a.ends_with("debug.keystore")),
+        "{debug:?}"
+    );
+    assert!(debug.iter().any(|a| a == "pass:android"), "{debug:?}");
+
+    // 给了 keystore：原样转给 apksigner，不退回 debug key。
+    let release = Signing::Release {
+        keystore: "/keys/release.jks".to_owned(),
+        store_pass: "s3cret".to_owned(),
+        alias: "release".to_owned(),
+        key_pass: Some("k3y".to_owned()),
+    }
+    .args();
+    for expected in ["/keys/release.jks", "release", "pass:s3cret", "pass:k3y"] {
+        assert!(
+            release.iter().any(|a| a == expected),
+            "缺 {expected:?}: {release:?}"
+        );
+    }
+    assert!(
+        !release.iter().any(|a| a == "androiddebugkey"),
+        "不能退回 debug key: {release:?}"
+    );
 }

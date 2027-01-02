@@ -89,6 +89,26 @@ impl AndroidHost {
         out
     }
 
+    /// The newest installed `build-tools/<version>/` holding `zipalign` and
+    /// `apksigner`, the same two tools `rune android build` signs with.
+    pub(crate) fn build_tools(&self) -> Option<PathBuf> {
+        let root = self.sdk.as_ref()?.join("build-tools");
+        let mut versions: Vec<PathBuf> = fs::read_dir(&root)
+            .ok()?
+            .flatten()
+            .map(|entry| entry.path())
+            .filter(|dir| dir.join("zipalign").is_file() && dir.join("apksigner").is_file())
+            .collect();
+        versions.sort();
+        versions.pop()
+    }
+
+    /// `$JAVA_HOME/bin/jar`; the JDK upstream already requires (`javac`/`keytool`).
+    pub(crate) fn jar(&self) -> Option<PathBuf> {
+        let jar = self.java_home.as_ref()?.join("bin").join("jar");
+        jar.is_file().then_some(jar)
+    }
+
     /// `CXX_<target>` for one ABI; upstream sets `CC_<target>` and `AR_<target>`
     /// itself but has no C++ compiler. An exported `CXX_<target>` wins.
     pub(crate) fn cxx_env(&self, abi: &str, min_sdk: u32) -> Vec<(&'static str, String)> {
@@ -156,6 +176,22 @@ impl AndroidEnv {
         envs.extend(bindgen::android_env(&self.root, abi, self.min_sdk));
         envs.extend(self.host.cxx_env(abi, self.min_sdk));
         envs
+    }
+
+    /// Newest SDK `build-tools/` with `zipalign` + `apksigner`, for the dex
+    /// injection's re-align and re-sign.
+    pub(crate) fn build_tools(&self) -> Option<PathBuf> {
+        self.host.build_tools()
+    }
+
+    /// `$JAVA_HOME/bin/jar`, for the dex injection's archive update.
+    pub(crate) fn jar(&self) -> Option<PathBuf> {
+        self.host.jar()
+    }
+
+    /// The `minSdkVersion` upstream was given, for the dex injection's re-sign.
+    pub(crate) fn min_sdk(&self) -> u32 {
+        self.min_sdk
     }
 }
 

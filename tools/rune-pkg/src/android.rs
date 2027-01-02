@@ -22,6 +22,7 @@ pub(crate) fn android(root: &Path, args: &[String]) -> Result<(), String> {
             ));
         }
     }
+    let dex = DexPlan::stage(root, &cfg.android.dex)?;
     // `--dry-run` only prints upstream's plan: it may not write the Kotlin shim,
     // clear the bindgen cache, or record a stamp.
     let plan_only = has_exact_flag(&args, "--dry-run");
@@ -54,6 +55,9 @@ pub(crate) fn android(root: &Path, args: &[String]) -> Result<(), String> {
             if !plan_only && !custom_target_dir {
                 record_bindgen_cache(&envs, root, &abi, profile.dir())?;
             }
+            if !plan_only {
+                dex.inject_apk(root, &layout, &cfg.package, &abi, &env)?;
+            }
         }
         if !plan_only {
             layout.record(&cfg)?;
@@ -84,6 +88,16 @@ pub(crate) fn android(root: &Path, args: &[String]) -> Result<(), String> {
             && !custom_target_dir
         {
             record_bindgen_cache(&envs, root, abi, profile.dir())?;
+        }
+        // A `--split-per-abi` run writes every configured ABI in one command;
+        // otherwise exactly the one `selected_abi` resolved.
+        let built: Vec<String> = match effective_abi.as_deref() {
+            Some(abi) => vec![abi.to_owned()],
+            None if has_exact_flag(&args, "--split-per-abi") => cfg.android.abis.clone(),
+            None => Vec::new(),
+        };
+        for abi in &built {
+            dex.inject_apk(root, &layout, &cfg.package, abi, &env)?;
         }
         layout.record(&cfg)?;
     }

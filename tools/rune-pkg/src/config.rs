@@ -106,6 +106,11 @@ pub(crate) struct AndroidConfig {
     /// `[android] min_sdk`: the clang target API level used for bindgen; also read
     /// by upstream `rune android build`. `None` falls back to the manifest.
     pub(crate) min_sdk: Option<u32>,
+    /// `[rune-pkg.android] dex`: prebuilt `.dex` files (relative to the project root)
+    /// added to every APK as `classes2.dex`, `classes3.dex`, … after Rune's own
+    /// `classes.dex`. `rune android build` only compiles Kotlin/Java, so this is the
+    /// only way a prebuilt dex reaches the app class loader.
+    pub(crate) dex: Vec<String>,
 }
 
 pub(crate) struct LinuxConfig {
@@ -199,6 +204,7 @@ impl Config {
                     .flatten()
                     .unwrap_or(false),
                 min_sdk,
+                dex: table_array(rune, "rune-pkg.android", "dex").unwrap_or_default(),
             },
             linux: LinuxConfig {
                 id: text_or(
@@ -297,7 +303,7 @@ const SCHEMA: &[(&str, &[&str])] = &[
     ("rune-pkg.windows", &["icon", "manifest"]),
     (
         "rune-pkg.android",
-        &["sources", "strip", "compress_native_libs"],
+        &["sources", "strip", "compress_native_libs", "dex"],
     ),
     ("rune-pkg.linux", &["id", "category"]),
     ("rune-pkg.verify", &["scenes", "size", "golden"]),
