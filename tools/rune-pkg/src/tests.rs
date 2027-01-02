@@ -201,7 +201,8 @@ fn rsrc_section_with_named(types: &[(u32, &[&[u8]])], named_count: usize) -> Vec
 /// A PE carrying both the manifest (`RT_MANIFEST`) and the icon frames (`RT_ICON`), like the
 /// exe `build.rs` produces.
 fn exe_with_resources(manifest: &[u8], frames: &[&[u8]]) -> Vec<u8> {
-    // 图标组固定为序号 1：应用侧 `set_app_icon_resource(1)` 按它取窗口图标。
+    // The icon group is fixed to ID 1: the app takes the window icon via
+    // `set_app_icon_resource(1)`.
     pe_with_rsrc(rsrc_section(&[
         (3, frames),
         (14, &[b"group-icon"]),
@@ -1678,11 +1679,12 @@ fn layout_refuses_to_clobber_a_foreign_directory() {
 fn wasm_opt_args_enable_only_target_features() {
     let args = wasm_opt_args();
     assert_eq!(args[0], "-Oz", "{args:?}");
-    // binaryen 默认只开 sign-ext/mutable-globals，读 rustc 的 bulk-memory 模块会校验失败
+    // binaryen by default only enables sign-ext/mutable-globals; reading rustc's bulk-memory
+    // module would fail validation
     assert!(args.iter().any(|a| a == "--enable-bulk-memory"), "{args:?}");
-    // `--all-features` 会让 binaryen 产出浏览器无法编译的编码
+    // `--all-features` makes binaryen emit encodings browsers cannot compile
     assert!(!args.iter().any(|a| a == "--all-features"), "{args:?}");
-    // 每个特性都在 binaryen 123+ 中存在（更老的版本会以 Unknown option 退出）
+    // Every feature exists in binaryen 123+ (older versions exit with Unknown option)
     for flag in args.iter().skip(1) {
         assert!(flag.starts_with("--enable-"), "{args:?}");
     }
@@ -3300,18 +3302,18 @@ fn windows_plan_links_the_res_only_into_the_bin() {
     );
     assert_eq!(program, "cargo");
     assert_eq!(args[0], if cfg!(windows) { "rustc" } else { "xwin" });
-    assert_eq!(args[1], "rustc", "带 .res 时走 cargo rustc");
+    assert_eq!(args[1], "rustc", "with a .res, go through cargo rustc");
     assert!(
         args.windows(2).any(|w| w[0] == "--bin" && w[1] == "demo"),
-        "只重建最终 bin：{args:?}"
+        "rebuild only the final bin: {args:?}"
     );
-    let dash = args.iter().position(|a| a == "--").expect("rustc 参数分隔");
+    let dash = args.iter().position(|a| a == "--").expect("rustc args separator");
     assert_eq!(
         args[dash + 1..],
         ["-C", "link-arg=/tmp/demo.res"],
         "{args:?}"
     );
-    // 不注入时仍是普通 build：全量构建依赖，且不带 rustc 参数。
+    // Without injection it is still a plain build: full dependency build, with no rustc args.
     let (_, plain) = windows_build_plan("release", "x86_64-pc-windows-msvc", &[], None);
     assert_eq!(plain[1], "build");
     assert!(!plain.iter().any(|a| a == "--"));
@@ -3322,12 +3324,13 @@ fn resource_issue_requires_the_group_icon_named_one() {
     let manifest = b"<assembly/>";
     let frame = b"icon-16";
     let ico = ico_bytes(&[frame]);
-    // 组图标改叫 2：exe 里其实有图标，但 `set_app_icon_resource(1)` 取不到 → 视为异常。
+    // Rename the group icon to 2: the exe does have an icon, but `set_app_icon_resource(1)`
+    // cannot fetch it → treated as an issue.
     let pe = pe_with_rsrc(rsrc_section(&[(3, &[frame]), (24, &[manifest])]));
     assert_eq!(
         resource_issue(&pe, Some(manifest), Some(&ico)),
         Ok(Some(ResourceIssue::GroupIconIdNotOne)),
-        "没有 RT_GROUP_ICON/1 就不能打包：窗口会退回系统默认图标"
+        "without RT_GROUP_ICON/1 bundling is not allowed: the window would fall back to the system default icon"
     );
     let pe = pe_with_rsrc(rsrc_section(&[
         (3, &[frame]),
@@ -3343,7 +3346,8 @@ fn dex(files: &[&str]) -> Vec<String> {
 
 #[test]
 fn dex_entry_is_numbered_after_runes_own_classes_dex() {
-    // Rune 的 d8/R8 产出 `classes.dex`；注入的 dex 从 2 起按配置顺序编号。
+    // Rune's d8/R8 produce `classes.dex`; injected dex files are numbered from 2 onward in
+    // configuration order.
     let root =
         std::env::temp_dir().join(format!("ander-rune-pkg-dex-number-{}", std::process::id()));
     let _ = fs::remove_dir_all(&root);
@@ -3351,21 +3355,22 @@ fn dex_entry_is_numbered_after_runes_own_classes_dex() {
     for name in ["catvod-api.dex", "host-deps.dex"] {
         fs::write(root.join("api").join(name), b"dex\n035\0").unwrap();
     }
-    let first = DexEntry::resolve(&root, 0, "api/catvod-api.dex").expect("文件存在");
-    let second = DexEntry::resolve(&root, 1, "api/host-deps.dex").expect("文件存在");
+    let first = DexEntry::resolve(&root, 0, "api/catvod-api.dex").expect("file exists");
+    let second = DexEntry::resolve(&root, 1, "api/host-deps.dex").expect("file exists");
     assert_eq!(first.entry, "classes2.dex");
-    assert_eq!(second.entry, "classes3.dex", "按配置顺序编号，不看文件名");
+    assert_eq!(second.entry, "classes3.dex", "numbered by configuration order, not filename");
     assert_eq!(
         first.source,
         root.join("api/catvod-api.dex"),
-        "源路径按项目根解析"
+        "source paths are resolved against the project root"
     );
     let _ = fs::remove_dir_all(&root);
 }
 
 #[test]
 fn dex_plan_is_empty_when_nothing_is_configured() {
-    // 不配 dex 的项目：计划为空。`stage` 连盘都不读（根目录不存在也不报错）。
+    // Project with no dex configured: plan is empty. `stage` does not even touch the disk
+    // (no error if the root directory does not exist).
     assert!(DexPlan::stage(Path::new("/nonexistent"), &[]).is_ok());
 }
 
@@ -3375,10 +3380,10 @@ fn dex_entry_rejects_a_file_named_like_a_dex_slot() {
     let _ = fs::remove_dir_all(&root);
     fs::create_dir_all(root.join("x")).unwrap();
     fs::write(root.join("x/classes.dex"), b"dex\n035\0").unwrap();
-    let error = DexEntry::resolve(&root, 0, "x/classes.dex").expect_err("撞名要报错");
+    let error = DexEntry::resolve(&root, 0, "x/classes.dex").expect_err("name collision must error");
     assert!(
         error.contains("x/classes.dex"),
-        "错误要指出是哪个文件：{error}"
+        "the error must name the file: {error}"
     );
     let _ = fs::remove_dir_all(&root);
 }
@@ -3391,17 +3396,17 @@ fn dex_plan_fails_before_the_build_when_a_file_is_missing() {
     fs::create_dir_all(root.join("api")).unwrap();
     fs::write(root.join("api/real.dex"), b"dex\n035\0").unwrap();
     let error = DexPlan::stage(&root, &dex(&["api/real.dex", "api/gone.dex"]))
-        .expect_err("缺文件要在构建前报错");
+        .expect_err("a missing file must error before the build");
     assert!(
         error.contains("api/gone.dex"),
-        "错误要指出缺的文件：{error}"
+        "the error must name the missing file: {error}"
     );
     let _ = fs::remove_dir_all(&root);
 }
 
 #[test]
 fn dex_signing_args_follow_the_keystore_or_runes_debug_key() {
-    // 没给 keystore：用 Rune 生成的 debug keystore。
+    // No keystore given: use Rune's generated debug keystore.
     let debug = Signing::Debug.args();
     assert!(debug.iter().any(|a| a == "androiddebugkey"), "{debug:?}");
     assert!(
@@ -3410,7 +3415,7 @@ fn dex_signing_args_follow_the_keystore_or_runes_debug_key() {
     );
     assert!(debug.iter().any(|a| a == "pass:android"), "{debug:?}");
 
-    // 给了 keystore：原样转给 apksigner，不退回 debug key。
+    // Keystore given: pass it through to apksigner as-is, no fallback to the debug key.
     let release = Signing::Release {
         keystore: "/keys/release.jks".to_owned(),
         store_pass: "s3cret".to_owned(),
@@ -3421,11 +3426,11 @@ fn dex_signing_args_follow_the_keystore_or_runes_debug_key() {
     for expected in ["/keys/release.jks", "release", "pass:s3cret", "pass:k3y"] {
         assert!(
             release.iter().any(|a| a == expected),
-            "缺 {expected:?}: {release:?}"
+            "missing {expected:?}: {release:?}"
         );
     }
     assert!(
         !release.iter().any(|a| a == "androiddebugkey"),
-        "不能退回 debug key: {release:?}"
+        "must not fall back to the debug key: {release:?}"
     );
 }

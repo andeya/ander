@@ -54,10 +54,12 @@ fn read_installed_rustup_targets() -> Result<Vec<String>, String> {
 }
 
 /// A Windows-target `llvm-ar` to inject as `AR_x86_64_pc_windows_msvc`, when none is exported
-/// yet. macOS/Linux 交叉时 ring 等 C 依赖的 cc 构建需要它归档 COFF 对象；优先已导出的
-/// `AR_x86_64_pc_windows_msvc`/`AR`（cc-rs 直接用，无需注入），然后 PATH 上的裸 `llvm-ar`，
-/// 最后扫 rustup 工具链自带的 LLVM binutils（`<toolchain>/lib/rustlib/<host>/bin/llvm-ar`，
-/// rustc 发布里带 llvm-ar 但通常不带 llvm-rc）。
+/// yet. When cross-compiling from macOS/Linux, the cc builds of C dependencies such as
+/// ring need it to archive COFF objects; prefer the already-exported
+/// `AR_x86_64_pc_windows_msvc`/`AR` (used directly by cc-rs, no injection needed), then a
+/// bare `llvm-ar` on PATH, and finally scan the LLVM binutils bundled with the rustup
+/// toolchain (`<toolchain>/lib/rustlib/<host>/bin/llvm-ar`; rustc releases ship llvm-ar
+/// but usually not llvm-rc).
 pub(crate) fn llvm_ar_to_export() -> Option<PathBuf> {
     if env::var_os("AR_x86_64_pc_windows_msvc").is_some() || env::var_os("AR").is_some() {
         return None;
@@ -95,10 +97,10 @@ fn rustup_home() -> Option<PathBuf> {
         .or_else(|| home_dir().map(|home| home.join(".rustup")))
 }
 
-/// Fail before a build starts when a rustup target is absent: rustc 报 E0463 前先检查，
-/// 省去整轮编译（android 各 ABI 与 Windows 交叉都用）。
+/// Fail before a build starts when a rustup target is absent: check before rustc reports
+/// E0463, saving a whole compilation round (used by android's ABIs and Windows cross).
 pub(crate) fn ensure_rustup_target(target: &str) -> Result<(), String> {
-    // 无 rustup 的工具链无法探测；回退到 rustc 自己的 E0463。
+    // Toolchains without rustup cannot be probed; fall back to rustc's own E0463.
     let Ok(installed) = installed_rustup_targets() else {
         return Ok(());
     };
@@ -423,7 +425,7 @@ mod tests {
         fs::create_dir_all(&bin).unwrap();
         fs::write(bin.join("llvm-ar"), b"#!/bin/sh\n").unwrap();
         assert_eq!(llvm_ar_in_rustup_at(&root), Some(bin.join("llvm-ar")));
-        // 没有 llvm-ar 的工具链返回 None。
+        // Toolchains without llvm-ar return None.
         let empty = root.join("empty/lib/rustlib/x86_64-apple-darwin/bin");
         fs::create_dir_all(&empty).unwrap();
         let root2 = std::env::temp_dir().join(format!(

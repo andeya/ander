@@ -168,7 +168,7 @@ fn optimize_wasm(root: &Path, path: &Path) -> Result<(), String> {
         return Err(format!("wasm-opt produced an empty {}", temp.display()));
     }
     if after >= before {
-        // 输出没有变小：保留原文件，manifest 记录的仍是 wasm-bindgen 的产物。
+        // The output did not shrink: keep the original file; the manifest still records the wasm-bindgen artifact.
         let _ = fs::remove_file(&temp);
         println!("==> wasm-opt -Oz: no size win, keeping {before} bytes");
         return Ok(());

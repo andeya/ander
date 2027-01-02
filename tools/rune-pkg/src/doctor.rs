@@ -337,8 +337,8 @@ fn windows_checks(checks: &mut Vec<Check>) {
             Status::Missing,
             "Windows",
             "llvm-ar",
-            "ring 等 C 依赖的 cc 构建需要它归档 COFF 对象",
-            "export AR_x86_64_pc_windows_msvc，或安装 llvm-ar（rustup 工具链自带）",
+            "the cc builds of C dependencies such as ring need it to archive COFF objects",
+            "export AR_x86_64_pc_windows_msvc, or install llvm-ar (bundled with the rustup toolchain)",
         ));
     } else {
         checks.push(Check::ok("Windows", "llvm-ar", "found (env/PATH/rustup)"));
@@ -386,8 +386,9 @@ fn android_checks(cfg: &Config, checks: &mut Vec<Check>) {
         "set ANDROID_HOME to the Android SDK directory",
     ));
     checks.push(android_ndk_check());
-    // 每个配置的 ABI 一个 rustup target：release 多 ABI 打包会逐个编译，缺目标在最后
-    // 才报 E0463（且前面已白编译数十分钟），doctor 在这里提前列出。
+    // One rustup target per configured ABI: a release multi-ABI package compiles them one
+    // by one and a missing target only reports E0463 at the end (after tens of minutes of
+    // wasted compilation), so doctor lists it here up front.
     for abi in &cfg.android.abis {
         if let Some(target) = android_target(abi) {
             checks.push(target_check("Android", target));

@@ -195,28 +195,35 @@ The template's `./%LIB%.js` entry (or the legacy `./ander.js`) is replaced with
 | Key | Default | Notes |
 |---|---|---|
 | `icon` | empty → `packaging/windows/<bin>.ico` | shared by packaging and `icons` |
-| `manifest` | empty → `packaging/windows/<bin>.manifest` | 构建期随图标一起以 `.res` 内嵌进 exe（见下） |
+| `manifest` | empty → `packaging/windows/<bin>.manifest` | embedded into the exe as a `.res` together with the icon at build time (see below) |
 
-`windows` 在每次构建前把 `icon` + `manifest` 按微软 `.res` 二进制格式写成
-`target/<triple>/<profile>/<bin>.res`（`win_res`，零依赖，`lld-link`/`link.exe` 都接受），
-再用 `cargo (xwin) rustc --bin <bin> -- -C link-arg=<bin>.res` 注入：链接参数只作用于最终
-bin 的链接，exe 在**链接期**就带 `RT_GROUP_ICON`/`RT_MANIFEST`，满足 `rune bundle` 的
-`check_windows_bin` 字节比对——因此 macOS/Linux 上交叉打包不再需要 `rc.exe`/`llvm-rc` 或
-项目自带的 `build.rs`，也不必改写 `RUSTFLAGS`（项目 `.cargo/config.toml` 的 rustflags
-照常生效）。**不要**把 `.res` 放进全局 `RUSTFLAGS`：那会同时链接进依赖产出的 cdylib
-（如 rten 的 `cdylib`），lld-link 报 `duplicate resource`。命令**总是**跑一次 cargo 构建
-（cargo 自己判新鲜度，未变则秒过），所以依赖/构建脚本变了也不会把陈旧 exe 打进包里；
-显式 `--bin-path` 视为外部产物，只校验、不构建。
+`windows` writes `icon` + `manifest` in the Microsoft `.res` binary format to
+`target/<triple>/<profile>/<bin>.res` (`win_res`, zero-dependency, accepted by both
+`lld-link`/`link.exe`) before every build, then injects it with
+`cargo (xwin) rustc --bin <bin> -- -C link-arg=<bin>.res`: the link argument applies only to
+the final bin link, so the exe carries `RT_GROUP_ICON`/`RT_MANIFEST` at **link time**,
+satisfying the `check_windows_bin` byte comparison of `rune bundle` — so cross-packaging on
+macOS/Linux no longer needs `rc.exe`/`llvm-rc` or a project-owned `build.rs`, and there is
+no need to rewrite `RUSTFLAGS` (the rustflags in the project's `.cargo/config.toml` still
+apply as usual). **Do not** put the `.res` into global `RUSTFLAGS`: that would also link it
+into cdylibs produced by dependencies (e.g. rten's `cdylib`), and lld-link reports
+`duplicate resource`. The command **always** runs one cargo build (cargo decides freshness
+itself; an unchanged build passes in no time), so a stale exe is never packaged when
+dependencies/build scripts change; an explicit `--bin-path` is treated as an external
+artifact — validated only, never built.
 
-`.res` 的资源编号是固定契约（与上游 `rune-update::win_install::resources` 一致）：
-`RT_GROUP_ICON` 与 `RT_MANIFEST` 的名称都是 **1**，每一帧 `RT_ICON` 用自己的序号 1..n
-（共用同一 ID 会被 lld-link 判 `duplicate resource`）。因此 **窗口/任务栏图标在应用侧
-只需一句 `rune::set_app_icon_resource(1)`**——Rune 不会自动读 exe 图标，不调用就退回
-系统默认图标；图标组 1 就是 packaged exe 里 Explorer 显示的那一个。
+The resource IDs in the `.res` are a fixed contract (matching upstream
+`rune-update::win_install::resources`): both `RT_GROUP_ICON` and `RT_MANIFEST` are named
+**1**, and each `RT_ICON` frame uses its own index 1..n (sharing one ID makes lld-link
+report `duplicate resource`). Therefore **on the app side a single
+`rune::set_app_icon_resource(1)` is all the window/taskbar icon needs** — Rune does not
+read the exe icon automatically; without the call it falls back to the system default
+icon; icon group 1 is the one Explorer shows for the packaged exe.
 
-交叉编译（`cargo-xwin`）时 ring 等 C 依赖的 cc 构建需要 `llvm-ar`：命令按
-已导出的 `AR_x86_64_pc_windows_msvc`/`AR` → PATH 上的 `llvm-ar` → rustup 工具链自带的
-`<toolchain>/lib/rustlib/<host>/bin/llvm-ar` 顺序自动发现并注入，无需手动导出。
+When cross-compiling (`cargo-xwin`), the cc builds of C dependencies such as ring need
+`llvm-ar`: the command discovers and injects it automatically in the order of the exported
+`AR_x86_64_pc_windows_msvc`/`AR` → `llvm-ar` on PATH → the rustup toolchain's own
+`<toolchain>/lib/rustlib/<host>/bin/llvm-ar`, with no manual export needed.
 
 ### `[rune-pkg.android]`
 

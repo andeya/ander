@@ -32,7 +32,8 @@ pub(crate) fn windows(root: &Path, args: &[String]) -> Result<(), String> {
         .join(profile)
         .join(format!("{}.exe", cfg.bin));
 
-    // rustup target 预检：缺目标在编译前报错（与 android 各 ABI 预检一致）。
+    // rustup target pre-check: a missing target errors before compilation (same as the
+    // android per-ABI pre-checks).
     ensure_rustup_target(triple)?;
 
     let mut cmd = vec!["bundle".to_string()];
@@ -64,9 +65,11 @@ pub(crate) fn windows(root: &Path, args: &[String]) -> Result<(), String> {
     let explicit_bin = required_value(&args, "--bin-path")?;
     let mut bundled = explicit_bin.map(PathBuf::from);
 
-    // 总是构建：cargo 自己判新鲜度（Cargo.toml/依赖/构建脚本变化都会触发重编译，未变则
-    // 秒过），资源在每次构建前重新生成，因此“exe 在但依赖已变”的陈旧产物不可能出现。
-    // 显式 `--bin-path` 是外部产物：不构建、只校验资源。
+    // Always build: cargo decides freshness itself (changes to Cargo.toml/dependencies/build
+    // scripts trigger recompilation; otherwise it is near-instant), and resources are
+    // regenerated before every build, so a stale artifact ("exe exists but dependencies
+    // changed") cannot happen.
+    // An explicit `--bin-path` is an external artifact: no build, only resource validation.
     if explicit_bin.is_none() && !dry_run {
         let envs = windows_build_envs();
         let res = write_res(root, &cfg, triple, profile)?;
@@ -121,8 +124,9 @@ pub(crate) fn windows_build_plan(
     features: &[String],
     bin_res: Option<(&str, &Path)>,
 ) -> (String, Vec<String>) {
-    // 带 `.res` 时用 `cargo rustc --bin …`：链接参数只作用于最终 bin 的链接，
-    // 不会像全局 RUSTFLAGS 那样也注入依赖里产出的 cdylib（rten 等），造成重复资源。
+    // With a `.res`, use `cargo rustc --bin …`: the link args apply only to the final bin's
+    // link, and unlike global RUSTFLAGS do not also get injected into cdylibs produced by
+    // dependencies (rten etc.), which would duplicate the resources.
     let subcommand = if bin_res.is_some() { "rustc" } else { "build" };
     let mut args = Vec::new();
     if !cfg!(windows) {
@@ -151,7 +155,8 @@ pub(crate) enum ResourceIssue {
     MissingManifest,
     ManifestDiffers,
     MissingIcons,
-    /// 图标组不叫 1：应用侧 `set_app_icon_resource(1)` 会加载不到，窗口退回默认图标。
+    /// The icon group is not named 1: `set_app_icon_resource(1)` fails to load it and the
+    /// window falls back to the default icon.
     GroupIconIdNotOne,
     IconsDiffer,
 }
@@ -179,7 +184,8 @@ pub(crate) fn resource_issue(
     let Some(found) = embedded_icon_payloads(bytes) else {
         return Ok(Some(ResourceIssue::MissingIcons));
     };
-    // `set_app_icon_resource(1)` 按序号 1 读图标组：组名不是 1 时窗口不会有图标。
+    // `set_app_icon_resource(1)` reads the icon group by ID 1: if the group is not named 1,
+    // the window gets no icon.
     if !has_icon_group(bytes, 1) {
         return Ok(Some(ResourceIssue::GroupIconIdNotOne));
     }
@@ -434,25 +440,25 @@ fn resource_payload<'a>(
 /// The image payloads of an `.ico` directory, sorted like `embedded_icon_payloads` so the two
 /// sets can be compared byte for byte.
 pub(crate) fn ico_payloads(bytes: &[u8]) -> Result<Vec<&[u8]>, String> {
-    let count = usize::from(read_u16(bytes, 4).ok_or("ICO 目录被截断")?);
+    let count = usize::from(read_u16(bytes, 4).ok_or("truncated ICO directory")?);
     if count == 0 {
-        return Err("ICO 里没有图像".into());
+        return Err("no images in the ICO".into());
     }
     let mut payloads = Vec::with_capacity(count);
     for i in 0..count {
         let at = 6 + 16 * i;
-        let truncated = || format!("ICO 第 {i} 项目录被截断");
+        let truncated = || format!("ICO entry {i} of the directory is truncated");
         let size = usize::try_from(read_u32(bytes, at + 8).ok_or_else(truncated)?)
-            .map_err(|_| format!("ICO 第 {i} 张图的尺寸超出 usize"))?;
+            .map_err(|_| format!("size of ICO image {i} exceeds usize"))?;
         let offset = usize::try_from(read_u32(bytes, at + 12).ok_or_else(truncated)?)
-            .map_err(|_| format!("ICO 第 {i} 张图的偏移超出 usize"))?;
+            .map_err(|_| format!("offset of ICO image {i} exceeds usize"))?;
         let end = offset
             .checked_add(size)
-            .ok_or_else(|| format!("ICO 第 {i} 张图的数据越界"))?;
+            .ok_or_else(|| format!("data of ICO image {i} is out of bounds"))?;
         payloads.push(
             bytes
                 .get(offset..end)
-                .ok_or_else(|| format!("ICO 第 {i} 张图的数据越界"))?,
+                .ok_or_else(|| format!("data of ICO image {i} is out of bounds"))?,
         );
     }
     payloads.sort_unstable();
@@ -517,8 +523,9 @@ pub(crate) fn rva_to_offset(sections: &[PeSection], rva: u32) -> Option<usize> {
     })
 }
 
-/// Windows 构建环境（只补 C 工具链）：缺 `llvm-ar` 时注入 `AR_x86_64_pc_windows_msvc`，
-/// macOS/Linux 交叉下 ring 等 C 依赖的 cc 构建需要它归档 COFF 对象。
+/// Windows build env (C toolchain only): injects `AR_x86_64_pc_windows_msvc` when `llvm-ar`
+/// is absent; under macOS/Linux cross-compilation, the cc builds of C dependencies like ring
+/// need it to archive COFF objects.
 fn windows_build_envs() -> Vec<(&'static str, String)> {
     llvm_ar_to_export()
         .map(|ar| {
@@ -530,17 +537,18 @@ fn windows_build_envs() -> Vec<(&'static str, String)> {
         .unwrap_or_default()
 }
 
-/// 生成 `<bin>.res`（manifest + 可选 ico），返回它的路径。
+/// Generate `<bin>.res` (manifest + optional ico) and return its path.
 ///
-/// `.res` 只作为最终 bin 的 `-C link-arg`（`cargo rustc --bin`）注入，让 exe 在链接期就带上
-/// `RT_GROUP_ICON`/`RT_MANIFEST`，满足 `rune bundle` 的 `check_windows_bin` 字节比对。
+/// The `.res` is injected only as the final bin's `-C link-arg` (`cargo rustc --bin`), so the
+/// exe carries `RT_GROUP_ICON`/`RT_MANIFEST` at link time, satisfying the `check_windows_bin`
+/// byte comparison of `rune bundle`.
 fn write_res(root: &Path, cfg: &Config, triple: &str, profile: &str) -> Result<PathBuf, String> {
     let manifest = win_asset(root, &cfg.windows.manifest, &cfg.bin, "manifest");
     let manifest = fs::read(&manifest).map_err(|err| format!("{}: {err}", manifest.display()))?;
     let icon_path = win_asset(root, &cfg.windows.icon, &cfg.bin, "ico");
     let icon = fs::read(&icon_path).ok();
     let res = crate::win_res::generate(&manifest, icon.as_deref())
-        .map_err(|why| format!("生成 {}.res：{why}", cfg.bin))?;
+        .map_err(|why| format!("generating {}.res: {why}", cfg.bin))?;
     let res_path = target_dir(root)
         .join(triple)
         .join(profile)
