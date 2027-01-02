@@ -175,7 +175,7 @@ pub(crate) fn init() -> AppState {
 
 /// 所有无头/自动化工具参数：出现任意一个，本次运行就必须可复现（内存偏好）。
 ///
-/// 漏一个的后果是工具运行读写真实用户设置：`cargo rune-pkg headless` 或
+/// 漏一个的后果是工具运行读写真实用户设置：`cargo rune-dist headless` 或
 /// `verify` 传下来的 `--theme`/`--settle`/`--inspect-socket` 都必须在这里。
 const TOOLING_FLAGS: &[&str] = &[
     "--snap",

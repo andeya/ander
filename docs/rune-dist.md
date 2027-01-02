@@ -1,24 +1,24 @@
-# rune-pkg (usage in this repository)
+# rune-dist (usage in this repository)
 
-`tools/rune-pkg` is a standalone Cargo subcommand crate (package `cargo-rune-pkg`,
-binary `cargo-rune-pkg`). The full configuration/artifact specification lives in
-[tools/rune-pkg/README.md](../tools/rune-pkg/README.md); this document only records
+`rune-dist` is a standalone Cargo subcommand crate (package `cargo-rune-dist`,
+binary `cargo-rune-dist`). The full configuration/artifact specification lives in
+[the rune-dist repository](https://github.com/andeya/rune-dist); this document only records
 how this repository wires it in.
 
 ## Running
 
 ```sh
-cargo install --path tools/rune-pkg     # afterwards, use `cargo rune-pkg ...` in any project
-cargo pkg                               # repo alias: cargo run --manifest-path tools/rune-pkg/Cargo.toml --
-cargo pkg mac --dmg
-cargo pkg linux             # Linux deb; native or automatic zigbuild
-cargo pkg wasm              # Web (wasm32) package under dist/web/
-cargo pkg init              # new app: generate rune.toml + packaging/ + .cargo/config.toml + icons
-cargo pkg dev               # host run loop (rune dev); --inspect records an inspect session
-cargo pkg headless --scene home --theme light -o target/dev/hl   # PNG + layout tree
-cargo pkg ios run --logs    # build and launch the simulator .app
-cargo pkg android run --avd Pixel --logs                          # build, install, launch, logcat
-cargo pkg inspect hello     # query the latest dev session through `rune inspect`
+cargo install --path ../rune-dist     # afterwards, use `cargo rune-dist ...` in any project
+cargo dist                               # repo alias: cargo rune-dist
+cargo dist mac --dmg
+cargo dist linux             # Linux deb; native or automatic zigbuild
+cargo dist wasm              # Web (wasm32) package under dist/web/
+cargo dist init              # new app: generate rune.toml + packaging/ + .cargo/config.toml + icons
+cargo dist dev               # host run loop (rune dev); --inspect records an inspect session
+cargo dist headless --scene home --theme light -o target/dev/hl   # PNG + layout tree
+cargo dist ios run --logs    # build and launch the simulator .app
+cargo dist android run --avd Pixel --logs                          # build, install, launch, logcat
+cargo dist inspect hello     # query the latest dev session through `rune inspect`
 ```
 
 `android run --inspect` builds a debug APK and passes a debuggable copy of
@@ -35,21 +35,21 @@ and never inside an artifact directory. Every command that runs tools or writes
 files accepts `--dry-run`; `-h/--help` after a command path prints that command's
 page.
 
-`cargo rune-pkg` is resolved by Cargo, which looks up `cargo-rune-pkg` on the PATH,
-passes `rune-pkg` as an argument, and the tool strips it off. The `cargo pkg*`
+`cargo rune-dist` is resolved by Cargo, which looks up `cargo-rune-dist` on the PATH,
+passes `rune-dist` as an argument, and the tool strips it off. The `cargo dist*`
 aliases in this repository are only a development-time shortcut; they are not part
 of the installed invocation.
 
-`cargo pkg wasm` produces a loadable wasm-bindgen package. The checked-in
+`cargo dist wasm` produces a loadable wasm-bindgen package. The checked-in
 `packaging/web/index.html` only boots the wasm module and does not create a canvas
 or application entry yet, so `dist/web/` is not a runnable UI until a Web host is
 wired in. When `wasm-opt` (Binaryen) is on `PATH`, `<lib>_bg.wasm` is then shrunk
 with `wasm-opt -Oz` (23.7 MB → 21.7 MB on the current app); without it the bindgen
 output is kept and only its size is reported.
 
-`cargo rune-pkg init` is scaffolding, not a packaging step: it generates a minimal
+`cargo rune-dist init` is scaffolding, not a packaging step: it generates a minimal
 `rune.toml`, a `packaging/` directory, `.cargo/config.toml` (Windows static CRT plus
-optional `cargo pkg*` aliases), `rust-toolchain.toml` pinned to the Cargo channel Rune
+optional `cargo dist*` aliases), `rust-toolchain.toml` pinned to the Cargo channel Rune
 requires, and a set of replaceable default icons at the root of a  Rune application
 crate. A crate without `rune`/`rune-kit` in `[dependencies]` gets both added instead
 of being rejected: pinned to the latest Rune commit (`git ls-remote`,
@@ -64,12 +64,12 @@ embedded in the crate, so `init` is self-contained and works from an installed b
 ## Preflight
 
 ```sh
-cargo rune-pkg doctor
-cargo rune-pkg doctor --platform mac,wasm --strict
+cargo rune-dist doctor
+cargo rune-dist doctor --platform mac,wasm --strict
 ```
 
-`cargo rune-pkg doctor` is a read-only preflight: it checks the host and
-platform-specific tools for the platforms in `[rune-pkg] all` (or the `--platform`
+`cargo rune-dist doctor` is a read-only preflight: it checks the host and
+platform-specific tools for the platforms in `[rune-dist] all` (or the `--platform`
 list) and prints an install hint for each missing item. It never installs anything.
 Use `--strict` in CI to fail when a required tool is missing.
 
@@ -81,25 +81,25 @@ name = "Ander"
 bin = "ander"
 out_dir = "dist"
 
-[rune-pkg]
+[rune-dist]
 # Linux and Web are opt-in: add "linux" / "wasm" when their toolchains are available.
 all = ["mac", "windows", "android", "ios"]
 
-[rune-pkg.icons]
+[rune-dist.icons]
 source = "assets/icon-1024.png"
 
-[rune-pkg.windows]
+[rune-dist.windows]
 icon = "packaging/windows/ander.ico"
 manifest = "packaging/windows/ander.manifest"
 
-[rune-pkg.verify]
+[rune-dist.verify]
 scenes = ["home", "settings", "rent"]
 
-[rune-pkg.ios]
+[rune-dist.ios]
 template = "packaging/ios"       # default; may be omitted
 min = "16.0"
 
-[rune-pkg.dev]
+[rune-dist.dev]
 sim = "iPhone 14"                # optional: ios run default simulator
 avd = "Pixel"                    # optional: AVD that android run boots
 inspect_port = 9229              # optional: loopback port for --inspect
@@ -120,21 +120,21 @@ dist/
 ```
 
 Artifacts written directly under `dist/` by older versions are not moved or deleted;
-new builds land in the platform subdirectories. `cargo pkg size` lists the size of
+new builds land in the platform subdirectories. `cargo dist size` lists the size of
 each of these directories. `dist/manifest.json` is the summary written by
-`cargo pkg all`; a single-platform command updates only its own
+`cargo dist all`; a single-platform command updates only its own
 `<platform>/manifest.json` and leaves the aggregate alone.
 
 ## Boundaries of the platform scripts
 
-- `[bundle]` / `[android]` belong to the official Rune CLI; rune-pkg only reads
+- `[bundle]` / `[android]` belong to the official Rune CLI; rune-dist only reads
   `name`, `bin`, `out_dir`, `min_macos`, and `[android]` `abis`/`manifest`/`min_sdk`
   (the ABI loop and the bindgen clang target need them before `rune android build`
   resolves the same values itself).
-- Filenames inside each platform keep the upstream convention; rune-pkg does not
+- Filenames inside each platform keep the upstream convention; rune-dist does not
   rename `.app`, `.deb`, or `.apk` files, to avoid breaking signatures and
   installers.
-- Unknown keys under `[rune-pkg]` make packaging fail at configuration load time,
+- Unknown keys under `[rune-dist]` make packaging fail at configuration load time,
   to avoid a silent fallback to defaults after a typo.
 - `--dry-run` prints each step as `+ …` (quoted like the real command) and each
   path it would write as `would write: …`; it creates no directories, writes no

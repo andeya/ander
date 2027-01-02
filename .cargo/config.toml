@@ -5,28 +5,28 @@
 rustflags = ["-C", "target-feature=+crt-static"]
 
 [alias]
-# Development aliases: after installation use `cargo rune-pkg <command> [args]`;
-# this section is only a local shortcut. The entry point is tools/rune-pkg (zero dependencies).
-pkg = "run --quiet --manifest-path tools/rune-pkg/Cargo.toml --"
+# Development aliases: after installation use `cargo rune-dist <command> [args]`;
+# this section is only a local shortcut. The tool lives in its own repository (rune-dist).
+dist = "rune-dist"
 # 平台快捷命令：把日常参数组合固定下来，不用记开关。
-pkg-mac = "pkg mac --dmg"
-pkg-win = "pkg windows"
-pkg-linux = "pkg linux"
-pkg-android = "pkg android"
-pkg-ios = "pkg ios"
-pkg-wasm = "pkg wasm"
-pkg-all = "pkg all"
-pkg-init = "pkg init"
-pkg-version = "pkg version"
-pkg-doctor = "pkg doctor"
-pkg-icons = "pkg icons"
-pkg-verify = "pkg verify"
-pkg-size = "pkg size"
-pkg-dev = "pkg dev"
-pkg-headless = "pkg headless"
-pkg-inspect = "pkg inspect"
-pkg-android-run = "pkg android run"
-pkg-ios-run = "pkg ios run"
+dist-mac = "rune-dist mac --dmg"
+dist-win = "rune-dist windows"
+dist-linux = "rune-dist linux"
+dist-android = "rune-dist android"
+dist-ios = "rune-dist ios"
+dist-wasm = "rune-dist wasm"
+dist-all = "rune-dist all"
+dist-init = "rune-dist init"
+dist-version = "rune-dist version"
+dist-doctor = "rune-dist doctor"
+dist-icons = "rune-dist icons"
+dist-verify = "rune-dist verify"
+dist-size = "rune-dist size"
+dist-dev = "rune-dist dev"
+dist-headless = "rune-dist headless"
+dist-inspect = "rune-dist inspect"
+dist-android-run = "rune-dist android run"
+dist-ios-run = "rune-dist ios run"
 # 无头渲染的三个常用入口。`tree` 会撞 cargo 内置命令，别名用 `layout`。
 snap = "run -- --snap"
 layout = "run -- --tree"

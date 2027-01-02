@@ -1,6 +1,6 @@
-# Rune 官方 CLI 的打包配置：字段只有 Rune 一个来源，`cargo pkg` 不复制默认值，只做转发。
+# Rune 官方 CLI 的打包配置：字段只有 Rune 一个来源，`cargo dist` 不复制默认值，只做转发。
 # 读取者：`rune bundle`（[bundle]）与 `rune android build`（[android]）。
-# `cargo pkg` 另外读 `[bundle] min_macos`（导出 MACOSX_DEPLOYMENT_TARGET）与
+# `cargo dist` 另外读 `[bundle] min_macos`（导出 MACOSX_DEPLOYMENT_TARGET）与
 # `[android] abis/manifest/min_sdk`（按 ABI 拆分构建、推导 bindgen 的 clang 目标）。
 
 [bundle]
@@ -22,18 +22,18 @@ res = "packaging/android/res"
 abis = ["arm64-v8a"]
 out_dir = "dist"
 
-# rune-pkg 自己的项目 glue（Rune 官方 CLI 不读这段）；未写的项用工具默认值。
-[rune-pkg]
+# rune-dist 自己的项目 glue（Rune 官方 CLI 不读这段）；未写的项用工具默认值。
+[rune-dist]
 all = ["mac", "windows", "android", "ios"]
 
-[rune-pkg.icons]
+[rune-dist.icons]
 source = "assets/icon-1024.png"
 
-[rune-pkg.windows]
+[rune-dist.windows]
 icon = "packaging/windows/ander.ico"
 manifest = "packaging/windows/ander.manifest"
 
-[rune-pkg.verify]
+[rune-dist.verify]
 scenes = ["home", "settings", "rent"]
 
 [bundle.dmg]

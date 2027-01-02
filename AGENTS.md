@@ -8,21 +8,21 @@
 - Rust 2024；GUI 完全由 [Rune](https://github.com/anomalyco/rune) 原生渲染，无 WebView、无前端工具链。
 - 同一套代码跑 macOS / Windows / Linux / iOS / Android / Web(wasm32)；已实机验证 macOS、Android、iOS。
 - 唯一可变状态是 `src/state.rs` 的 `AppState`；工具是 `src/plugins/` 下的自包含模块。
-- 打包入口是标准 Cargo 子命令 `cargo rune-pkg`（`tools/rune-pkg`，package/binary 均为
-  `cargo-rune-pkg`，零第三方依赖）；`cargo install --path tools/rune-pkg` 后无需 alias。
-  本仓库的 `cargo pkg*` 是开发期别名。工具可在任意项目根运行：`--manifest-path` 指项目，
+- 打包入口是标准 Cargo 子命令 `cargo rune-dist`（`rune-dist`，package/binary 均为
+  `cargo-rune-dist`，零第三方依赖）；`cargo install --path ../rune-dist` 后无需 alias。
+  本仓库的 `cargo dist*` 是开发期别名。工具可在任意项目根运行：`--manifest-path` 指项目，
   `$RUNE` / `PATH` / 项目缓存依次解析 CLI。
 - 产物标准：`<out>/<platform>/`（mac/windows/linux/android/ios/web）+ 每层确定性
   `manifest.json`；平台内文件名保持上游/安装器约定。`--dry-run` 不建目录、不写清单。
-- 配置：`rune.toml`（`[bundle]`/`[android]` 归 Rune，`[rune-pkg.*]` 是项目 glue）、
+- 配置：`rune.toml`（`[bundle]`/`[android]` 归 Rune，`[rune-dist.*]` 是项目 glue）、
   `.cargo/config.toml`（别名 + Windows 静态 CRT）、`Cargo.toml`（profile 与 pin）。
 
 ```sh
 cargo run                     # 桌面运行（release 更顺）
 cargo test                    # 单元测试 + 无窗口 UI 测试
-cargo pkg init                # 新应用：生成 rune.toml、packaging/、.cargo/config.toml 与默认图标
-cargo pkg doctor              # 只读预检外部工具链；加 --strict 让缺失项返回非零
-cargo pkg verify              # cargo test + 三个场景的无头快照体检
+cargo dist init                # 新应用：生成 rune.toml、packaging/、.cargo/config.toml 与默认图标
+cargo dist doctor              # 只读预检外部工具链；加 --strict 让缺失项返回非零
+cargo dist verify              # cargo test + 三个场景的无头快照体检
 cargo snap out.png --size 1120x736 --theme dark   # 无头出图
 cargo layout out.json --scene rent                # 无头出布局树
 cargo scenes                                      # 列出快照场景
@@ -52,7 +52,7 @@ Rust Design Patterns、Microsoft Pragmatic Rust Guidelines 为审查基准。Goo
   `#![deny(warnings)]`。
 - 格式以 `rustfmt --edition 2024` 为准，不手工规避；不使用 unstable feature。
 - `use` 按模块组织，一条 `use` 只从一个模块导入；不新增 glob import（现有
-  `tools/rune-pkg` 的 `prelude` 是历史例外，新增代码直接导入具体项）。
+  `rune-dist` 的 `prelude` 是历史例外，新增代码直接导入具体项）。
 - 生产代码用 `?` / `expect("原因")` 携带失败上下文，不用 `unwrap()` 控制正常路径；
   测试代码可省略。每个 `expect` / `assert!` / `panic!` 的文案带上出错的输入或值。
 - 不可变数据优先借用（`&str` / `&[T]` / `impl AsRef`），避免不必要的 `clone`、`Rc`、`Arc`。
@@ -69,9 +69,9 @@ Rust Design Patterns、Microsoft Pragmatic Rust Guidelines 为审查基准。Goo
 
 1. **Rune 版本只有一个来源**：`Cargo.toml` 里 `rune` / `rune-kit` / `rune-update` 三处 `rev` 必须完全相同；
    `Cargo.lock`、README 徽章与正文里的 rev、性能/体积/测试数等数字必须随之同步。
-2. **打包配置只有一个来源**：`rune.toml`。命令行只覆盖单次需要的项，不在 `rune-pkg` 里复制一份默认值。
-   `[rune-pkg.*]` 的未知表/未知键在加载时报错，新增字段必须同步 `tools/rune-pkg/README.md` 的配置表。
-3. **版本号只有一个来源**：`Cargo.toml` 的 `version`。只通过 `cargo pkg version X.Y.Z` 同步各平台清单。
+2. **打包配置只有一个来源**：`rune.toml`。命令行只覆盖单次需要的项，不在 `rune-dist` 里复制一份默认值。
+   `[rune-dist.*]` 的未知表/未知键在加载时报错，新增字段必须同步 the rune-dist repository's README 的配置表。
+3. **版本号只有一个来源**：`Cargo.toml` 的 `version`。只通过 `cargo dist version X.Y.Z` 同步各平台清单。
 4. **界面是保留模式**：`view` 只读状态，派生数据（金额、搜索结果）每次现算，不缓存第二份真相；
    空闲帧不重绘。
 5. **无头路径必须可复现**：带 `--snap` / `--tree` / `--script` 等工具参数时用内存偏好，
@@ -79,11 +79,11 @@ Rust Design Patterns、Microsoft Pragmatic Rust Guidelines 为审查基准。Goo
 6. `unsafe` 只允许出现在 `src/lib.rs` 的 C 入口与 `src/install_ui.rs` 的 Windows TaskDialog
    消息封装，并带 `#[expect(unsafe_code, reason = "...")]` 与每个块前的 `// SAFETY:` 注释；
    其他位置由 `#![deny(unsafe_code)]` 挡住。
-7. 不引入前端工具链（npm/make/Gradle），不给 `tools/rune-pkg` 增加第三方依赖。
+7. 不引入前端工具链（npm/make/Gradle），不给 `rune-dist` 增加第三方依赖。
 8. 新工具照现有插件模式：`TOOL` 静态 + `State` + `render`，纯计算放 `calc.rs` 并用普通单元测试覆盖；
    注册表与 `load` / `save` 同步更新。
 9. **打包产物只有一个标准**：平台目录、`manifest.json` schema 与 `--dry-run` 行为以
-   `tools/rune-pkg/README.md` 为准；改目录/清单必须同步 README、`docs/rune-pkg.md` 与消费方。
+   the rune-dist repository's README 为准；改目录/清单必须同步 README、`docs/rune-dist.md` 与消费方。
 
 ## Rune 升级流程
 
@@ -96,7 +96,7 @@ Rust Design Patterns、Microsoft Pragmatic Rust Guidelines 为审查基准。Goo
 升级前记录，升级后逐项对比；没有基线就没有「提升」：
 
 - `cargo test` 实际通过数；
-- `RUNE_CPU_FIRST=only cargo pkg verify` 结果；
+- `RUNE_CPU_FIRST=only cargo dist verify` 结果；
 - 无头基线：三个场景 × 深浅主题的 PNG、`--tree` 布局树与运行日志（见下节，存 `target/rune-upgrade/before/`）；
 - 帧耗时：运行时打印的 `frame cpu mean/p95` 与 `first frame`、`at-rest frames`；
 - 体积：`du -h dist/Ander.app/Contents/MacOS/ander`，以及 `dist/ander.bundle.json` 里各产物字节数；
@@ -122,7 +122,7 @@ git -C /tmp/rune diff OLD_REV NEW_REV -- crates/rune/src crates/rune-kit crates/
 - **新能力**：能删掉我们本地补丁的新 API；
 - **移除/退役**：我们仍在依赖的旧路径（例如已退役的 wgpu 回退）。
 
-**必查「上游已补齐」清单**：`rune-pkg` 里的 dmg 组装、iOS xcframework/zip、Windows 安装向导、
+**必查「上游已补齐」清单**：`rune-dist` 里的 dmg 组装、iOS xcframework/zip、Windows 安装向导、
 `build.rs` 的 `.rsrc` 生成、版本同步，以及 README 记录的平台 workaround。上游若已提供，
 删除本地实现，不要两套并存。
 
@@ -161,7 +161,7 @@ git -C /tmp/rune diff OLD_REV NEW_REV -- crates/rune/src crates/rune-kit crates/
 
 ### 4. 无头渲染与布局验证（Rune 回归护栏）
 
-`cargo pkg verify` 只保证三个场景能出图且不是空白（> 5 KB），**不做像素基线比对**；
+`cargo dist verify` 只保证三个场景能出图且不是空白（> 5 KB），**不做像素基线比对**；
 它挡住「白屏/崩溃」，挡不住布局错位、配色漂移、字号回归。升级时必须自己留基线并对比：
 
 ```sh
@@ -206,16 +206,16 @@ git diff --no-index target/rune-upgrade/before/rent.json target/rune-upgrade/aft
 
 ```sh
 cargo test
-RUNE_CPU_FIRST=only cargo pkg verify          # 测试 + 三个场景快照（仅防空白，不等于基线比对）
+RUNE_CPU_FIRST=only cargo dist verify          # 测试 + 三个场景快照（仅防空白，不等于基线比对）
 cargo snap /tmp/ander-home.png --scene home --size 1120x736 --theme dark --scale 1
 cargo layout /tmp/ander-rent.json --scene rent --size 1120x736 --scale 1
 cargo scenes
 
-cargo pkg all --dry-run                        # 打包计划与工具链自检
-cargo pkg mac --dmg                            # macOS（含最低系统版本检查）
-cargo pkg android --abi arm64-v8a              # Android
-cargo pkg ios                                  # iOS 静态库 + 模板 + zip
-cargo pkg windows                              # Windows（或 cargo xwin 交叉后打包）
+cargo dist all --dry-run                        # 打包计划与工具链自检
+cargo dist mac --dmg                            # macOS（含最低系统版本检查）
+cargo dist android --abi arm64-v8a              # Android
+cargo dist ios                                  # iOS 静态库 + 模板 + zip
+cargo dist windows                              # Windows（或 cargo xwin 交叉后打包）
 ```
 
 - 按上节对比升级前后的 PNG 与布局树，逐像素/逐布局确认 UI 变化是有意为之；更新 `docs/*.png` 时同步 README。
@@ -227,7 +227,7 @@ cargo pkg windows                              # Windows（或 cargo xwin 交叉
 
 - 同步三处 rev、`Cargo.lock`、README 徽章与正文（rev、测试数、体积、性能数字、平台支持表、
   上游 workaround 说明、rune.toml 字段）。
-- 若 `rune bundle` / `rune android build` 的契约变化，同步 `rune.toml`、`tools/rune-pkg` 与 README 命令。
+- 若 `rune bundle` / `rune android build` 的契约变化，同步 `rune.toml`、`rune-dist` 与 README 命令。
 - 更新 `docs/*.png` 截图（若 UI 变了），确认 README 截图仍是实拍而非旧图。
 - 提交信息写清：为什么升级、调研到哪些变更、六维目标达成情况、跑了哪些验证与结果。
 - 遗留未验证项、未达标项、上游缺陷必须显式列出，不得静默降级支持范围。
@@ -235,7 +235,7 @@ cargo pkg windows                              # Windows（或 cargo xwin 交叉
 ## 通用改动要求
 
 - 先读现有实现与约定，复用现有模式；不新增第二套约定。
-- 行为变化跑对应测试与调用方测试；纯重构跑项目定义的检查（`cargo test` / `cargo pkg verify`）。
+- 行为变化跑对应测试与调用方测试；纯重构跑项目定义的检查（`cargo test` / `cargo dist verify`）。
 - 不写只验证 wiring、源码文本或必然为真的测试；测试必须能抓住用户可见的回归。
 - 新增依赖需给出必要性、体积与许可影响；能用现有 `rune`/`rune-kit`/标准库解决就不加。
 - 文档只写用户可感知的事实，过期数字（测试数、体积、性能、rev）随代码一起改。
